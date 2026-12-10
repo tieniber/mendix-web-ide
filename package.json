@@ -1,0 +1,23 @@
+{
+  "name": "mxreview",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Visual review of Mendix model changes in pull requests, as one self-contained HTML file",
+  "type": "module",
+  "engines": {
+    "node": ">=22.5"
+  },
+  "bin": {
+    "mxreview": "src/gen/generate.mjs"
+  },
+  "scripts": {
+    "build": "esbuild src/ui/review.js --bundle --format=esm --minify --target=es2022 --outfile=dist/ui.js",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "sass": "^1.83.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.12"
+  }
+}

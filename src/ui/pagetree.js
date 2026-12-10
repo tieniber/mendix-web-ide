@@ -5,7 +5,7 @@
 // mergeTree(b, a)      → one tree holding both sides: node.op is '+', '-', '~' or ''; node.was is the before node
 // changedNames(b, a)   → { added:[…], changed:[…], removed:[…] } widget names
 // propChanges(bn, an)  → [[property, before, after]…] for one widget (children not included)
-import { childWidgets, widgetText, widgetKind } from '../diagrams.js';
+import { childWidgets, widgetText, widgetKind } from './diagrams.js';
 
 const IGNORE = new Set(['$ID', 'RelativeMiddlePoint', 'Location', 'Size', 'StableId']);
 

@@ -1,0 +1,35 @@
+// The pull request comment: one per PR, updated on every run (found by its marker).
+const fs = require('node:fs');
+const MARKER = '<!-- mxreview -->';
+const WORD = { A: 'added', M: 'changed', D: 'deleted' };
+const KIND = { microflow: 'Microflow', nanoflow: 'Nanoflow', page: 'Page', snippet: 'Snippet', layout: 'Layout', domainmodel: 'Domain model', enumeration: 'Enumeration', constant: 'Constant', settings: 'Settings', navigation: 'Navigation', projectsecurity: 'Security', modulesecurity: 'Module security' };
+
+function body(s, artifactUrl, runUrl) {
+  const docs = s.documents || [];
+  const lines = [MARKER, '### Mendix model changes', ''];
+  if (!docs.length) lines.push('No model documents changed.');
+  else {
+    lines.push(`**${docs.length} document${docs.length === 1 ? '' : 's'}** changed${s.files?.length ? `, plus ${s.files.length} other file${s.files.length === 1 ? '' : 's'}` : ''}. Mendix ${s.mendix || '?'}.`, '');
+    lines.push('| Module | Document | Kind | |', '|---|---|---|---|');
+    for (const d of docs.slice(0, 60)) lines.push(`| ${d.module} | \`${d.qn.split('.').pop()}\` | ${KIND[d.kind] || d.kind} | ${WORD[d.status] || d.status} |`);
+    if (docs.length > 60) lines.push(`| | … and ${docs.length - 60} more | | |`);
+  }
+  lines.push('', artifactUrl
+    ? `**[Download the visual review](${artifactUrl})**: unzip it and open \`mxreview.html\` in a browser (desktop or phone). Diagrams, page previews and step lists of every change.`
+    : `The visual review is attached to [this workflow run](${runUrl}).`);
+  lines.push('', `<sub>MxReview · ${String(s.base).slice(0, 7)} → ${String(s.head).slice(0, 7)}</sub>`);
+  return lines.join('\n');
+}
+
+async function comment({ github, context, summaryFile, artifactUrl, runUrl }) {
+  const s = JSON.parse(fs.readFileSync(summaryFile, 'utf8'));
+  const { owner, repo } = context.repo;
+  const issue_number = context.payload.pull_request.number;
+  const text = body(s, artifactUrl, runUrl);
+  const all = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 });
+  const mine = all.find((c) => c.body?.startsWith(MARKER));
+  if (mine) await github.rest.issues.updateComment({ owner, repo, comment_id: mine.id, body: text });
+  else await github.rest.issues.createComment({ owner, repo, issue_number, body: text });
+}
+
+module.exports = { comment, body };

@@ -5,7 +5,7 @@
 //   Before   the old version, with what is about to go or change marked;
 //   After    the new version, with what is new or changed marked.
 // Tapping a marked element calls onTap({ title, kind, op, rows:[[label, before, after]…], note }).
-import { renderMicroflow, renderDomainModel, attrType, textOf } from '../diagrams.js';
+import { renderMicroflow, renderDomainModel, attrType, textOf } from './diagrams.js';
 import { buildSteps, diffSteps, oneLine } from './steps.js';
 import { canon } from './canon.js';
 import { pageTree, mergeTree, propChanges } from './pagetree.js';

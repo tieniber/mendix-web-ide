@@ -9,13 +9,13 @@
 // widget's own rendering (a few common ones are drawn in their usual shape, the rest as a labelled
 // box with their content slots inside).
 
-import { canon } from './m/canon.js';
+import { canon } from './canon.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const DEVICES = { phone: [390, 844], tablet: [768, 1024], desktop: [1280, 800] };
 
 let assetsP = null;
-const assets = (api) => (assetsP ||= api('/api/preview-assets').catch(() => ({ props: {}, images: {}, css: ['theme.compiled.css'] })));
+const assets = (api) => (assetsP ||= api('/api/preview-assets').catch(() => ({ props: {}, images: {}, cssText: '' })));
 
 function textOf(t) {
   const items = t?.Items || [];
@@ -314,9 +314,10 @@ export async function previewHtml(doc, kind, { api, device = 'phone', rev = null
   } else {
     body = `<div class="mx-scrollcontainer-wrapper" style="padding:16px">${(doc.Widgets || []).map((x) => R.render(x, null)).join('')}</div>`;
   }
-  const base = new URL('/appasset/', location.href).href;
-  return `<!doctype html><html><head><meta charset="utf-8"><base href="${esc(base)}">
-${(A.css || []).map((c) => `<link rel="stylesheet" href="${esc(c)}">`).join('\n')}
+  // MxReview: the theme is captured into the review file (A.cssText, images as data: URLs), so the
+  // frame needs no server. A </style> inside the theme text is neutralised.
+  return `<!doctype html><html><head><meta charset="utf-8">
+<style>${String(A.cssText || '').replace(/<\/style/gi, '<\\/style')}</style>
 <style>${PV_CSS}</style></head>
 <body><div class="pv-root profile-${esc(device)} role-user"><div class="mx-page ${esc(rootCls)}">${body}</div></div></body></html>`;
 }
