@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mendix Web IDE</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><span class="logo">mx</span> Web IDE <span id="project" class="project"></span></div>
+  <div class="navbar">
+    <button id="navBack" title="Back (Alt+←)" aria-label="Back" disabled>‹</button><button id="navFwd" title="Forward (Alt+→)" aria-label="Forward" disabled>›</button>
+    <input id="search" type="search" placeholder="Search the model: captions, expressions, docs… (⌘⇧F)" autocomplete="off">
+  </div>
+  <div class="actions">
+    <button id="btnApp" title="The running app: where it is, open it, flag from it">Running app</button>
+    <button id="btnPhone" title="Use the IDE from a phone: pairing code and address">Phone</button>
+    <button id="btnDay" title="Everything that changed on a day: its commits, plus what is staged today">Changes by day</button>
+    <button id="btnCheck" title="Validate the MDL in the active editor (Ctrl+Shift+C)">Check</button>
+    <button id="btnRun" class="primary" title="Save to mdlsource/ide/ and apply through bin/exec.sh (Ctrl+S)">Run</button>
+  </div>
+</header>
+<main class="workbench">
+  <aside class="explorer">
+    <div class="pane-title">App Explorer</div>
+    <input id="filter" type="search" placeholder="Filter documents…  (⌘G: go to any)" autocomplete="off">
+    <div id="tree" class="tree" role="tree"></div>
+  </aside>
+  <section class="editor-area">
+    <nav id="tabs" class="tabs" role="tablist"></nav>
+    <div id="docs" class="docs">
+      <div class="empty">Open a document from the App Explorer.<br><small>Microflows, nanoflows, domain models and pages open with a diagram; everything else opens as MDL.</small></div>
+    </div>
+    <section class="bottom"><div class="bt-grip" title="Drag to resize"></div>
+      <nav class="bottom-tabs">
+        <button data-panel="errors" class="active">Errors <span id="errCount" class="count">0</span></button>
+        <button data-panel="changes">Changes <span id="chgCount" class="count">0</span></button>
+        <button data-panel="problems">Problems <span id="probCount" class="count">0</span></button>
+        <button data-panel="flags">Flags <span id="flagCount" class="count">0</span></button>
+        <button data-panel="find">Find <span id="findCount" class="count">0</span></button>
+        <button data-panel="output">Output</button>
+        <span class="bt-fill"></span>
+        <button class="bt-min" title="Collapse the panel to its tabs">▾</button><button class="bt-size" data-size="max" title="Maximize the panel (or double-click a tab)">⤢</button>
+      </nav>
+      <div id="panel-errors" class="panel active"><div class="ok muted">No errors. Check (⌘⇧C) validates the MDL in the open editor; Run (⌘S) applies it.</div></div>
+      <div id="panel-changes" class="panel"></div>
+      <div id="panel-problems" class="panel"></div>
+      <div id="panel-flags" class="panel"></div>
+      <div id="panel-find" class="panel"><div class="ok muted">Search results and usages show here. Search from the box at the top, or use Find usages in the Properties pane.</div></div>
+      <pre id="panel-output" class="panel"></pre>
+    </section>
+  </section>
+  <aside class="props">
+    <div class="pane-title">Properties</div>
+    <div id="props" class="props-body"><p class="muted">Select an element in a diagram.</p></div>
+  </aside>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>
