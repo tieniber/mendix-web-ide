@@ -77,9 +77,18 @@ export async function exportPaths(repo, rev, paths, dir) {
       if (!buf) throw new Error(`${rel} (${oid}) is not in the repository`);
       const f = path.join(dir, rel);
       fs.mkdirSync(path.dirname(f), { recursive: true });
-      if (mode === '120000') fs.symlinkSync(buf.toString(), f);
+      if (mode === '120000') writeLink(buf.toString(), f);
       else fs.writeFileSync(f, buf, { mode: mode === '100755' ? 0o755 : 0o644 });
     }));
   } finally { reader.close(); }
   return items.length;
+}
+
+// A symlink, or where the OS will not make one (Windows without developer mode), a file holding
+// its target, as git itself does with core.symlinks=false.
+export function writeLink(target, f) {
+  try { fs.symlinkSync(target, f); } catch (e) {
+    if (e.code !== 'EPERM' && e.code !== 'EACCES' && e.code !== 'ENOTSUP') throw e;
+    fs.writeFileSync(f, target);
+  }
 }

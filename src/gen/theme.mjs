@@ -7,23 +7,20 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { git, exportPaths } from './git.mjs';
 
-async function exportDirs(repo, rev, dirs) {
+async function exportDirs(side, dirs) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mxreview-theme-'));
-  const present = [];
-  for (const d of dirs) if ((await git(repo, ['ls-tree', '--name-only', rev, '--', d])).trim()) present.push(d);
-  if (present.length) await exportPaths(repo, rev, present, tmp);
-  return { tmp, present };
+  await side.export(dirs, tmp);
+  return { tmp };
 }
 
 // Atlas core first (it defines the base styles the others build on), then the rest by name.
 const firstModules = ['atlas_core', 'atlas_web_content', 'datawidgets'];
 const moduleOrder = (a, b) => ((firstModules.indexOf(a) + 1 || 99) - (firstModules.indexOf(b) + 1 || 99)) || a.localeCompare(b);
 
-export async function compileTheme(repo, rev, appDir = '.') {
+export async function compileTheme(side, appDir = '.') {
   const pre = appDir === '.' ? '' : appDir + '/';
-  const { tmp } = await exportDirs(repo, rev, [`${pre}theme/web`, `${pre}themesource`]);
+  const { tmp } = await exportDirs(side, [`${pre}theme/web`, `${pre}themesource`]);
   try {
     const root = path.join(tmp, appDir);
     const web = path.join(root, 'theme', 'web');
@@ -51,13 +48,13 @@ export async function compileTheme(repo, rev, appDir = '.') {
 
 // Atlas design properties (themesource/*/web/design-properties.json) → the class each option adds,
 // in the shape preview.js reads.
-export async function designProperties(repo, rev, appDir = '.') {
+export async function designProperties(side, appDir = '.') {
   const pre = appDir === '.' ? '' : appDir + '/';
-  const list = (await git(repo, ['ls-tree', '-r', '--name-only', rev, '--', `${pre}themesource`])).split('\n').filter((p) => /\/web\/design-properties\.json$/.test(p));
+  const list = [...(await side.list([`${pre}themesource`])).keys()].filter((p) => /\/web\/design-properties\.json$/.test(p));
   const props = {};
   for (const f of list) {
     let j;
-    try { j = JSON.parse(await git(repo, ['show', `${rev}:${f}`])); } catch { continue; }
+    try { j = JSON.parse(String(await side.read(f))); } catch { continue; }
     for (const [widget, items] of Object.entries(j)) for (const d of items || []) {
       if (!d?.name) continue;
       const side = (l) => (l || []).map((x) => ({ name: x.name, top: x.top?.class, right: x.right?.class, bottom: x.bottom?.class, left: x.left?.class }));

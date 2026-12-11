@@ -1,7 +1,8 @@
-// MxReview: a static, read-only review of the model changes in a pull request.
-// Forked from the toolkit web IDE's phone review (m/m.js). Everything the page shows was captured
-// by the generator (src/gen) into the JSON block #mxr-data, keyed by the same /api/... URLs the
-// web IDE asks its server for, so the renderers are unchanged and nothing is fetched at run time.
+// MxReview: a read-only review of the model changes between two versions of a Mendix app.
+// Forked from the toolkit web IDE's phone review (m/m.js). Its answers come by the same /api/...
+// URLs the web IDE asks its server for, so the renderers are unchanged. In a review file they were
+// captured by the generator (src/gen/static.mjs) into the block #mxr-data and nothing is fetched;
+// opened from the mxreview command, a local server (src/server.mjs) answers them as they are asked.
 import { buildSteps, diffSteps, diffLines, domainText, KINDS, oneLine } from './steps.js';
 import { flowVisual, domainVisual, pageVisual, enumVisual, OP_WORD } from './visual.js';
 import { mountCompare } from './preview.js';
@@ -21,6 +22,8 @@ const enc = encodeURIComponent;
 // The captured answers, as the generator wrote them: gzip + base64 by default, plain JSON with
 // --no-compress. Unpacked by the browser itself (DecompressionStream), nothing fetched from a server.
 async function loadData() {
+  const srv = document.getElementById('mxr-server');
+  if (srv) return { server: JSON.parse(srv.textContent) };
   const el = document.getElementById('mxr-data');
   if (el.dataset.encoding !== 'gzip+base64') return JSON.parse(el.textContent);
   if (typeof DecompressionStream === 'undefined') {
@@ -40,7 +43,19 @@ function resolve(url) {
   if (!rebuilt.has(url)) rebuilt.set(url, structuredClone(patch(resolve(v['~of']), v['~delta'] ?? undefined)));
   return rebuilt.get(url);
 }
+const fetched = new Map();
 async function api(url) {
+  if (DATA.server) {
+    // relative to the review's own address (…/r/<id>/), which the server answers under api/…
+    if (!fetched.has(url)) fetched.set(url, fetch(url.slice(1)).then(async (r) => {
+      if (r.status === 404) throw new Error('not in this review');
+      if (!r.ok) throw new Error((await r.text()) || `the MxReview server answered ${r.status}`);
+      return r.json();
+    }).catch((e) => { fetched.delete(url); throw e.name === 'TypeError' ? new Error('MxReview is no longer running: start it again') : e; }));
+    const v = await fetched.get(url);
+    if (v && v.$error) throw new Error(v.$error);
+    return v;
+  }
   if (!Object.prototype.hasOwnProperty.call(DATA.api, url)) throw new Error('not captured in this review');
   const v = resolve(url);
   if (v && v.$error) throw new Error(v.$error);
@@ -133,7 +148,8 @@ function renderReview() {
   const docs = c.docs, files = c.files;
   const seenCount = docs.filter(isSeen).length + files.filter((x) => isSeen(fileDoc(x))).length;
   const total = docs.length + files.length;
-  let h = `<header class="hd"><span class="logo" style="margin-right:4px">MX</span><div class="t"><b>${esc(c.title || 'Model changes')}</b><small>${esc(c.repo || '')} · ${esc(c.baseRef || 'base')} ← ${esc(c.headRef || 'head')} · ${c.short}</small></div><span class="seencnt">${seenCount}/${total} seen</span></header>`;
+  const srv = DATA.server;
+  let h = `<header class="hd">${srv ? `<a class="ib" href="${esc(srv.back)}" title="Pick other versions" aria-label="Pick other versions">${svg('M15 6l-6 6 6 6')}</a>` : '<span class="logo" style="margin-right:4px">MX</span>'}<div class="t"><b>${esc(c.title || 'Model changes')}</b><small>${esc(c.repo || '')} · ${esc(c.baseRef || 'base')} ← ${esc(c.headRef || 'head')} · ${c.short}</small></div>${srv?.refresh ? `<button class="hbtn" ${on(refresh)} title="Read the files on disk again, after saving in Studio Pro">Refresh</button>` : ''}${srv ? `<a class="hbtn" href="${esc(srv.save)}" download title="One HTML file with this review, to share or keep">Save as file</a>` : ''}<span class="seencnt">${seenCount}/${total} seen</span></header>`;
   h += '<div class="wrap" style="padding:12px 0 4px">';
   const byKind = new Map();
   for (const d of docs) byKind.set(d.kind, (byKind.get(d.kind) || 0) + 1);
@@ -362,6 +378,19 @@ function widgetSheet(doc, id, ids) {
     ${refs.size ? `<div class="small" style="margin-top:8px">Refers to:</div><ul class="small mono">${[...refs].map((r) => `<li>${esc(r)}</li>`).join('')}</ul>` : '<div class="small muted" style="padding:8px 0">It refers to no other document.</div>'}
     <button class="btn block" ${on(closeSheet)}>Close</button>`);
 }
+
+// ---------------------------------------------------------------- served locally
+
+// Uncommitted changes: read the working tree again (the server reopens this review), then redraw.
+async function refresh(el) {
+  el.disabled = true;
+  el.textContent = 'Reading…';
+  const r = await fetch(DATA.server.refresh, { method: 'POST' }).catch(() => null);
+  if (!r || !r.ok) { el.textContent = 'Refresh failed'; el.title = r ? await r.text() : 'MxReview is no longer running'; return; }
+  location.reload();
+}
+// Tells the server this page is still open: it stops by itself a while after the last one closes.
+if (DATA.server?.ping) setInterval(() => fetch(DATA.server.ping, { method: 'POST' }).catch(() => {}), 10000);
 
 // ---------------------------------------------------------------- start
 

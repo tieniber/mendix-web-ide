@@ -35,12 +35,44 @@ A reviewer downloads the artifact, unzips it and opens `mxreview.html`.
 | `retention-days` | `14` | how long the artifact is kept |
 | `token` | the workflow's token | fetches the two commits (`contents: read`) |
 
-## Run it locally
+## Run it on your machine
+
+Compare any two versions of an app (branches, tags, commits, or your uncommitted work) without
+pushing anything. MxReview needs [git](https://git-scm.com/downloads) and either the `mxreview`
+executable (no install) or Node.js 22.13+.
 
 ```bash
-npm ci
-node src/gen/generate.mjs --repo path/to/app --base origin/main --head HEAD --out review.html
+npm ci                       # once, in a checkout of MxReview (or use the executable)
+cd path/to/YourApp-main      # the app's folder: the one with the .mpr
+
+mxreview                     # pick the two versions in your browser
+mxreview main feature/x      # review main...feature/x (as its pull request would show it)
+mxreview main                # main...the current commit
+mxreview main --uncommitted  # main...your files on disk, committed or not
+mxreview --uncommitted       # what changed since the last commit
+mxreview main --out r.html   # one HTML file, to share or keep (--open opens it)
+mxreview pick                # pick in the terminal instead
 ```
+
+From a checkout of MxReview, `mxreview` is `node bin/mxreview.mjs` (or `npm link` once).
+
+With no versions named, MxReview opens a **version picker** in the browser: the app's branches
+(local and remote, newest first), tags, and the commits of each, with a filter that also takes a
+pasted commit id. On the right, **Uncommitted changes** is the app as Studio Pro last saved it:
+changed files, new files git does not track yet, and deleted files all count, staged or not.
+Before you compare, it says how many model and other files changed, where the two versions split,
+and warns about a Mendix version change or an MPR v1 app. **Fetch remote** brings the remote
+branches up to date; **Change app** opens another app (it remembers the ones you opened and finds
+the apps in `Documents/Mendix`).
+
+The review then opens in the same window. Its documents load as you open them, so a local review
+has no size limit. **Save as file** writes the single HTML file, as `--out` does; on an
+uncommitted review, **Refresh** reads the files again after you save in Studio Pro.
+
+The page is served by MxReview itself on 127.0.0.1, under a random address that only this run
+knows, and only to requests for that host and port. It reads the repository and changes nothing in
+it; Fetch only updates the remote-tracking branches. MxReview stops a minute after its last page
+closes, or with Ctrl+C.
 
 ## What it shows
 
@@ -57,11 +89,13 @@ Each card has a **Seen** box, kept in the browser per exact content: a document 
 
 ## How it works
 
-`src/gen/generate.mjs` reads the `.mpr` unit index and the `.mxunit` blobs at both revisions with
-`git cat-file`, works out the changed documents, and captures every answer the UI will ask for
-(units at each side, the layouts and snippets a page draws, design properties, the compiled theme,
-MDL) under the same `/api/...` URLs the web IDE's server answers. `src/ui/review.js` reads them from
-the JSON block inside the page. `dist/ui.js` is the prebuilt UI (`npm run build`).
+`src/gen/review.mjs` reads the `.mpr` unit index and the `.mxunit` blobs at both sides with
+`git cat-file` (or, for uncommitted changes, from disk: `src/gen/source.mjs`), works out the changed
+documents, and answers every question the UI asks (units at each side, the layouts and snippets a
+page draws, design properties, the compiled theme, MDL) under the same `/api/...` URLs the web IDE's
+server answers. For a file, `src/gen/static.mjs` captures all the answers into a block inside the
+page; locally, `src/server.mjs` answers them as they are asked. `src/ui/review.js` is the review UI,
+`src/ui/picker.js` the version picker; `dist/` holds both prebuilt (`npm run build`).
 
 **What counts as changed.** A document whose file changed but whose content did not (fields
 stored in another order, new internal ids, empty fields a newer version writes) is left out of the
@@ -84,7 +118,7 @@ differences from the new one (`src/ui/delta.js`), and all the data is gzipped; t
 measured before compression), the least important documents are listed without their contents:
 the domain model, pages and flows come first. Measured on a 2,500-document app, a 459-document change
 gives a 9.9 MB file that is ready in 1 s on a desktop and about 4 s on a phone-speed CPU; a 30-document
-pull request gives under 1 MB.
+pull request gives under 1 MB. Served locally the same review is ready in 0.1 s, with nothing left out.
 
 ## Development
 

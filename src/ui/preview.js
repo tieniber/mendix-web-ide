@@ -72,7 +72,7 @@ function icon(ic, A) {
 }
 
 const WIDGET_KEYS = ['Widgets', 'FooterWidgets'];
-const REV_OK = /^[0-9a-f]{7,40}\^?$/;
+const REV_OK = /^([0-9a-f]{7,40}\^?|worktree)$/;
 
 // Everything the renderer needs to fetch: the layout and each snippet, cached per preview
 async function loadDeps(doc, kind, api, rev = null) {

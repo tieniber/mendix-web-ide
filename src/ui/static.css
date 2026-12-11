@@ -17,3 +17,9 @@ body { background: var(--bg, #f2f4f7); }
 .setaside summary code { font-size: 12px; word-break: break-word; }
 .setaside details > div { padding: 6px 0 2px 4px; line-height: 1.9; max-height: 320px; overflow: auto; }
 details.setaside > summary { font-weight: 600; }
+
+/* served by the mxreview command: header buttons */
+.hd .hbtn { flex: none; border: 1px solid rgba(255,255,255,.35); background: transparent; color: #fff; border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 13px; text-decoration: none; cursor: pointer; white-space: nowrap; }
+.hd .hbtn:hover { background: rgba(255,255,255,.12); }
+.hd .hbtn:disabled { opacity: .6; cursor: default; }
+@media (max-width: 560px) { .hd .hbtn { padding: 6px 7px; font-size: 12px; } }

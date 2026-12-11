@@ -1,11 +1,9 @@
-// The model at one revision, read from git without a checkout: the .mpr's Unit table (the unit
-// tree) and each mprcontents/**/<uuid>.mxunit blob (MPR v2 only).
+// The model at one side of a review (a commit, read from git without a checkout, or the working
+// tree): the .mpr's Unit table (the unit tree) and each mprcontents/**/<uuid>.mxunit (MPR v2 only).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { decodeUnit, uuidFromLE } from './bson.mjs';
-import { git, lsTree } from './git.mjs';
 
 export const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 
@@ -45,42 +43,64 @@ export function topStrings(b, keys = ['$Type', 'Name']) {
   return out;
 }
 
-// The one .mpr at a revision (or the one named).
-export async function findMpr(repo, rev, wanted) {
+const sideName = (side) => (side.worktree ? 'in the working tree' : `at ${side.sha.slice(0, 7)}`);
+
+// The one .mpr on a side (or the one named).
+export async function findMpr(side, wanted) {
   if (wanted) return wanted;
-  const out = (await git(repo, ['ls-tree', '-r', '--name-only', rev])).split('\n').filter((p) => p.endsWith('.mpr'));
-  if (out.length !== 1) throw new Error(out.length ? `more than one .mpr at ${rev.slice(0, 7)}: ${out.join(', ')}; pass --mpr` : `no .mpr at ${rev.slice(0, 7)}`);
+  const out = [...(await side.list()).keys()].filter((p) => p.endsWith('.mpr'));
+  if (out.length !== 1) throw new Error(out.length ? `more than one .mpr ${sideName(side)}: ${out.join(', ')}; pass --mpr` : `no .mpr ${sideName(side)}: is this a Mendix app?`);
   return out[0];
 }
 
-export async function loadModel(repo, rev, mprPath, reader) {
+// The Mendix version that last saved the app on a side, from the .mpr alone (quick: for the picker).
+export async function mendixVersion(side, mprPath) {
+  const mpr = await side.read(mprPath);
+  if (!mpr) return null;
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mxreview-'));
+  try {
+    fs.writeFileSync(path.join(tmp, 'm.mpr'), mpr);
+    if (side.worktree) { const wal = await side.read(mprPath + '-wal'); if (wal) fs.writeFileSync(path.join(tmp, 'm.mpr-wal'), wal); }
+    const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
+    const db = new DatabaseSync(path.join(tmp, 'm.mpr'));
+    try { return db.prepare('select _ProductVersion as v from _MetaData').get()?.v || null; } catch { return null; } finally { db.close(); }
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+}
+
+export async function loadModel(side, mprPath) {
   const dir = path.posix.dirname(mprPath);
   const contents = (dir === '.' ? '' : dir + '/') + 'mprcontents';
   // the Unit table: written to a temp file, since node:sqlite opens files only
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mxreview-'));
   const tmpMpr = path.join(tmp, 'model.mpr');
-  fs.writeFileSync(tmpMpr, await git(repo, ['show', `${rev}:${mprPath}`], { encoding: 'buffer' }));
-  const db = new DatabaseSync(tmpMpr, { readOnly: true });
+  const mpr = await side.read(mprPath);
+  if (!mpr) throw new Error(`no ${mprPath} ${sideName(side)}`);
+  fs.writeFileSync(tmpMpr, mpr);
+  // Studio Pro may have changes in the write-ahead log that are not in the .mpr itself yet
+  if (side.worktree) { const wal = await side.read(mprPath + '-wal'); if (wal) fs.writeFileSync(tmpMpr + '-wal', wal); }
+  // node:sqlite on first use, so the CLI can quiet its experimental warning first (src/gen/quiet.mjs)
+  const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
+  const db = new DatabaseSync(tmpMpr, { readOnly: !side.worktree });
   const cols = db.prepare("select name from pragma_table_info('Unit')").all().map((r) => r.name);
   const rows = db.prepare('select UnitID, ContainerID, ContainmentName from Unit').all();
   let version = null;
   try { version = db.prepare('select _ProductVersion as v from _MetaData').get()?.v || null; } catch { /* older layout */ }
   db.close();
   fs.rmSync(tmp, { recursive: true, force: true });
-  const blobs = await lsTree(repo, rev, contents);
+  const blobs = await side.list([contents]);
   if (!blobs.size) {
     if (cols.includes('Contents')) throw new Error('this app uses the single-file format (MPR v1), which MxReview does not read yet');
-    throw new Error(`no ${contents}/ at ${rev.slice(0, 7)}`);
+    throw new Error(`no ${contents}/ ${sideName(side)}`);
   }
   const units = new Map();
   for (const r of rows) {
     const id = uuidFromLE(Buffer.from(r.UnitID));
     const p = `${contents}/${id.slice(0, 2)}/${id.slice(2, 4)}/${id}.mxunit`;
-    units.set(id, { id, container: r.ContainerID ? uuidFromLE(Buffer.from(r.ContainerID)) : null, containment: r.ContainmentName, path: p, oid: blobs.get(p) || null });
+    units.set(id, { id, container: r.ContainerID ? uuidFromLE(Buffer.from(r.ContainerID)) : null, containment: r.ContainmentName, path: p, entry: blobs.get(p) || null });
   }
   await Promise.all([...units.values()].map(async (u) => {
-    if (!u.oid) return;
-    const b = await reader.read(u.oid);
+    if (!u.entry) return;
+    const b = await side.readEntry(u.entry);
     try { Object.assign(u, topStrings(b)); } catch { u.$Type = '?'; }
     u.type = u.$Type; delete u.$Type;
     u.name = u.Name ?? null; delete u.Name;
@@ -98,8 +118,8 @@ export async function loadModel(repo, rev, mprPath, reader) {
   const byKind = new Map();
   for (const u of units.values()) if (u.name && u.module) byKind.set(`${u.kind}:${u.module}.${u.name}`, u);
   return {
-    rev, mprPath, contents, version, units, byPath,
+    rev: side.id, side, mprPath, contents, version, units, byPath,
     find: (kind, qn) => byKind.get(`${kind}:${qn}`) || null,
-    doc: async (u) => (u?.oid ? decodeUnit(await reader.read(u.oid)) : null),
+    doc: async (u) => (u?.entry ? decodeUnit(await side.readEntry(u.entry)) : null),
   };
 }
