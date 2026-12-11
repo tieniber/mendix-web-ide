@@ -16,7 +16,9 @@ needs captured at build time instead of served.
 Copy [`examples/mxreview.yml`](examples/mxreview.yml) to `.github/workflows/mxreview.yml`. On every
 pull request it:
 
-1. reads the model at the merge base and at the PR head straight from git (no checkout of either, no Studio Pro, no mxbuild);
+1. fetches the merge base and the PR head without the repository's history, and of their files only
+   the ones it reads: the model, the theme, and what the PR changes (no checkout, no Studio Pro, no
+   mxbuild). A checkout with `fetch-depth: 0` earlier in the job is used as it is instead;
 2. writes `mxreview.html` and uploads it as a workflow artifact (private to people who can see the repository);
 3. posts one summary comment on the PR, updated on every push, with a link to the artifact.
 
@@ -31,6 +33,7 @@ A reviewer downloads the artifact, unzips it and opens `mxreview.html`.
 | `comment` | `true` | the PR summary comment |
 | `max-size-mb` | `50` | most data the page carries before compression; past it, the least important documents are listed without contents |
 | `retention-days` | `14` | how long the artifact is kept |
+| `token` | the workflow's token | fetches the two commits (`contents: read`) |
 
 ## Run it locally
 
@@ -67,6 +70,13 @@ sides, a change the upgrade made is grouped under "Converted by Mendix x → y":
 documents of one kind with exactly the same changed fields, one of them new, or a document of a type
 the old version did not have. A document with any change beyond that shared pattern stays in the
 list. `--show-resaved` turns both off.
+
+**Fetching.** `src/ci/fetch.sh` finds the merge base from the two commits' history without trees or
+files (`--filter=tree:0`, deepened 200, 2000, then all commits until git can name it), then fetches the
+merge base and the head at depth 1 with `--filter=blob:none`, and in one request the files the
+generator reads. The generator never runs `git archive`: in such a partial clone it would fetch every
+file of the tree. On Sous (2,500 documents) a review fetched 17–45 MB in about 5 s instead of the
+119 MB full clone, a gap that grows with every year of history.
 
 **Size.** Both versions of every changed document go into the page. The old version is stored as its
 differences from the new one (`src/ui/delta.js`), and all the data is gzipped; the browser unpacks it

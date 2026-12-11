@@ -23,6 +23,9 @@ inputs:
   max-size-mb:
     description: 'Most data the review page carries, in MB before compression. Past it, the least important documents are listed without contents (domain model, pages and flows come first).'
     default: '50'
+  token:
+    description: 'Token to fetch the two commits with (contents: read). The workflow''s own token by default.'
+    default: ${{ github.token }}
   retention-days:
     description: 'Days to keep the review artifact.'
     default: '14'
@@ -45,6 +48,29 @@ runs:
         url="https://github.com/mendixlabs/mxcli/releases/download/${{ inputs.mxcli-version }}/mxcli-linux-amd64"
         if curl -fsSL -o "$RUNNER_TEMP/mxcli" "$url"; then chmod +x "$RUNNER_TEMP/mxcli"; echo "MXREVIEW_MXCLI=$RUNNER_TEMP/mxcli" >> "$GITHUB_ENV";
         else echo "::warning::Could not download mxcli from $url; the review has no MDL view."; fi
+    - name: Fetch the two commits
+      # A full checkout (fetch-depth: 0) is used as it is. Otherwise only the merge base and the head
+      # are fetched, without history, and of their files only those MxReview reads: src/ci/fetch.sh.
+      shell: bash
+      env:
+        BASE: ${{ inputs.base }}
+        HEAD: ${{ inputs.head }}
+        TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+        [ -n "$BASE" ] && [ -n "$HEAD" ] || { echo "::error::No base/head: run on pull_request, or set the base and head inputs."; exit 1; }
+        ws="$GITHUB_WORKSPACE"
+        if git -C "$ws" rev-parse -q --verify "$HEAD^{commit}" >/dev/null 2>&1 && git -C "$ws" merge-base "$BASE" "$HEAD" >/dev/null 2>&1; then
+          echo "MXREVIEW_REPO=$ws" >> "$GITHUB_ENV"
+          echo "Using the checkout in the workspace."
+        else
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          dir="$RUNNER_TEMP/mxreview-git"
+          mb=$(MXREVIEW_GIT_AUTH="AUTHORIZATION: basic $auth" bash "$GITHUB_ACTION_PATH/src/ci/fetch.sh" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$BASE" "$HEAD" "$dir")
+          echo "MXREVIEW_REPO=$dir/snap" >> "$GITHUB_ENV"
+          echo "MXREVIEW_MERGE_BASE=$mb" >> "$GITHUB_ENV"
+        fi
     - name: Generate the review
       shell: bash
       env:
@@ -55,11 +81,11 @@ runs:
         BASE_REF: ${{ github.event.pull_request.base.ref }}
         HEAD_REF: ${{ github.event.pull_request.head.ref }}
         THEME: ${{ inputs.theme }}
+        TOKEN: ${{ inputs.token }}
         MAX_MB: ${{ inputs.max-size-mb }}
       run: |
         set -euo pipefail
-        [ -n "$BASE" ] && [ -n "$HEAD" ] || { echo "::error::No base/head: run on pull_request, or set the base and head inputs."; exit 1; }
-        args=(--repo "$GITHUB_WORKSPACE" --base "$BASE" --head "$HEAD" --out "$RUNNER_TEMP/mxreview/mxreview.html" --json "$RUNNER_TEMP/mxreview-summary.json" --repo-name "$GITHUB_REPOSITORY")
+        args=(--repo "$MXREVIEW_REPO" --base "$BASE" --head "$HEAD" --out "$RUNNER_TEMP/mxreview/mxreview.html" --json "$RUNNER_TEMP/mxreview-summary.json" --repo-name "$GITHUB_REPOSITORY")
         [ -n "$MPR" ] && args+=(--mpr "$MPR")
         [ -n "$TITLE" ] && args+=(--title "$TITLE")
         [ -n "$BASE_REF" ] && args+=(--base-ref "$BASE_REF")
@@ -67,6 +93,12 @@ runs:
         [ "$THEME" = "false" ] && args+=(--no-theme)
         [ -n "$MAX_MB" ] && args+=(--max-mb "$MAX_MB")
         [ -n "${MXREVIEW_MXCLI:-}" ] && args+=(--mxcli "$MXREVIEW_MXCLI")
+        if [ -n "${MXREVIEW_MERGE_BASE:-}" ]; then
+          args+=(--merge-base "$MXREVIEW_MERGE_BASE")
+          # a file the fetch left on the server is fetched on demand: git needs the token for that too
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+        fi
         mkdir -p "$RUNNER_TEMP/mxreview"
         node --disable-warning=ExperimentalWarning "$GITHUB_ACTION_PATH/src/gen/generate.mjs" "${args[@]}"
     - name: Upload the review

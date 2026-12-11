@@ -7,20 +7,13 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
-import { git } from './git.mjs';
+import { git, exportPaths } from './git.mjs';
 
 async function exportDirs(repo, rev, dirs) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mxreview-theme-'));
   const present = [];
   for (const d of dirs) if ((await git(repo, ['ls-tree', '--name-only', rev, '--', d])).trim()) present.push(d);
-  if (!present.length) return { tmp, present };
-  await new Promise((resolve, reject) => {
-    const tar = execFile('tar', ['-x', '-C', tmp], (err) => (err ? reject(err) : resolve()));
-    const g = execFile('git', ['archive', rev, ...present], { cwd: repo, encoding: 'buffer', maxBuffer: 1024 * 1024 * 1024 });
-    g.stdout.pipe(tar.stdin);
-    g.on('error', reject);
-  });
+  if (present.length) await exportPaths(repo, rev, present, tmp);
   return { tmp, present };
 }
 

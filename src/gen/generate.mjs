@@ -5,6 +5,7 @@
 //   node src/gen/generate.mjs --base origin/main --head HEAD [--repo .] [--out mxreview.html]
 //        [--mpr App.mpr] [--title "PR title"] [--base-ref main] [--head-ref feature] [--repo-name owner/app]
 //        [--mxcli ./mxcli] [--no-theme] [--show-resaved] [--max-mb 50] [--no-compress] [--json summary.json]
+//        [--merge-base SHA]
 //
 // The review compares merge-base(base, head) with head, as a pull request does: what landed on the
 // base meanwhile is not part of the change. Nothing is checked out and nothing is written to the repo.
@@ -13,7 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { git, BlobReader } from './git.mjs';
+import { git, BlobReader, exportPaths } from './git.mjs';
 import { loadModel, findMpr, kindOfType } from './model.mjs';
 import { decodeUnit } from './bson.mjs';
 import { canon } from '../ui/canon.js';
@@ -45,7 +46,8 @@ function parseArgs(argv) {
     else if (a === '--show-resaved') o.showResaved = true;
     else if (a === '--max-mb') { o.maxMb = Number(next()); if (!(o.maxMb > 0)) throw new Error('--max-mb needs a positive number'); }
     else if (a === '--no-compress') o.compress = false;
-    else if (a === '-h' || a === '--help') { console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 9).map((l) => l.replace(/^\/\/ ?/, '')).join('\n')); process.exit(0); }
+    else if (a === '--merge-base') o.mergeBase = next();
+    else if (a === '-h' || a === '--help') { console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 10).map((l) => l.replace(/^\/\/ ?/, '')).join('\n')); process.exit(0); }
     else throw new Error(`unknown argument ${a}`);
   }
   if (!o.base || !o.head) throw new Error('--base and --head are required');
@@ -62,8 +64,9 @@ async function main() {
   const t0 = Date.now();
   const sha = async (ref) => (await git(repo, ['rev-parse', '--verify', `${ref}^{commit}`])).trim();
   const head = await sha(o.head);
-  const baseTip = await sha(o.base);
-  const base = (await git(repo, ['merge-base', baseTip, head]).catch(() => '')).trim() || baseTip;
+  const baseTip = o.mergeBase ? null : await sha(o.base);
+  // --merge-base: already known (src/ci/fetch.sh found it without fetching history, so git here could not)
+  const base = o.mergeBase ? await sha(o.mergeBase) : (await git(repo, ['merge-base', baseTip, head]).catch(() => '')).trim() || baseTip;
   const mprPath = await findMpr(repo, head, o.mpr);
   const reader = new BlobReader(repo);
   const [mB, mH] = await Promise.all([loadModel(repo, base, mprPath, reader), loadModel(repo, head, mprPath, reader)]);
@@ -365,12 +368,7 @@ const PROJECT_DESCRIBE = { navigation: 'DESCRIBE NAVIGATION', settings: 'DESCRIB
 // The .mpr and mprcontents/ of a revision in a temp folder, for mxcli to read.
 async function unpack(repo, rev, mprPath, contents) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mxreview-rev-'));
-  await new Promise((resolve, reject) => {
-    const tar = execFile('tar', ['-x', '-C', dir], (err) => (err ? reject(err) : resolve()));
-    const g = execFile('git', ['archive', rev, mprPath, contents], { cwd: repo, encoding: 'buffer', maxBuffer: 2 * 1024 * 1024 * 1024 });
-    g.stdout.pipe(tar.stdin);
-    g.on('error', reject);
-  });
+  await exportPaths(repo, rev, [mprPath, contents], dir);
   return dir;
 }
 
