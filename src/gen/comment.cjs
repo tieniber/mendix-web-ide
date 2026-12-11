@@ -17,6 +17,10 @@ function body(s, artifactUrl, runUrl) {
   const aside = [];
   if (s.converted?.length) aside.push(`${s.converted.length} converted by the upgrade${s.upgrade ? ` from Mendix ${s.upgrade.from} to ${s.upgrade.to}` : ''} (the same automatic change in each)`);
   if (s.resaved?.length) aside.push(`${s.resaved.length} re-saved with no change to the model`);
+  const nc = (s.documents || []).filter((d) => d.notCaptured).length + (s.files || []).filter((f) => f.notCaptured).length;
+  const pp = (s.documents || []).filter((d) => d.previewPartial).length;
+  const what = [nc && `${nc} ${nc === 1 ? 'is' : 'are'} listed in the review without contents`, pp && `${pp} page preview${pp === 1 ? '' : 's'} miss${pp === 1 ? 'es' : ''} some layouts or snippets`].filter(Boolean).join(', and ');
+  if (what) lines.push('', `⚠️ Size limit: ${what}. The review stays under ${s.budget?.maxMb ?? '?'} MB (input \`max-size-mb\`), and the domain model, pages and flows come first.`);
   if (aside.length) lines.push('', `Not listed: ${aside.join('; ')}. The review names ${(s.converted?.length || 0) + (s.resaved?.length || 0) === 1 ? 'it' : 'them'}.`);
   lines.push('', artifactUrl
     ? `**[Download the visual review](${artifactUrl})**: unzip it and open \`mxreview.html\` in a browser (desktop or phone). Diagrams, page previews and step lists of every change.`

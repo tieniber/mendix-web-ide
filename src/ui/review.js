@@ -5,9 +5,10 @@
 import { buildSteps, diffSteps, diffLines, domainText, KINDS, oneLine } from './steps.js';
 import { flowVisual, domainVisual, pageVisual, enumVisual, OP_WORD } from './visual.js';
 import { mountCompare } from './preview.js';
+import { patch } from './delta.js';
 const PV = new Set(['page', 'snippet', 'layout']);
 
-const DATA = JSON.parse(document.getElementById('mxr-data').textContent);
+const DATA = await loadData();
 const $app = document.getElementById('app');
 const $sheet = document.getElementById('sheet');
 
@@ -17,10 +18,31 @@ const enc = encodeURIComponent;
 
 // ---------------------------------------------------------------- plumbing
 
-// The captured answers. A URL the generator did not capture is "not in this review".
+// The captured answers, as the generator wrote them: gzip + base64 by default, plain JSON with
+// --no-compress. Unpacked by the browser itself (DecompressionStream), nothing fetched from a server.
+async function loadData() {
+  const el = document.getElementById('mxr-data');
+  if (el.dataset.encoding !== 'gzip+base64') return JSON.parse(el.textContent);
+  if (typeof DecompressionStream === 'undefined') {
+    document.getElementById('app').innerHTML = '<div class="empty">This browser cannot unpack the review (it needs DecompressionStream: Chrome or Edge 80+, Safari 16.4+, Firefox 113+).</div>';
+    throw new Error('no DecompressionStream');
+  }
+  const bin = await (await fetch('data:application/octet-stream;base64,' + el.textContent.trim())).blob();
+  return JSON.parse(await new Response(bin.stream().pipeThrough(new DecompressionStream('gzip'))).text());
+}
+
+// The captured answers. A URL the generator did not capture is "not in this review". An old-side
+// answer may be stored as a delta from its new side (src/ui/delta.js): rebuilt once, on first use.
+const rebuilt = new Map();
+function resolve(url) {
+  const v = DATA.api[url];
+  if (!v || !v['~of']) return v;
+  if (!rebuilt.has(url)) rebuilt.set(url, structuredClone(patch(resolve(v['~of']), v['~delta'] ?? undefined)));
+  return rebuilt.get(url);
+}
 async function api(url) {
   if (!Object.prototype.hasOwnProperty.call(DATA.api, url)) throw new Error('not captured in this review');
-  const v = DATA.api[url];
+  const v = resolve(url);
   if (v && v.$error) throw new Error(v.$error);
   return v;
 }
@@ -96,6 +118,16 @@ const PICTURE = new Set(['microflow', 'nanoflow', 'domainmodel', 'page', 'snippe
 // flows open on their steps, pages on the preview, the rest on the picture or text
 const defaultMode = (d) => (d.file ? 'diff' : PV.has(d.kind) ? 'preview' : PICTURE.has(d.kind) && !FLOWS.has(d.kind) ? 'picture' : 'diff');
 
+// What the size budget left out, in one sentence, or nothing.
+function budgetNote(b) {
+  if (!b || !(b.notCaptured || b.previewsPartial)) return '';
+  const parts = [];
+  if (b.notCaptured) parts.push(`${plural(b.notCaptured, 'document or file is', 'documents or files are')} listed without their contents`);
+  if (b.previewsPartial) parts.push(`${plural(b.previewsPartial, 'page preview')} ${b.previewsPartial === 1 ? 'misses' : 'miss'} some layouts or snippets`);
+  const t = parts.join(', and ');
+  return `<span class="small" style="color:#b45309">${t[0].toUpperCase() + t.slice(1)}: the review stays under ${esc(b.maxMb)} MB, and the domain model, pages and flows come first. Run MxReview with a larger <code>--max-mb</code> to see everything.</span>`;
+}
+
 function renderReview() {
   const c = review.data;
   const docs = c.docs, files = c.files;
@@ -107,6 +139,7 @@ function renderReview() {
   for (const d of docs) byKind.set(d.kind, (byKind.get(d.kind) || 0) + 1);
   h += `<div class="card" style="flex-direction:column;gap:4px"><span class="ttl">${plural(docs.length, 'model document')} changed${files.length ? `, ${plural(files.length, 'other file')}` : ''}</span>
     <span class="small muted">${[...byKind].map(([k, n]) => `${docBadge(k)} ${n}`).join(' &nbsp; ') || 'No model documents changed.'}</span>
+    ${budgetNote(c.budget)}
     <span class="small muted">Compared: merge base ${esc(String(c.parent || '').slice(0, 7))} → ${esc(c.short)}. Generated ${esc(new Date(c.generated || Date.now()).toLocaleString())}${c.mxcli ? ` · MDL by mxcli ${esc(c.mxcli)}` : ' · no MDL (mxcli not available)'}.</span></div>`;
   let mod = null;
   docs.forEach((d, i) => {
@@ -163,7 +196,7 @@ function docCardHtml(d, i, f) {
   const seen = isSeen(d);
   return `<div class="doc${seen ? ' seen' : ''}" id="doc-${i}"><button class="h" aria-expanded="${isOpen}" ${on(() => { isOpen ? review.open.delete(i) : review.open.add(i); renderReview(f); })}>
     ${d.file ? '<span class="dk" style="background:#64748b">F</span>' : docBadge(d.kind)}
-    <span class="b"><b>${esc(d.file ? d.path.split('/').pop() : d.qn)}</b><small>${esc(d.file ? d.path : d.kind)} · ${STATUS_WORD[d.status] || d.status}</small></span>
+    <span class="b"><b>${esc(d.file ? d.path.split('/').pop() : d.qn)}</b><small>${esc(d.file ? d.path : d.kind)} · ${STATUS_WORD[d.status] || d.status}${d.notCaptured ? ' · <span style="color:#b45309">not captured</span>' : d.previewPartial ? ' · <span style="color:#b45309" title="The review hit its size limit: some layouts or snippets this page draws are placeholders">preview partial</span>' : ''}</small></span>
     <span class="cnt">${count}</span><label class="seenbox" title="Mark seen: kept in this browser, per exact content" onclick="event.stopPropagation()"><input type="checkbox" data-seen="${i}" ${seen ? 'checked' : ''}> Seen</label><span class="chev">${svg(isOpen ? I.up : I.down, 18)}</span></button>
     ${isOpen ? `<div class="body" id="diff-${i}">${diff ? diff.html : '<div class="loading">Drawing…</div>'}</div>` : ''}
   </div>`;
@@ -172,6 +205,11 @@ function docCardHtml(d, i, f) {
 async function loadDiff(d, i, f) {
   if (review.diffs.has(i) && review.diffs.get(i).mode === (review.mode.get(i) || defaultMode(d))) return;
   const c = review.data;
+  if (d.notCaptured) {
+    review.diffs.set(i, { mode: review.mode.get(i) || defaultMode(d), html: `<div class="empty">Not captured: this review stays under ${esc(c.budget?.maxMb ?? '?')} MB, and this one did not fit. Run MxReview with a larger <code>--max-mb</code> to include it.</div>`, count: '' });
+    if (review.open.has(i)) renderReview(f);
+    return;
+  }
   const before = d.status === 'A' ? null : c.parent, after = d.status === 'D' ? null : c.hash;
   const mode = review.mode.get(i) || defaultMode(d);
   let html = '', count = '';

@@ -29,6 +29,7 @@ A reviewer downloads the artifact, unzips it and opens `mxreview.html`.
 | `mxcli-version` | empty | an [mxcli](https://github.com/mendixlabs/mxcli) release tag; adds the MDL text view |
 | `theme` | `true` | compile the app's theme SCSS (Dart Sass) for page previews |
 | `comment` | `true` | the PR summary comment |
+| `max-size-mb` | `50` | most data the page carries before compression; past it, the least important documents are listed without contents |
 | `retention-days` | `14` | how long the artifact is kept |
 
 ## Run it locally
@@ -66,6 +67,14 @@ sides, a change the upgrade made is grouped under "Converted by Mendix x → y":
 documents of one kind with exactly the same changed fields, one of them new, or a document of a type
 the old version did not have. A document with any change beyond that shared pattern stays in the
 list. `--show-resaved` turns both off.
+
+**Size.** Both versions of every changed document go into the page. The old version is stored as its
+differences from the new one (`src/ui/delta.js`), and all the data is gzipped; the browser unpacks it
+(Chrome and Edge 80+, Safari 16.4+, Firefox 113+). Past `--max-mb` (input `max-size-mb`, default 50,
+measured before compression), the least important documents are listed without their contents:
+the domain model, pages and flows come first. Measured on a 2,500-document app, a 459-document change
+gives a 9.9 MB file that is ready in 1 s on a desktop and about 4 s on a phone-speed CPU; a 30-document
+pull request gives under 1 MB.
 
 ## Development
 
