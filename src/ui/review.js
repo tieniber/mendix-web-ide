@@ -6,6 +6,7 @@
 import { buildSteps, diffSteps, diffLines, domainText, KINDS, oneLine } from './steps.js';
 import { flowVisual, domainVisual, pageVisual, enumVisual, OP_WORD } from './visual.js';
 import { mountCompare } from './preview.js';
+import { settingsVisual, navigationVisual, projectSecurityVisual, moduleSecurityVisual } from './config.js';
 import { patch } from './delta.js';
 const PV = new Set(['page', 'snippet', 'layout']);
 
@@ -129,7 +130,9 @@ async function textAt(d, side) {
 }
 
 const review = { data: null, open: new Set(), mode: new Map(), diffs: new Map(), vis: new Map() };
-const PICTURE = new Set(['microflow', 'nanoflow', 'domainmodel', 'page', 'snippet', 'layout', 'enumeration']);
+// the configuration documents, as tables and trees (config.js): their tab is Overview
+const CONFIG = { settings: settingsVisual, navigation: navigationVisual, projectsecurity: projectSecurityVisual, modulesecurity: moduleSecurityVisual };
+const PICTURE = new Set(['microflow', 'nanoflow', 'domainmodel', 'page', 'snippet', 'layout', 'enumeration', ...Object.keys(CONFIG)]);
 // flows open on their steps, pages on the preview, the rest on the picture or text
 const defaultMode = (d) => (d.file ? 'diff' : PV.has(d.kind) ? 'preview' : PICTURE.has(d.kind) && !FLOWS.has(d.kind) ? 'picture' : 'diff');
 
@@ -231,7 +234,7 @@ async function loadDiff(d, i, f) {
   let html = '', count = '';
   const setMode = (m) => on(() => { review.mode.set(i, m); review.diffs.delete(i); loadDiff(d, i, f); });
   const top = PICTURE.has(d.kind) && !d.file
-    ? `<div class="seg seg-top" role="tablist" style="position:static">${PV.has(d.kind) ? `<button role="tab" aria-selected="${mode === 'preview'}" ${setMode('preview')}>Preview</button>` : ''}<button role="tab" aria-selected="${mode === 'picture'}" ${setMode('picture')}>${PV.has(d.kind) ? 'Structure' : 'Picture'}</button><button role="tab" aria-selected="${mode !== 'picture' && mode !== 'preview'}" ${setMode('diff')}>${FLOWS.has(d.kind) ? 'Steps' : 'Text'}</button></div>` : '';
+    ? `<div class="seg seg-top" role="tablist" style="position:static">${PV.has(d.kind) ? `<button role="tab" aria-selected="${mode === 'preview'}" ${setMode('preview')}>Preview</button>` : ''}<button role="tab" aria-selected="${mode === 'picture'}" ${setMode('picture')}>${PV.has(d.kind) ? 'Structure' : CONFIG[d.kind] ? 'Overview' : 'Picture'}</button><button role="tab" aria-selected="${mode !== 'picture' && mode !== 'preview'}" ${setMode('diff')}>${FLOWS.has(d.kind) ? 'Steps' : 'Text'}</button></div>` : '';
   try {
     if (mode === 'preview') {
       // the page drawn in the app's theme, before and after, changed widgets outlined
@@ -253,7 +256,7 @@ async function loadDiff(d, i, f) {
       html = top + `<div class="vis-mount" data-i="${i}"></div>`;
     } else if (mode === 'picture') {
       const [bu, au] = await Promise.all([before ? unitAt(d.path, before) : null, after ? unitAt(d.path, after) : null]);
-      const v = (FLOWS.has(d.kind) ? flowVisual : d.kind === 'domainmodel' ? domainVisual : d.kind === 'enumeration' ? enumVisual : pageVisual)(bu, au, detailSheet);
+      const v = (CONFIG[d.kind] || (FLOWS.has(d.kind) ? flowVisual : d.kind === 'domainmodel' ? domainVisual : d.kind === 'enumeration' ? enumVisual : pageVisual))(bu, au, detailSheet);
       review.vis.set(i, v.el);
       const k = v.counts || {};
       count = `${k['+'] ? `<span class="plus">+${k['+']}</span> ` : ''}${k['-'] ? `<span class="minus">−${k['-']}</span> ` : ''}${k['~'] ? `<span class="tilde">~${k['~']}</span>` : ''}`;

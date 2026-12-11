@@ -112,7 +112,7 @@ export async function loadModel(side, mprPath) {
       cur = cur.container && cur.container !== cur.id ? units.get(cur.container) : null;
     }
     u.kind = kindOfType(u.type);
-    u.qn = u.kind === 'domainmodel' ? u.module : PROJECT_LABEL[u.kind] && !u.module ? PROJECT_LABEL[u.kind] : u.module && u.name ? `${u.module}.${u.name}` : u.name || u.id;
+    u.qn = u.kind === 'domainmodel' ? u.module : u.kind === 'modulesecurity' && u.module ? `${u.module} module security` : PROJECT_LABEL[u.kind] && !u.module ? PROJECT_LABEL[u.kind] : u.module && u.name ? `${u.module}.${u.name}` : u.name || u.id;
   }
   const byPath = new Map([...units.values()].map((u) => [u.path, u]));
   const byKind = new Map();

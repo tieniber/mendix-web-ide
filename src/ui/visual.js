@@ -474,3 +474,6 @@ export function enumVisual(B, A, onTap) {
   }, onTap);
   return { el: root, counts };
 }
+
+// the shell, count line and tap handling, for the configuration overviews (config.js)
+export { shell, countLine, tapper };
