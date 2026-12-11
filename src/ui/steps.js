@@ -1,4 +1,3 @@
-import { canon } from './canon.js';
 // A microflow or nanoflow as a list of steps in flow order, for a phone: decisions become
 // labelled branches indented under the step, loops indent their body, and a branch that ends
 // (return, error) is shown as a branch while the flow carries on at the same level. Also: a
@@ -240,7 +239,13 @@ export function diffSteps(before, after) {
     const b = byId.get(s.id);
     if (b && b.kind === s.kind) { match.set(s, b); used.add(b); byId.delete(s.id); }
   }
-  const same = (a, b) => canon(a.props) === canon(b.props) && a.title === b.title && a.detail === b.detail;
+  // A step is the same when its properties hold the same values, in any order (a re-save or an
+  // upgrade may store them in another order) and ignoring whitespace-only differences: Windows
+  // line endings, re-indented expressions, trailing spaces.
+  const ws = (v) => String(v ?? '').replace(/\r\n?/g, '\n').split('\n').map((l) => l.trim()).filter(Boolean).join('\n');
+  const propMap = (p) => new Map(p.map(([k, v]) => [k, ws(v)]));
+  const sameProps = (a, b) => { const x = propMap(a.props), y = propMap(b.props); return x.size === y.size && [...x].every(([k, v]) => y.get(k) === v); };
+  const same = (a, b) => sameProps(a, b) && ws(a.title) === ws(b.title) && ws(a.detail) === ws(b.detail);
   const out = [];
   let bi = 0;
   const flushRemoved = (upTo) => {
@@ -254,8 +259,9 @@ export function diffSteps(before, after) {
       bi = Math.max(bi, bs.indexOf(b) + 1);
       if (same(s, b)) out.push({ ...s, op: '', bid: b.id });
       else {
-        const was = b.detail !== s.detail ? b.detail : b.title !== s.title ? b.title : '';
-        const changedProps = s.props.filter(([k, val]) => !b.props.some(([k2, v2]) => k2 === k && v2 === val)).map(([k]) => k);
+        const was = ws(b.detail) !== ws(s.detail) ? b.detail : ws(b.title) !== ws(s.title) ? b.title : '';
+        const bp = propMap(b.props);
+        const changedProps = s.props.filter(([k, val]) => bp.get(k) !== ws(val)).map(([k]) => k);
         const gone = b.props.filter(([k]) => !s.props.some(([k2]) => k2 === k)).map(([k]) => k);
         out.push({ ...s, op: '~', bid: b.id, was, before: b, changedProps: [...new Set([...changedProps, ...gone])] });
       }

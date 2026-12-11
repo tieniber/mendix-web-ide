@@ -140,7 +140,7 @@ export function flowVisual(B, A, onTap) {
   for (const [id, x] of opB) if (x === '-' && !info.has(GONE + id)) { const o = ob.get(id)?.o; info.set(GONE + id, { title: o?.Name || o?.Caption || shortType(o), kind: shortType(o) }); info.set('b:' + id, info.get(GONE + id)); }
 
   // flows: an arrow is identified by its ends (mapped into after ids) and its case values
-  const fkey = (f, map) => `${map(f.OriginPointer)}>${map(f.DestinationPointer)}|${JSON.stringify(f.CaseValues || [])}|${!!f.IsErrorHandler}`;
+  const fkey = (f, map) => `${map(f.OriginPointer)}>${map(f.DestinationPointer)}|${canon(f.CaseValues || [])}|${!!f.IsErrorHandler}`;
   const mapB = (id) => toA.get(id) ?? (GONE + id);
   const aKeys = new Set(flowsOf(A).map((f) => fkey(f, (x) => x)));
   const bKeys = new Set(flowsOf(B).map((f) => fkey(f, mapB)));
