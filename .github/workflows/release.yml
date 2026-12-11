@@ -1,11 +1,13 @@
 # The mxreview executables: built on each platform (a single executable is a copy of that
 # platform's Node with MxReview packed in, scripts/build-exe.mjs), each checked by reviewing the
-# test app, then attached to a GitHub release when a v* tag is pushed. Run by hand, it only builds
-# (the executables are the run's artifacts).
+# test app, then attached to a GitHub release when a v* tag is pushed. Run by hand, or when the
+# build itself changes on main, it only builds (the executables are the run's artifacts).
 name: Release
 on:
   push:
     tags: ['v*']
+    branches: [main]
+    paths: [scripts/build-exe.mjs, .github/workflows/release.yml]
   workflow_dispatch:
 permissions:
   contents: read
