@@ -390,7 +390,11 @@ async function refresh(el) {
   location.reload();
 }
 // Tells the server this page is still open: it stops by itself a while after the last one closes.
-if (DATA.server?.ping) setInterval(() => fetch(DATA.server.ping, { method: 'POST' }).catch(() => {}), 10000);
+if (DATA.server?.ping) {
+  const ping = () => fetch(DATA.server.ping, { method: 'POST' }).catch(() => {});
+  ping();
+  setInterval(ping, 10000);
+}
 
 // ---------------------------------------------------------------- start
 
