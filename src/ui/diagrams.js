@@ -205,13 +205,14 @@ export function attrType(a) {
   return k || '?';
 }
 
-// The kind of entity, as Studio Pro colours it: stored, non-persistent, external (OData / REST)
-// or view (OQL). Non-persistent is a deep orange, apart from the amber of "changed".
+// The kind of entity, coloured as Studio Pro's Beta domain model editor does: a pastel header and
+// a strong bar down the left edge. Non-persistent is a deeper orange than Studio Pro's, to stay
+// apart from the amber of "changed".
 export const ENTITY_KINDS = {
-  persistent: { head: '#2f5bd3', label: 'Persistent' },
-  npe: { head: '#b93815', label: 'Non-persistent' },
-  external: { head: '#6d3fd1', label: 'External' },
-  view: { head: '#13795b', label: 'View' },
+  persistent: { head: '#cfe6fc', bar: '#3d97f3', label: 'Persistent' },
+  npe: { head: '#ffdcc2', bar: '#e8590c', label: 'Non-persistent' },
+  external: { head: '#ded4fb', bar: '#8b6ee8', label: 'External' },
+  view: { head: '#c9f2c5', bar: '#3cbf3a', label: 'View' },
 };
 export function entityKind(e) {
   const src = String(e.Source?.$Type || '');
@@ -221,42 +222,65 @@ export function entityKind(e) {
   return g?.Persistable === false ? 'npe' : 'persistent';
 }
 
+// the small type glyph Studio Pro shows before an attribute's name
+function typeGlyph(t) {
+  const k = String(t).split(' → ').pop();
+  if (/^AutoNumber/.test(k)) return '1..';
+  if (/^(Integer|Long)/.test(k)) return '123';
+  if (/^(Decimal|Float|Currency)/.test(k)) return '1.2';
+  if (/^String/.test(k)) return 'Abc';
+  if (/^DateTime/.test(k)) return '◷';
+  if (/^Boolean/.test(k)) return '◐';
+  if (/^Enum/.test(k)) return '☰';
+  if (/^HashString/.test(k)) return '#';
+  if (/^Binary/.test(k)) return '▤';
+  return '·';
+}
+
 export function renderDomainModel(doc) {
   const ents = doc.Entities || [];
   if (!ents.length) return { markup: '', w: 1200, h: 800, objects: new Map(), offset: [60, 60], empty: 'This module has no entities yet. Use + Entity to add one.' };
   const boxes = new Map();
   const objects = new Map();
-  const HDR = 30, ROW = 20, GEN = 18;
+  const HDR = 24, ROW = 17, BAR = 4;
   for (const e of ents) {
     const [x, y] = pt(e.Location);
     const gen = e.MaybeGeneralization?.$Type === 'DomainModels$Generalization' ? e.MaybeGeneralization.Generalization : null;
-    const attrs = (e.Attributes || []).map((a) => [a.Name, attrType(a)]);
-    const longest = Math.max(e.Name.length * 7.6 + 30, ...attrs.map(([n, t]) => n.length * 6.6 + t.length * 6 + 28), gen ? (gen.length + 3) * 6 : 0);
-    const w = Math.max(170, Math.ceil(longest + 20));
-    const h = HDR + (gen ? GEN : 0) + Math.max(1, attrs.length) * ROW + 10;
+    const rules = new Set((e.ValidationRules || []).map((r) => String(r.Attribute || '').split('.').pop()));
+    const attrs = (e.Attributes || []).map((a) => ({ name: a.Name, type: attrType(a), rule: rules.has(a.Name), calc: /Microflow|Calculated/.test(String(a.Value?.$Type || '')) }));
+    const longest = Math.max(e.Name.length * 7.4 + 34, ...attrs.map((a) => a.name.length * 6.5 + a.type.length * 5.6 + 58), gen ? gen.length * 6.4 + 16 : 0);
+    const w = Math.max(160, Math.ceil(longest + 12));
+    const h = HDR + Math.max(1, attrs.length) * ROW + 8;
     boxes.set(e.$ID, { e, x, y, w, h, gen, attrs });
   }
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  for (const b of boxes.values()) { minX = Math.min(minX, b.x); minY = Math.min(minY, b.y); maxX = Math.max(maxX, b.x + b.w); maxY = Math.max(maxY, b.y + b.h); }
+  for (const b of boxes.values()) { minX = Math.min(minX, b.x); minY = Math.min(minY, b.y - (b.gen ? 20 : 0)); maxX = Math.max(maxX, b.x + b.w); maxY = Math.max(maxY, b.y + b.h); }
   const pad = 60, dx = pad - minX, dy = pad - minY;
   const W = maxX - minX + pad * 2 + 160, H = maxY - minY + pad * 2 + 40;
   const conn = (b, c) => { const [px, py] = pt(c, [50, 50]); return [b.x + dx + (b.w * px) / 100, b.y + dy + (b.h * py) / 100]; };
 
   let out = '';
+  // a multiplicity marker: a small circle with 1 or *, a little way along the line from its end
+  const mult = (p, q, t) => {
+    const len = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, d = Math.min(22, len / 4);
+    const cx = p[0] + ((q[0] - p[0]) * d) / len, cy = p[1] + ((q[1] - p[1]) * d) / len;
+    return `<circle cx="${cx}" cy="${cy}" r="6" fill="#fff" stroke="#4b5563"/><text x="${cx}" y="${cy + (t === '*' ? 5 : 3.5)}" text-anchor="middle" style="font-size:${t === '*' ? 12 : 9}px;fill:#374151">${t}</text>`;
+  };
   for (const a of doc.Associations || []) {
     const p = boxes.get(a.ParentPointer), c = boxes.get(a.ChildPointer);
     if (!p || !c) continue;
     objects.set(a.$ID, a);
     const p0 = conn(p, a.ParentConnection), p1 = conn(c, a.ChildConnection);
-    const set = a.Type === 'ReferenceSet';
+    const set = a.Type === 'ReferenceSet', both = a.Owner === 'Both';
     const mx = (p0[0] + p1[0]) / 2, my = (p0[1] + p1[1]) / 2;
-    const lw = a.Name.length * 5.8 + 12;
+    const lw = a.Name.length * 5.6 + 10;
+    // the owner (parent) end has a dot; the other end an arrow, unless both own it
     out += `<g class="el" data-id="${a.$ID}" data-kind="assoc"><path d="M${p0} L${p1}" stroke="transparent" stroke-width="10"/>
-      <path class="shape" d="M${p0} L${p1}" stroke="#7a8597" stroke-width="1.4" fill="none" marker-start="url(#arr)"/>
-      <rect x="${mx - lw / 2}" y="${my - 9}" width="${lw}" height="18" rx="9" fill="#fff" stroke="#d0d5dd"/>
-      <text x="${mx}" y="${my + 4}" text-anchor="middle" style="font-size:10px;fill:#344054">${esc(a.Name)}</text>
-      <text x="${p0[0] + (p1[0] - p0[0]) * 0.12}" y="${p0[1] + (p1[1] - p0[1]) * 0.12 + 13}" style="font-size:11px;font-weight:600;fill:#475467">*</text>
-      <text x="${p0[0] + (p1[0] - p0[0]) * 0.88}" y="${p0[1] + (p1[1] - p0[1]) * 0.88 + 13}" style="font-size:11px;font-weight:600;fill:#475467">${set ? '*' : '1'}</text></g>`;
+      <path class="shape" d="M${p0} L${p1}" stroke="#4b5563" stroke-width="1.1" fill="none" ${both ? '' : 'marker-end="url(#arr)"'}/>
+      <circle cx="${p0[0]}" cy="${p0[1]}" r="2.6" fill="#4b5563"/>${both ? `<circle cx="${p1[0]}" cy="${p1[1]}" r="2.6" fill="#4b5563"/>` : ''}
+      ${mult(p0, p1, set || !both ? '*' : '1')}${mult(p1, p0, set ? '*' : '1')}
+      <rect x="${mx - lw / 2}" y="${my - 8}" width="${lw}" height="16" rx="1" fill="#fff" stroke="#6b7280"/>
+      <text x="${mx}" y="${my + 3.5}" text-anchor="middle" style="font-size:10px;fill:#1f2937">${esc(a.Name)}</text></g>`;
   }
   const crossByParent = new Map();
   for (const a of doc.CrossAssociations || []) {
@@ -267,24 +291,29 @@ export function renderDomainModel(doc) {
   for (const b of boxes.values()) {
     const e = b.e, x = b.x + dx, y = b.y + dy;
     objects.set(e.$ID, e);
-    const kind = entityKind(e), head = ENTITY_KINDS[kind].head, r = 8;
-    // card with a soft shadow, a solid coloured header, rows of name and right-aligned type
-    let s = `<rect x="${x + 1}" y="${y + 2}" width="${b.w}" height="${b.h}" rx="${r}" fill="#101828" opacity=".08"/>
-      <rect class="shape" x="${x}" y="${y}" width="${b.w}" height="${b.h}" rx="${r}" fill="#fff" stroke="#d0d5dd" stroke-width="1"/>
-      <path d="M${x},${y + HDR} V${y + r} q0,-${r} ${r},-${r} H${x + b.w - r} q${r},0 ${r},${r} V${y + HDR} z" fill="${head}"/>
-      <text x="${x + 12}" y="${y + 20}" style="font-weight:600;font-size:12.5px;fill:#fff">${esc(e.Name)}</text>`;
-    if (kind === 'npe') s += `<text x="${x + b.w - 10}" y="${y + 19}" text-anchor="end" style="font-size:9.5px;fill:#ffe3d3;letter-spacing:.04em">NPE</text>`;
-    if (kind === 'external' || kind === 'view') s += `<text x="${x + b.w - 10}" y="${y + 19}" text-anchor="end" style="font-size:9.5px;fill:#ffffffcc;letter-spacing:.04em">${kind.toUpperCase()}</text>`;
-    let ry = y + HDR;
-    if (b.gen) { s += `<text x="${x + 12}" y="${ry + 13}" style="font-size:10px;fill:#667085">extends ${esc(b.gen)}</text><line x1="${x}" x2="${x + b.w}" y1="${ry + GEN}" y2="${ry + GEN}" stroke="#eaecf0"/>`; ry += GEN; }
-    ry += 4;
-    b.attrs.forEach(([n, t], i) => {
-      const cy = ry + i * ROW;
-      if (i % 2) s += `<rect x="${x + 1}" y="${cy}" width="${b.w - 2}" height="${ROW}" fill="#f9fafb"/>`;
-      s += `<text data-attr="${esc(n)}" x="${x + 12}" y="${cy + 14}" style="font-size:11.5px;fill:#101828">${esc(n)}</text>
-        <text data-attr="${esc(n)}" x="${x + b.w - 12}" y="${cy + 14}" text-anchor="end" style="font-size:11px;fill:#667085">${esc(t)}</text>`;
+    const kind = entityKind(e), k = ENTITY_KINDS[kind];
+    let s = '';
+    if (b.gen) {
+      const tw = b.gen.length * 6.1 + 12;
+      s += `<rect x="${x}" y="${y - 19}" width="${tw}" height="15" fill="#1d6fe0"/><text x="${x + 6}" y="${y - 8}" style="font-size:10px;fill:#fff">${esc(b.gen)}</text>
+        <path d="M${x + tw + 4},${y - 11.5} h10 v6" fill="none" stroke="#9aa4b2"/>`;
+    }
+    s += `<rect x="${x + 1}" y="${y + 1.5}" width="${b.w}" height="${b.h}" fill="#101828" opacity=".07"/>
+      <rect class="shape" x="${x}" y="${y}" width="${b.w}" height="${b.h}" fill="#fff" stroke="#c3ccd8" stroke-width="1"/>
+      <rect x="${x}" y="${y}" width="${b.w}" height="${HDR}" fill="${k.head}"/>
+      <rect x="${x}" y="${y}" width="${BAR}" height="${b.h}" fill="${k.bar}"/>
+      <rect x="${x + 11}" y="${y + 7}" width="10" height="10" rx="1" fill="none" stroke="${k.bar}" stroke-width="1.2"/><path d="M${x + 13.5},${y + 10} h5 M${x + 13.5},${y + 12} h5 M${x + 13.5},${y + 14} h5" stroke="${k.bar}" stroke-width=".9"/>
+      <text x="${x + 27}" y="${y + 16.5}" style="font-size:12px;fill:#1f2937">${esc(e.Name)}</text>`;
+    const ry = y + HDR + 4;
+    b.attrs.forEach((a, i) => {
+      const cy = ry + i * ROW + 12.5;
+      s += `<text x="${x + 11}" y="${cy}" style="font-size:9px;fill:#4b5563;font-family:var(--mono, monospace)">${typeGlyph(a.type)}</text>
+        <text data-attr="${esc(a.name)}" x="${x + 32}" y="${cy}" style="font-size:11.5px;fill:#1f2937">${esc(a.name)}</text>
+        <text data-attr="${esc(a.name)}" x="${x + b.w - (a.rule || a.calc ? 22 : 8)}" y="${cy}" text-anchor="end" style="font-size:10px;fill:#8a94a6">${esc(a.type)}</text>`;
+      if (a.rule) s += `<path d="M${x + b.w - 16},${cy - 4} l3,3 l6,-7" fill="none" stroke="#16a34a" stroke-width="1.5"/>`;
+      else if (a.calc) s += `<circle cx="${x + b.w - 12}" cy="${cy - 3.5}" r="3" fill="none" stroke="#1d6fe0" stroke-width="2"/>`;
     });
-    if (!b.attrs.length) s += `<text x="${x + 12}" y="${ry + 14}" style="font-size:11px;fill:#98a2b3">no attributes</text>`;
+    if (!b.attrs.length) s += `<text x="${x + 11}" y="${ry + 12.5}" style="font-size:11px;fill:#98a2b3">no attributes</text>`;
     const cross = crossByParent.get(e.$ID) || [];
     cross.forEach((a, i) => {
       const cy = y + b.h + 16 + i * 14;

@@ -324,7 +324,7 @@ export function domainVisual(B, A, onTap) {
   };
   const one = (doc, side) => { const r = renderDomainModel(doc); const el = svgOf(r); paint(el, doc, { side }); return { el, size: r }; };
   const kinds = new Set([...(A?.Entities || []), ...(B?.Entities || [])].map(entityKind));
-  const legend = Object.entries(ENTITY_KINDS).filter(([k]) => kinds.has(k)).map(([, v]) => `<span class="dm-key"><i style="background:${v.head}"></i>${v.label}</span>`).join('');
+  const legend = Object.entries(ENTITY_KINDS).filter(([k]) => kinds.has(k)).map(([, v]) => `<span class="dm-key"><i style="background:${v.head};box-shadow:inset 3px 0 0 ${v.bar}"></i>${v.label}</span>`).join('');
   const root = shell({
     modes: [B && 'before', B && A && 'changes', A && 'after'].filter(Boolean), initial: B && A ? 'changes' : A ? 'after' : 'before', zoomable: true,
     counts: countLine(counts) + (kinds.size > 1 ? `<div class="dm-legend">${legend}</div>` : ''),
