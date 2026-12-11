@@ -24,8 +24,8 @@ jobs:
           - { os: macos-15-intel, name: macos-x64 }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with: { node-version: '22' }
       - run: npm ci --no-audit --no-fund
       - run: npm run build
@@ -45,7 +45,7 @@ jobs:
           cd build
           if [ "$RUNNER_OS" = Windows ]; then 7z a -bd "../mxreview-${{ matrix.name }}.zip" mxreview.exe >/dev/null
           else tar -czf "../mxreview-${{ matrix.name }}.tar.gz" mxreview; fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: mxreview-${{ matrix.name }}
           path: mxreview-${{ matrix.name }}.*
@@ -57,7 +57,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with: { path: dist, merge-multiple: true }
       - env:
           GH_TOKEN: ${{ github.token }}

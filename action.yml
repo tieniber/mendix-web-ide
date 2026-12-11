@@ -36,7 +36,7 @@ outputs:
 runs:
   using: composite
   steps:
-    - uses: actions/setup-node@v4
+    - uses: actions/setup-node@v5
       with: { node-version: '22' }
     - name: Install MxReview
       shell: bash
@@ -103,14 +103,14 @@ runs:
         node --disable-warning=ExperimentalWarning "$GITHUB_ACTION_PATH/src/gen/generate.mjs" "${args[@]}"
     - name: Upload the review
       id: upload
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v6
       with:
         name: mxreview-${{ github.event.pull_request.number || github.run_id }}
         path: ${{ runner.temp }}/mxreview/mxreview.html
         retention-days: ${{ inputs.retention-days }}
     - name: Comment on the pull request
       if: inputs.comment == 'true' && github.event.pull_request.number
-      uses: actions/github-script@v7
+      uses: actions/github-script@v8
       env:
         SUMMARY: ${{ runner.temp }}/mxreview-summary.json
         ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
