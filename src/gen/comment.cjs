@@ -14,6 +14,10 @@ function body(s, artifactUrl, runUrl) {
     for (const d of docs.slice(0, 60)) lines.push(`| ${d.module} | \`${d.qn.split('.').pop()}\` | ${KIND[d.kind] || d.kind} | ${WORD[d.status] || d.status} |`);
     if (docs.length > 60) lines.push(`| | … and ${docs.length - 60} more | | |`);
   }
+  const aside = [];
+  if (s.converted?.length) aside.push(`${s.converted.length} converted by the upgrade${s.upgrade ? ` from Mendix ${s.upgrade.from} to ${s.upgrade.to}` : ''} (the same automatic change in each)`);
+  if (s.resaved?.length) aside.push(`${s.resaved.length} re-saved with no change to the model`);
+  if (aside.length) lines.push('', `Not listed: ${aside.join('; ')}. The review names them.`);
   lines.push('', artifactUrl
     ? `**[Download the visual review](${artifactUrl})**: unzip it and open \`mxreview.html\` in a browser (desktop or phone). Diagrams, page previews and step lists of every change.`
     : `The visual review is attached to [this workflow run](${runUrl}).`);

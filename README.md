@@ -59,6 +59,14 @@ Each card has a **Seen** box, kept in the browser per exact content: a document 
 MDL) under the same `/api/...` URLs the web IDE's server answers. `src/ui/review.js` reads them from
 the JSON block inside the page. `dist/ui.js` is the prebuilt UI (`npm run build`).
 
+**What counts as changed.** A document whose file changed but whose content did not (fields
+stored in another order, new internal ids, empty fields a newer version writes) is left out of the
+list and named in a collapsed "re-saved" line. When the Mendix version differs between the two
+sides, a change the upgrade made is grouped under "Converted by Mendix x → y": three or more
+documents of one kind with exactly the same changed fields, one of them new, or a document of a type
+the old version did not have. A document with any change beyond that shared pattern stays in the
+list. `--show-resaved` turns both off.
+
 ## Development
 
 ```bash

@@ -118,11 +118,41 @@ function renderReview() {
     h += `<div class="sec">Other files · ${files.length}</div>`;
     files.forEach((x, i) => { h += docCardHtml(fileDoc(x), 1000 + i); });
   }
+  h += setAsideHtml(c);
   h += '</div>';
   $app.innerHTML = h;
+  for (const g of $app.querySelectorAll('details[data-g]')) g.addEventListener('toggle', () => { review.groups[g.dataset.g] = g.open; });
   for (const m of $app.querySelectorAll('.vis-mount')) { const v = review.vis.get(Number(m.dataset.i)); if (v) m.appendChild(v); }
   docs.forEach((d, i) => { if (review.open.has(i)) loadDiff(d, i); });
   files.forEach((x, i) => { if (review.open.has(1000 + i)) loadDiff(fileDoc(x), 1000 + i); });
+}
+
+// The documents taken out of the list, so a reviewer can still see what they were: converted by a
+// Mendix upgrade (grouped by the fields the converter touched), and re-saved with nothing changed.
+function setAsideHtml(c) {
+  let h = '';
+  const conv = c.converted || [], res = c.resaved || [];
+  review.groups = review.groups || {};
+  const names = (list) => list.map((d) => `${docBadge(d.kind)} ${esc(d.qn)}`).join('<br>');
+  if (conv.length) {
+    const groups = new Map();
+    for (const d of conv) { const k = `${d.kind}|${(d.fields || []).join(', ')}`; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(d); }
+    const up = c.upgrade ? `Mendix ${esc(c.upgrade.from)} → ${esc(c.upgrade.to)}` : 'the Mendix upgrade';
+    h += `<div class="sec">Converted by ${up} · ${conv.length}</div>
+      <div class="card setaside"><p class="small muted">The same automatic change in many documents, made by the upgrade rather than by a person. A document with any other change is in the list above.</p>`;
+    let gi = 0;
+    for (const [k, list] of groups) {
+      const [kind, fields] = k.split('|');
+      h += `<details data-g="c${gi}"${review.groups['c' + gi] ? ' open' : ''}><summary>${docBadge(kind)} ${plural(list.length, kind, kind.endsWith('s') ? kind : kind + 's')} · <code>${esc(fields)}</code></summary><div class="small">${names(list)}</div></details>`;
+      gi++;
+    }
+    h += '</div>';
+  }
+  if (res.length) {
+    h += `<details class="card setaside" data-g="r"${review.groups.r ? ' open' : ''}><summary>${plural(res.length, 'document')} re-saved with no change to the model</summary>
+      <p class="small muted">Their files changed (field order, internal ids, empty fields a newer version stores), their content did not.</p><div class="small">${names(res)}</div></details>`;
+  }
+  return h;
 }
 
 const STATUS_WORD = { A: 'added', M: 'changed', D: 'deleted' };

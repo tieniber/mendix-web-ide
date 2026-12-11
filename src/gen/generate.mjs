@@ -4,7 +4,7 @@
 //
 //   node src/gen/generate.mjs --base origin/main --head HEAD [--repo .] [--out mxreview.html]
 //        [--mpr App.mpr] [--title "PR title"] [--base-ref main] [--head-ref feature] [--repo-name owner/app]
-//        [--mxcli ./mxcli] [--no-theme] [--json summary.json]
+//        [--mxcli ./mxcli] [--no-theme] [--show-resaved] [--json summary.json]
 //
 // The review compares merge-base(base, head) with head, as a pull request does: what landed on the
 // base meanwhile is not part of the change. Nothing is checked out and nothing is written to the repo.
@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { git, BlobReader } from './git.mjs';
 import { loadModel, findMpr, kindOfType } from './model.mjs';
 import { decodeUnit } from './bson.mjs';
+import { canon } from '../ui/canon.js';
 import { compileTheme, designProperties } from './theme.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -39,6 +40,7 @@ function parseArgs(argv) {
     else if (a === '--mxcli') o.mxcli = next();
     else if (a === '--json') o.json = next();
     else if (a === '--no-theme') o.theme = false;
+    else if (a === '--show-resaved') o.showResaved = true;
     else if (a === '-h' || a === '--help') { console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 9).map((l) => l.replace(/^\/\/ ?/, '')).join('\n')); process.exit(0); }
     else throw new Error(`unknown argument ${a}`);
   }
@@ -87,21 +89,75 @@ async function main() {
   const order = (d) => (d.module === '(App)' ? '0' : '1') + d.module + '\u0000' + d.qn;
   docs.sort((a, b) => order(a).localeCompare(order(b)));
 
+  // ---- re-saved, not changed: a Mendix upgrade, or Studio Pro and mxcli writing a unit again,
+  // rewrites its bytes (field order, new $IDs, empty lists for new fields) without changing it.
+  // Compared by content, those leave the list; the page names them in one collapsed line.
+  const side = { [base]: mB, [head]: mH };
+  const decoded = new Map();
+  const docAt = async (rev, d) => {
+    const key = `${rev}:${d.path}`;
+    if (!decoded.has(key)) {
+      const u = side[rev].byPath.get(d.path);
+      decoded.set(key, u ? await side[rev].doc(u) : decodeUnit(await reader.read((await git(repo, ['rev-parse', `${rev}:${d.path}`])).trim())));
+    }
+    return decoded.get(key);
+  };
+  const resaved = [];
+  if (!o.showResaved) {
+    for (let i = docs.length - 1; i >= 0; i--) {
+      const d = docs[i];
+      if (d.status !== 'M') continue;
+      const same = await Promise.all([docAt(base, d), docAt(head, d)]).then(([a, b]) => canon(a) === canon(b)).catch(() => false);
+      if (same) { resaved.unshift(d); docs.splice(i, 1); decoded.delete(`${base}:${d.path}`); decoded.delete(`${head}:${d.path}`); }
+    }
+  }
+  if (resaved.length) log(`${resaved.length} document(s) re-saved with no content change, left out of the list`);
+
+  // ---- converted by a Mendix upgrade: when the version differs, the converter rewrites many
+  // documents of a kind in exactly the same fields (11.17 moved every popup page's close action into
+  // a new property), and adds units of types the old version did not have. Those form one collapsed
+  // group naming the fields; a document with any change beyond the shared pattern stays in the list.
+  const converted = [];
+  const upgraded = mB.version && mH.version && mB.version !== mH.version;
+  if (upgraded && !o.showResaved) {
+    const baseTypes = new Set([...mB.units.values()].map((u) => u.type));
+    const sig = new Map();
+    for (const d of docs) {
+      if (d.status === 'A' && d.type && !baseTypes.has(d.type)) { d.fields = [`new document type ${d.type}`]; d.upgrade = true; continue; }
+      if (d.status !== 'M') continue;
+      const ch = changedFields(JSON.parse(canon(await docAt(base, d))), JSON.parse(canon(await docAt(head, d))));
+      d.fields = [...new Set(ch.map((c) => c.path))].sort();
+      if (!ch.some((c) => c.added)) continue;
+      const key = d.kind + '|' + d.fields.join(',');
+      sig.set(key, (sig.get(key) || 0) + 1);
+      d.sig = key;
+    }
+    for (let i = docs.length - 1; i >= 0; i--) {
+      const d = docs[i];
+      if (d.upgrade || (d.sig && sig.get(d.sig) >= UPGRADE_PATTERN_MIN)) {
+        converted.unshift({ qn: d.qn, kind: d.kind, module: d.module, status: d.status, fields: d.fields });
+        docs.splice(i, 1);
+      }
+      delete d.sig; delete d.fields; delete d.upgrade;
+    }
+    if (converted.length) log(`${converted.length} document(s) converted by the upgrade ${mB.version} → ${mH.version}, grouped`);
+  }
+
   // ---- the answers the UI will ask for, keyed by its own URLs
   const api = {};
   const subject = (await git(repo, ['show', '-s', '--format=%s%x09%cI', head])).trim().split('\t');
   const review = {
     title: o.title || subject[0], repo: o.repoName || path.basename(repo), baseRef: o.baseRef || o.base, headRef: o.headRef || o.head,
-    hash: head, short: head.slice(0, 7), parent: base, at: subject[1], docs, files, generated: new Date().toISOString(),
+    hash: head, short: head.slice(0, 7), parent: base, at: subject[1], docs, files,
+    resaved: resaved.map(({ qn, kind, module }) => ({ qn, kind, module })), converted,
+    upgrade: upgraded ? { from: mB.version, to: mH.version } : null, generated: new Date().toISOString(),
     mendix: mH.version, mxcli: null,
   };
   api['/api/review'] = review;
-  const side = { [base]: mB, [head]: mH };
   for (const d of docs) {
     for (const rev of [d.status === 'A' ? null : base, d.status === 'D' ? null : head]) {
       if (!rev) continue;
-      const u = side[rev].byPath.get(d.path);
-      const doc = u ? await side[rev].doc(u) : decodeUnit(await reader.read((await git(repo, ['rev-parse', `${rev}:${d.path}`])).trim()));
+      const doc = await docAt(rev, d);
       api[`/api/unitat?path=${enc(d.path)}&side=${rev}`] = { doc };
       if (['page', 'snippet', 'layout'].includes(d.kind)) await capturePreviewDeps(api, doc, side[rev], rev);
     }
@@ -157,8 +213,24 @@ async function main() {
   if (o.json) {
     const counts = {};
     for (const d of docs) counts[d.kind] = (counts[d.kind] || 0) + 1;
-    fs.writeFileSync(o.json, JSON.stringify({ title: review.title, base, head, mendix: review.mendix, documents: docs.map(({ qn, kind, status, module }) => ({ qn, kind, status, module })), files: files.map(({ path: p, status }) => ({ path: p, status })), counts }, null, 2));
+    fs.writeFileSync(o.json, JSON.stringify({ title: review.title, base, head, mendix: review.mendix, documents: docs.map(({ qn, kind, status, module }) => ({ qn, kind, status, module })), files: files.map(({ path: p, status }) => ({ path: p, status })), resaved: review.resaved, converted, upgrade: review.upgrade, counts }, null, 2));
   }
+}
+
+// A document is "converted" only when at least this many of its kind share its exact change pattern.
+const UPGRADE_PATTERN_MIN = 3;
+
+// The fields that differ between two canon()ed documents, as paths with list positions shown as
+// [] (so the same change in the third widget and the fifth reads the same); added marks a field the
+// old side did not have at all.
+function changedFields(a, b, at = '', out = []) {
+  const obj = (x) => x && typeof x === 'object';
+  if (!obj(a) || !obj(b) || Array.isArray(a) !== Array.isArray(b)) {
+    if (JSON.stringify(a) !== JSON.stringify(b)) out.push({ path: at.replace(/^\./, '') || '(document)', added: a === undefined });
+    return out;
+  }
+  for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) changedFields(a[k], b[k], Array.isArray(a) ? `${at}[]` : `${at}.${k}`, out);
+  return out;
 }
 
 // Snippets and layouts a page, snippet or layout draws inside itself, at the same revision,

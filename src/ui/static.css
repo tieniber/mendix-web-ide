@@ -7,3 +7,13 @@ body { background: var(--bg, #f2f4f7); }
 @media (min-width: 760px) {
   .mk-phone, .shot-cmp { max-width: 420px; }
 }
+
+/* documents set aside: converted by an upgrade, or re-saved with no change */
+.setaside { display: block; padding: 10px 14px; }
+.setaside p { margin: 0 0 6px; }
+.setaside details { padding: 6px 0; border-top: 1px solid var(--line, #e5e7eb); }
+.setaside details:first-of-type { border-top: 0; }
+.setaside summary { cursor: pointer; line-height: 1.6; }
+.setaside summary code { font-size: 12px; word-break: break-word; }
+.setaside details > div { padding: 6px 0 2px 4px; line-height: 1.9; max-height: 320px; overflow: auto; }
+details.setaside > summary { font-weight: 600; }

@@ -107,6 +107,24 @@ db.commit(); db.close()
 with open(os.path.join(out, 'README.md'), 'a') as f: f.write('\nChanged on the feature branch.\n')
 os.makedirs(os.path.join(out, 'javasource', 'myfirstmodule', 'actions'), exist_ok=True)
 with open(os.path.join(out, 'javasource', 'myfirstmodule', 'actions', 'Hello.java'), 'w') as f: f.write('package myfirstmodule.actions;\n\npublic class Hello {}\n')
+# 7. re-save a microflow without changing it: the same fields in another order, as a newer Studio Pro
+# or mxcli may write them. MxReview must leave it out of the changed list.
+p, d = unit('Microflows$Microflow', 'RetrieveExamples')
+d[:] = d[:2] + list(reversed(d[2:])); B.dump(d, p); rehash(p)
 git_commit('Feature: review test changes')
+
+# The branch `upgrade` stands in for a Mendix version upgrade: the version goes up and the converter
+# adds the same new field to every microflow. One microflow also gets a real edit on top, which must
+# stay in the list; the rest are grouped as converted by the upgrade.
+sh('git', 'checkout', '-q', '-b', 'upgrade', 'main')
+db = sqlite3.connect(os.path.join(out, 'TestApp.mpr'))
+old_version = db.execute('select _ProductVersion from _MetaData').fetchone()[0]
+db.execute('update _MetaData set _ProductVersion=?', ('11.99.0',)); db.commit(); db.close()
+for p, d, m in list(units()):
+    if m.get('$Type') != 'Microflows$Microflow': continue
+    d.append((0x08, 'UseNewConverterField', False))
+    if m.get('Name') == 'MyFirstLogic': walk(d, mf)
+    B.dump(d, p); rehash(p)
+git_commit(f'Upgrade from Mendix {old_version} to 11.99.0')
 sh('git', 'checkout', '-q', 'main')
 print(out)
