@@ -17,9 +17,9 @@ export const DEVICES = { phone: [390, 844], tablet: [768, 1024], desktop: [1280,
 // browser (its own key: a phone default stored by the web IDE does not carry over); Web by default.
 const DEVICE_NAMES = [['desktop', 'Web'], ['tablet', 'Tablet'], ['phone', 'Mobile']];
 const DEVICE_KEY = 'mxreview.pvDevice';
-const savedDevice = () => { try { const d = localStorage.getItem(DEVICE_KEY); return DEVICES[d] ? d : 'desktop'; } catch { return 'desktop'; } };
-const saveDevice = (d) => { try { localStorage.setItem(DEVICE_KEY, d); } catch { /* private mode */ } };
-const deviceButtons = () => DEVICE_NAMES.map(([k, n]) => `<button data-dev="${k}" title="${n} profile">${n}</button>`).join('');
+export const savedDevice = () => { try { const d = localStorage.getItem(DEVICE_KEY); return DEVICES[d] ? d : 'desktop'; } catch { return 'desktop'; } };
+export const saveDevice = (d) => { try { localStorage.setItem(DEVICE_KEY, d); } catch { /* private mode */ } };
+export const deviceButtons = () => DEVICE_NAMES.map(([k, n]) => `<button data-dev="${k}" title="${n} profile">${n}</button>`).join('');
 
 let assetsP = null;
 const assets = (api) => (assetsP ||= api('/api/preview-assets').catch(() => ({ props: {}, images: {}, cssText: '' })));

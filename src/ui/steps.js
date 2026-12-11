@@ -265,23 +265,56 @@ export function diffSteps(before, after) {
   return out;
 }
 
-// Line diff (longest common subsequence) for MDL and other text, with unchanged runs folded
+// Myers' O((N+M)D) shortest edit script over lines (hashed to numbers). Keeps one V slice per
+// edit distance step; past a budget (two very different texts) it gives the old lines removed and
+// the new ones added, which is still a correct diff.
+function myers(A, B) {
+  const ids = new Map(), id = (t) => { let v = ids.get(t); if (v == null) ids.set(t, (v = ids.size)); return v; };
+  const a = Int32Array.from(A, id), b = Int32Array.from(B, id);
+  const n = a.length, m = b.length, max = n + m, off = max + 1;
+  const whole = () => [...A.map((text) => ({ op: '-', text })), ...B.map((text) => ({ op: '+', text }))];
+  if (!n || !m) return whole();
+  const BUDGET = 4e7; // ints kept across the trace
+  const v = new Int32Array(2 * max + 3);
+  const trace = [];
+  let used = 0, D = -1;
+  outer: for (let d = 0; d <= max; d++) {
+    used += 2 * d + 1;
+    if (used > BUDGET) return whole();
+    trace.push(v.slice(off - d, off + d + 1));
+    for (let k = -d; k <= d; k += 2) {
+      let x = k === -d || (k !== d && v[off + k - 1] < v[off + k + 1]) ? v[off + k + 1] : v[off + k - 1] + 1;
+      let y = x - k;
+      while (x < n && y < m && a[x] === b[y]) { x++; y++; }
+      v[off + k] = x;
+      if (x >= n && y >= m) { D = d; break outer; }
+    }
+  }
+  // walk back: trace[d] holds V as it was before step d, for k in [-d, d]
+  const rev = [];
+  let x = n, y = m;
+  for (let d = D; d > 0; d--) {
+    const V = trace[d], at = (k) => V[k + d];
+    const k = x - y;
+    const down = k === -d || (k !== d && at(k - 1) < at(k + 1));
+    const pk = down ? k + 1 : k - 1, px = at(pk), py = px - pk;
+    const mx = down ? px : px + 1, my = down ? py + 1 : py; // the point after the edit, where the snake starts
+    while (x > mx && y > my) { rev.push({ op: '', text: A[x - 1] }); x--; y--; }
+    rev.push(down ? { op: '+', text: B[py] } : { op: '-', text: A[px] });
+    x = px; y = py;
+  }
+  while (x > 0 && y > 0) { rev.push({ op: '', text: A[x - 1] }); x--; y--; }
+  return rev.reverse();
+}
+
+// Line diff (Myers) for MDL and other text, with unchanged runs folded
 export function diffLines(a, b) {
   const A0 = String(a || '').split('\n'), B0 = String(b || '').split('\n');
   let head = 0; while (head < A0.length && head < B0.length && A0[head] === B0[head]) head++;
   let tail = 0; while (tail < A0.length - head && tail < B0.length - head && A0[A0.length - 1 - tail] === B0[B0.length - 1 - tail]) tail++;
   const A = A0.slice(head, A0.length - tail), B = B0.slice(head, B0.length - tail);
-  const n = A.length, m = B.length;
-  if (n * m > 4e6) return [{ op: '~', text: 'Too large to compare line by line on a phone.' }];
-  const dp = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
-  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) dp[i][j] = A[i] === B[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
   const out = A0.slice(0, head).map((text) => ({ op: '', text }));
-  let i = 0, j = 0;
-  while (i < n || j < m) {
-    if (i < n && j < m && A[i] === B[j]) { out.push({ op: '', text: A[i] }); i++; j++; }
-    else if (i < n && (j === m || dp[i + 1][j] >= dp[i][j + 1])) out.push({ op: '-', text: A[i++] });
-    else out.push({ op: '+', text: B[j++] });
-  }
+  out.push(...myers(A, B));
   out.push(...A0.slice(A0.length - tail).map((text) => ({ op: '', text })));
   // fold unchanged runs longer than 6 lines, keeping 2 lines of context either side
   const folded = [];

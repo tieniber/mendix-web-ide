@@ -205,19 +205,35 @@ export function attrType(a) {
   return k || '?';
 }
 
+// The kind of entity, as Studio Pro colours it: stored, non-persistent, external (OData / REST)
+// or view (OQL). Non-persistent is a deep orange, apart from the amber of "changed".
+export const ENTITY_KINDS = {
+  persistent: { head: '#2f5bd3', label: 'Persistent' },
+  npe: { head: '#b93815', label: 'Non-persistent' },
+  external: { head: '#6d3fd1', label: 'External' },
+  view: { head: '#13795b', label: 'View' },
+};
+export function entityKind(e) {
+  const src = String(e.Source?.$Type || '');
+  if (/ViewEntitySource/.test(src)) return 'view';
+  if (/Remote|OData|Rest/.test(src)) return 'external';
+  const g = e.MaybeGeneralization || e.Generalization;
+  return g?.Persistable === false ? 'npe' : 'persistent';
+}
+
 export function renderDomainModel(doc) {
   const ents = doc.Entities || [];
   if (!ents.length) return { markup: '', w: 1200, h: 800, objects: new Map(), offset: [60, 60], empty: 'This module has no entities yet. Use + Entity to add one.' };
   const boxes = new Map();
   const objects = new Map();
-  const HDR = 26, ROW = 16;
+  const HDR = 30, ROW = 20, GEN = 18;
   for (const e of ents) {
     const [x, y] = pt(e.Location);
     const gen = e.MaybeGeneralization?.$Type === 'DomainModels$Generalization' ? e.MaybeGeneralization.Generalization : null;
-    const attrs = (e.Attributes || []).map((a) => `${a.Name}: ${attrType(a)}`);
-    const longest = Math.max(e.Name.length * 7.5, ...attrs.map((s) => s.length * 6.2), gen ? (gen.length + 2) * 6 : 0);
-    const w = Math.max(150, Math.ceil(longest + 24));
-    const h = HDR + (gen ? 14 : 0) + Math.max(1, attrs.length) * ROW + 8;
+    const attrs = (e.Attributes || []).map((a) => [a.Name, attrType(a)]);
+    const longest = Math.max(e.Name.length * 7.6 + 30, ...attrs.map(([n, t]) => n.length * 6.6 + t.length * 6 + 28), gen ? (gen.length + 3) * 6 : 0);
+    const w = Math.max(170, Math.ceil(longest + 20));
+    const h = HDR + (gen ? GEN : 0) + Math.max(1, attrs.length) * ROW + 10;
     boxes.set(e.$ID, { e, x, y, w, h, gen, attrs });
   }
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -233,11 +249,14 @@ export function renderDomainModel(doc) {
     objects.set(a.$ID, a);
     const p0 = conn(p, a.ParentConnection), p1 = conn(c, a.ChildConnection);
     const set = a.Type === 'ReferenceSet';
+    const mx = (p0[0] + p1[0]) / 2, my = (p0[1] + p1[1]) / 2;
+    const lw = a.Name.length * 5.8 + 12;
     out += `<g class="el" data-id="${a.$ID}" data-kind="assoc"><path d="M${p0} L${p1}" stroke="transparent" stroke-width="10"/>
-      <path class="shape" d="M${p0} L${p1}" stroke="#5b6675" stroke-width="1.4" fill="none" marker-start="url(#arr)"/>
-      <text x="${(p0[0] + p1[0]) / 2}" y="${(p0[1] + p1[1]) / 2 - 5}" text-anchor="middle" style="font-size:10px;fill:#475467">${esc(a.Name)}</text>
-      <text x="${p0[0] + (p1[0] - p0[0]) * 0.12}" y="${p0[1] + (p1[1] - p0[1]) * 0.12 + 12}" style="font-size:10px">*</text>
-      <text x="${p0[0] + (p1[0] - p0[0]) * 0.88}" y="${p0[1] + (p1[1] - p0[1]) * 0.88 + 12}" style="font-size:10px">${set ? '*' : '1'}</text></g>`;
+      <path class="shape" d="M${p0} L${p1}" stroke="#7a8597" stroke-width="1.4" fill="none" marker-start="url(#arr)"/>
+      <rect x="${mx - lw / 2}" y="${my - 9}" width="${lw}" height="18" rx="9" fill="#fff" stroke="#d0d5dd"/>
+      <text x="${mx}" y="${my + 4}" text-anchor="middle" style="font-size:10px;fill:#344054">${esc(a.Name)}</text>
+      <text x="${p0[0] + (p1[0] - p0[0]) * 0.12}" y="${p0[1] + (p1[1] - p0[1]) * 0.12 + 13}" style="font-size:11px;font-weight:600;fill:#475467">*</text>
+      <text x="${p0[0] + (p1[0] - p0[0]) * 0.88}" y="${p0[1] + (p1[1] - p0[1]) * 0.88 + 13}" style="font-size:11px;font-weight:600;fill:#475467">${set ? '*' : '1'}</text></g>`;
   }
   const crossByParent = new Map();
   for (const a of doc.CrossAssociations || []) {
@@ -248,22 +267,30 @@ export function renderDomainModel(doc) {
   for (const b of boxes.values()) {
     const e = b.e, x = b.x + dx, y = b.y + dy;
     objects.set(e.$ID, e);
-    const persistable = e.MaybeGeneralization?.Persistable !== false;
-    const head = b.gen ? '#e0ecff' : persistable ? '#dbeafe' : '#ffedd5';
-    const edge = persistable ? '#3b6fc4' : '#d97706';
-    let s = `<rect class="shape" x="${x}" y="${y}" width="${b.w}" height="${b.h}" rx="4" fill="#fff" stroke="${edge}" stroke-width="1.3" ${persistable ? '' : 'stroke-dasharray="5 3"'}/>
-      <path d="M${x + 1},${y + HDR} h${b.w - 2} V${y + 5} q0,-4 -4,-4 H${x + 5} q-4,0 -4,4 z" fill="${head}"/>
-      <text x="${x + b.w / 2}" y="${y + 17}" text-anchor="middle" style="font-weight:600;font-size:12px">${esc(e.Name)}</text>`;
-    let ry = y + HDR + 13;
-    if (b.gen) { s += `<text x="${x + 8}" y="${ry}" style="font-size:10px;fill:#475467">◁ ${esc(b.gen)}</text>`; ry += 14; }
-    for (const t of b.attrs) { s += `<text x="${x + 8}" y="${ry}" style="font-size:11px">${esc(t)}</text>`; ry += ROW; }
-    if (!b.attrs.length) s += `<text x="${x + 8}" y="${ry}" style="font-size:11px;fill:#9aa4b2">no attributes</text>`;
+    const kind = entityKind(e), head = ENTITY_KINDS[kind].head, r = 8;
+    // card with a soft shadow, a solid coloured header, rows of name and right-aligned type
+    let s = `<rect x="${x + 1}" y="${y + 2}" width="${b.w}" height="${b.h}" rx="${r}" fill="#101828" opacity=".08"/>
+      <rect class="shape" x="${x}" y="${y}" width="${b.w}" height="${b.h}" rx="${r}" fill="#fff" stroke="#d0d5dd" stroke-width="1"/>
+      <path d="M${x},${y + HDR} V${y + r} q0,-${r} ${r},-${r} H${x + b.w - r} q${r},0 ${r},${r} V${y + HDR} z" fill="${head}"/>
+      <text x="${x + 12}" y="${y + 20}" style="font-weight:600;font-size:12.5px;fill:#fff">${esc(e.Name)}</text>`;
+    if (kind === 'npe') s += `<text x="${x + b.w - 10}" y="${y + 19}" text-anchor="end" style="font-size:9.5px;fill:#ffe3d3;letter-spacing:.04em">NPE</text>`;
+    if (kind === 'external' || kind === 'view') s += `<text x="${x + b.w - 10}" y="${y + 19}" text-anchor="end" style="font-size:9.5px;fill:#ffffffcc;letter-spacing:.04em">${kind.toUpperCase()}</text>`;
+    let ry = y + HDR;
+    if (b.gen) { s += `<text x="${x + 12}" y="${ry + 13}" style="font-size:10px;fill:#667085">extends ${esc(b.gen)}</text><line x1="${x}" x2="${x + b.w}" y1="${ry + GEN}" y2="${ry + GEN}" stroke="#eaecf0"/>`; ry += GEN; }
+    ry += 4;
+    b.attrs.forEach(([n, t], i) => {
+      const cy = ry + i * ROW;
+      if (i % 2) s += `<rect x="${x + 1}" y="${cy}" width="${b.w - 2}" height="${ROW}" fill="#f9fafb"/>`;
+      s += `<text data-attr="${esc(n)}" x="${x + 12}" y="${cy + 14}" style="font-size:11.5px;fill:#101828">${esc(n)}</text>
+        <text data-attr="${esc(n)}" x="${x + b.w - 12}" y="${cy + 14}" text-anchor="end" style="font-size:11px;fill:#667085">${esc(t)}</text>`;
+    });
+    if (!b.attrs.length) s += `<text x="${x + 12}" y="${ry + 14}" style="font-size:11px;fill:#98a2b3">no attributes</text>`;
     const cross = crossByParent.get(e.$ID) || [];
     cross.forEach((a, i) => {
-      const cy = y + b.h + 14 + i * 13;
-      s += `<text x="${x + 4}" y="${cy}" style="font-size:10px;fill:#7c3aed">→ ${esc(a.Child)} (${esc(a.Name)})</text>`;
+      const cy = y + b.h + 16 + i * 14;
+      s += `<text x="${x + 4}" y="${cy}" style="font-size:10px;fill:#6d3fd1">→ ${esc(a.Child)} (${esc(a.Name)})</text>`;
     });
-    out += `<g class="el" data-id="${e.$ID}" data-drag="entity">${s}</g>`;
+    out += `<g class="el" data-id="${e.$ID}" data-drag="entity" data-box="${x},${y},${b.w}">${s}</g>`;
   }
   return { markup: out, w: W, h: H, objects, offset: [dx, dy] };
 }

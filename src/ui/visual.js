@@ -5,10 +5,11 @@
 //   Before   the old version, with what is about to go or change marked;
 //   After    the new version, with what is new or changed marked.
 // Tapping a marked element calls onTap({ title, kind, op, rows:[[label, before, after]…], note }).
-import { renderMicroflow, renderDomainModel, attrType, textOf } from './diagrams.js';
+import { renderMicroflow, renderDomainModel, attrType, textOf, entityKind, ENTITY_KINDS } from './diagrams.js';
 import { buildSteps, diffSteps, oneLine } from './steps.js';
 import { canon } from './canon.js';
 import { pageTree, mergeTree, propChanges } from './pagetree.js';
+import { savedDevice, saveDevice, deviceButtons } from './preview.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const clone = (x) => (x == null ? x : JSON.parse(JSON.stringify(x)));
@@ -273,10 +274,15 @@ export function domainVisual(B, A, onTap) {
       g.dataset.vid = 'e:' + e.Name;
       const show = x && (side === 'changes' || (side === 'before' ? x !== '+' : x !== '-'));
       if (show) g.classList.add(OPC[x]);
+      if (show && g.dataset.box) {
+        // a corner badge, so a change reads apart from the entity's own colour
+        const [bx, by, bw] = g.dataset.box.split(',').map(Number);
+        const c = { '+': '#16a34a', '~': '#d97706', '-': '#d92d20' }[x];
+        g.insertAdjacentHTML('beforeend', `<g class="dm-badge"><circle cx="${bx + bw}" cy="${by}" r="9" fill="${c}" stroke="#fff" stroke-width="2"/><text x="${bx + bw}" y="${by + 4}" text-anchor="middle" style="font-size:12px;font-weight:700;fill:#fff">${{ '+': '+', '~': '•', '-': '−' }[x]}</text></g>`);
+      }
       const am = attrOps.get(e.Name);
-      if (am) for (const t of g.querySelectorAll('text')) {
-        const nm = t.textContent.split(':')[0];
-        const ao = am.get(nm);
+      if (am) for (const t of g.querySelectorAll('text[data-attr]')) {
+        const ao = am.get(t.dataset.attr);
         if (ao && (side === 'changes' || (side === 'before' ? ao !== '+' : ao !== '-'))) t.classList.add('t-' + OPC[ao]);
       }
     }
@@ -287,7 +293,7 @@ export function domainVisual(B, A, onTap) {
   };
   const merged = () => {
     const d = clone(A);
-    const boxes = (d.Entities || []).map((e) => { const [x, y] = pt(e.Location); return [x, y, 170, 40 + 16 * (e.Attributes || []).length]; });
+    const boxes = (d.Entities || []).map((e) => { const [x, y] = pt(e.Location); return [x, y, 190, 44 + 20 * (e.Attributes || []).length]; });
     const maxY = Math.max(0, ...boxes.map((b) => b[1] + b[3]));
     let laneX = Math.min(0, ...boxes.map((b) => b[0]));
     for (const e of d.Entities || []) {
@@ -301,8 +307,8 @@ export function domainVisual(B, A, onTap) {
       if (x !== '-') continue;
       const g = clone(eb.get(n)); g.$ID = GONE + g.$ID;
       const [ex, ey] = pt(g.Location);
-      const h = 40 + 16 * (g.Attributes || []).length;
-      if (boxes.some(([x2, y2, w2, h2]) => ex < x2 + w2 && ex + 170 > x2 && ey < y2 + h2 && ey + h > y2)) { g.Location = `${laneX};${maxY + 80}`; laneX += 220; }
+      const h = 44 + 20 * (g.Attributes || []).length;
+      if (boxes.some(([x2, y2, w2, h2]) => ex < x2 + w2 && ex + 190 > x2 && ey < y2 + h2 && ey + h > y2)) { g.Location = `${laneX};${maxY + 80}`; laneX += 220; }
       d.Entities.push(g); idByName.set(n, g.$ID);
     }
     for (const [n, x] of assocOp) {
@@ -317,9 +323,11 @@ export function domainVisual(B, A, onTap) {
     return { el, size: r };
   };
   const one = (doc, side) => { const r = renderDomainModel(doc); const el = svgOf(r); paint(el, doc, { side }); return { el, size: r }; };
+  const kinds = new Set([...(A?.Entities || []), ...(B?.Entities || [])].map(entityKind));
+  const legend = Object.entries(ENTITY_KINDS).filter(([k]) => kinds.has(k)).map(([, v]) => `<span class="dm-key"><i style="background:${v.head}"></i>${v.label}</span>`).join('');
   const root = shell({
     modes: [B && 'before', B && A && 'changes', A && 'after'].filter(Boolean), initial: B && A ? 'changes' : A ? 'after' : 'before', zoomable: true,
-    counts: countLine(counts),
+    counts: countLine(counts) + (kinds.size > 1 ? `<div class="dm-legend">${legend}</div>` : ''),
     draw: (m) => (m === 'changes' ? merged() : m === 'before' ? one(B, 'before') : one(A, 'after')),
   });
   tapper(root, (id, g) => {
@@ -342,11 +350,20 @@ function mockText(n) {
   return esc(raw).replace(/\{(\d+)\}/g, '<span class="ph">…</span>');
 }
 
-function mockNode(n, mode) {
+// a layout grid column's width for the device shown: its weight out of 12, auto-fill or auto size
+const WEIGHT_KEY = { desktop: 'Weight', tablet: 'TabletWeight', phone: 'PhoneWeight' };
+function colStyle(raw, dev) {
+  const w = raw?.[WEIGHT_KEY[dev]];
+  if (typeof w !== 'number' || w === -1) return 'flex:1 1 0';
+  if (w === -2) return 'flex:0 0 auto';
+  return `flex:0 0 calc(${((Math.min(12, Math.max(1, w)) * 100) / 12).toFixed(4)}% - 6px)`;
+}
+
+function mockNode(n, mode, dev = 'desktop') {
   if (mode === 'before' && n.op === '+') return '';
   if (mode === 'after' && n.op === '-') return '';
   const cls = n.op && (mode === 'changes' || (mode === 'before' ? n.op !== '+' : n.op !== '-')) ? OPC[n.op] : '';
-  const kids = n.kids.map((k) => mockNode(k, mode)).join('');
+  const kids = n.kids.map((k) => mockNode(k, mode, dev)).join('');
   const t = n.type, raw = n.raw || {};
   const attrs = `class="mk ${cls} ${n.kids.some((k) => k.op) ? 'has-chg' : ''}" data-vid="${esc(n.key)}"`;
   const label = (n.name ? `<span class="mk-name">${esc(n.name)}</span>` : '');
@@ -362,7 +379,7 @@ function mockNode(n, mode) {
   if (LIST.test(t) || /Gallery/i.test(n.kind)) return `<div ${attrs.replace('class="mk', 'class="mk mk-list')}><span class="mk-tag">${esc(n.kind)} ${label}</span><div class="mk-rows">${kids}</div><div class="mk-more">⋮ one row per item</div></div>`;
   if (t === 'Forms$DataView' || t === 'Forms$GroupBox' || t === 'Forms$TabControl' || t === 'Forms$TabPage') return `<div ${attrs.replace('class="mk', 'class="mk mk-dv')}><span class="mk-tag">${esc(n.kind)} ${label}</span>${kids}</div>`;
   if (t === 'Forms$LayoutGridRow' || /(^|\s)(row|ds-row|flex-row)(\s|$)/.test(n.cls)) return `<div ${attrs.replace('class="mk', 'class="mk mk-row')}>${kids}</div>`;
-  if (t === 'Forms$LayoutGridColumn') return `<div ${attrs.replace('class="mk', 'class="mk mk-col')}>${kids}</div>`;
+  if (t === 'Forms$LayoutGridColumn') return `<div ${attrs.replace('class="mk', 'class="mk mk-col')} style="${colStyle(raw, dev)}">${kids}</div>`;
   if (t === 'Forms$LayoutGrid' || t === 'Forms$DivContainer' || t === 'Forms$ScrollContainer' || t === 'Forms$Placeholder') return `<div ${attrs.replace('class="mk', 'class="mk mk-box')}>${kids || `<span class="faint">${esc(n.name || n.kind)}</span>`}</div>`;
   return `<div ${attrs.replace('class="mk', 'class="mk mk-cw')}><span class="mk-tag">${esc(n.kind)}</span>${label}${kids}</div>`;
 }
@@ -379,19 +396,33 @@ export function pageVisual(B, A, onTap) {
   walk(m, []);
   const pageRows = m.op === '~' ? propChanges(m.was, m) : [];
   const title = (doc) => textOf(doc?.Title) || '';
+  let dev = savedDevice(), shown = null;
   const draw = (mode) => {
+    shown = mode;
     const el = document.createElement('div');
     el.className = 'vis-page';
     const doc = mode === 'before' ? B : A || B;
-    el.innerHTML = `<div class="mk-phone"><div class="mk-top">${esc(String(m.layout || '').split('.').pop() || 'Layout')}</div>
+    el.innerHTML = `<div class="mk-phone mk-${dev}"><div class="mk-top">${esc(String(m.layout || '').split('.').pop() || 'Layout')}</div>
       ${pageRows.length ? `<div class="mk-pagechg v-chg" data-vid="root">Page settings changed: ${esc(pageRows.map(([k]) => k).slice(0, 3).join(', '))}</div>` : ''}
       ${title(doc) ? `<div class="mk-title">${esc(title(doc))}</div>` : ''}
-      <div class="mk-body">${m.kids.map((k) => mockNode(k, mode)).join('') || '<div class="faint">No widgets.</div>'}</div></div>`;
+      <div class="mk-body">${m.kids.map((k) => mockNode(k, mode, dev)).join('') || '<div class="faint">No widgets.</div>'}</div></div>`;
     return { el };
   };
   const root = shell({
     modes: [B && 'before', B && A && 'changes', A && 'after'].filter(Boolean), initial: B && A ? 'changes' : A ? 'after' : 'before', zoomable: false,
     counts: countLine(counts) + (pageRows.length ? ' <span class="k-chg">page settings changed</span>' : ''), draw,
+  });
+  // Web / Tablet / Mobile, shared with the preview's switch
+  const bar = root.querySelector('.vis-bar');
+  bar.insertAdjacentHTML('beforeend', `<span class="vis-zoom vis-dev">${deviceButtons()}</span>`);
+  const mark = () => bar.querySelectorAll('[data-dev]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.dev === dev)));
+  mark();
+  bar.querySelector('.vis-dev').addEventListener('click', (e) => {
+    const d = e.target.closest('[data-dev]')?.dataset.dev;
+    if (!d || d === dev) return;
+    dev = d; saveDevice(d); mark();
+    const stage = root.querySelector('.vis-stage');
+    stage.replaceChildren(draw(shown).el);
   });
   tapper(root, (key) => {
     const n = byKey.get(key);
