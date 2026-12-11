@@ -208,6 +208,7 @@ async function main() {
 
   // ---- the file
   const html = await page(review, api);
+  fs.mkdirSync(path.dirname(path.resolve(o.out)), { recursive: true });
   fs.writeFileSync(o.out, html);
   log(`${docs.length} documents, ${files.length} other files → ${o.out} (${Math.round(html.length / 1024)} KB) in ${Date.now() - t0} ms`);
   if (o.json) {
