@@ -2,7 +2,7 @@
 const fs = require('node:fs');
 const MARKER = '<!-- mxreview -->';
 const WORD = { A: 'added', M: 'changed', D: 'deleted' };
-const KIND = { microflow: 'Microflow', nanoflow: 'Nanoflow', page: 'Page', snippet: 'Snippet', layout: 'Layout', domainmodel: 'Domain model', enumeration: 'Enumeration', constant: 'Constant', settings: 'Settings', navigation: 'Navigation', projectsecurity: 'Security', modulesecurity: 'Module security' };
+const KIND = { microflow: 'Microflow', nanoflow: 'Nanoflow', page: 'Page', snippet: 'Snippet', layout: 'Layout', domainmodel: 'Domain model', enumeration: 'Enumeration', constant: 'Constant', settings: 'Settings', navigation: 'Navigation', projectsecurity: 'Security', modulesecurity: 'Module security', importmapping: 'Import mapping', exportmapping: 'Export mapping', jsonstructure: 'JSON structure', javaaction: 'Java action', javascriptaction: 'JavaScript action', buildingblock: 'Building block', pagetemplate: 'Page template', workflow: 'Workflow', scheduledevent: 'Scheduled event', regularexpression: 'Regular expression', menudocument: 'Menu', setupsettings: 'Setup settings', publishedrestservice: 'Published REST service', consumedrestservice: 'Consumed REST service', imagecollection: 'Image collection' };
 
 function body(s, artifactUrl, runUrl) {
   const docs = s.documents || [];
@@ -17,7 +17,7 @@ function body(s, artifactUrl, runUrl) {
   const aside = [];
   if (s.converted?.length) aside.push(`${s.converted.length} converted by the upgrade${s.upgrade ? ` from Mendix ${s.upgrade.from} to ${s.upgrade.to}` : ''} (the same automatic change in each)`);
   if (s.resaved?.length) aside.push(`${s.resaved.length} re-saved with no change to the model`);
-  if (aside.length) lines.push('', `Not listed: ${aside.join('; ')}. The review names them.`);
+  if (aside.length) lines.push('', `Not listed: ${aside.join('; ')}. The review names ${(s.converted?.length || 0) + (s.resaved?.length || 0) === 1 ? 'it' : 'them'}.`);
   lines.push('', artifactUrl
     ? `**[Download the visual review](${artifactUrl})**: unzip it and open \`mxreview.html\` in a browser (desktop or phone). Diagrams, page previews and step lists of every change.`
     : `The visual review is attached to [this workflow run](${runUrl}).`);
