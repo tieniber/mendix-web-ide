@@ -88,6 +88,7 @@ export async function main(argv) {
   // served on this machine: the picker, or straight to a review
   const { startServer } = await import('./server.mjs');
   const srv = await startServer({ repo, reviewOptions, port: o.port, log, exitWhenClosed: true, onClose: () => process.exit(0) });
+  for (const sig of ['SIGINT', 'SIGTERM']) process.once(sig, () => srv.close()); // temp folders go too
   let url = srv.url;
   if (g.base) {
     log(`reading ${g.base} and ${g.worktree ? 'the uncommitted changes' : g.head}…`);
