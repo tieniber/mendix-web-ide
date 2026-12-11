@@ -193,7 +193,8 @@ export async function openReview(o) {
         const buf = await side[q('side')].read(q('path')).catch(() => null);
         if (!buf) return { text: null };
         if (buf.length > TEXT_LIMIT || buf.subarray(0, 8000).includes(0)) return { binary: true, size: buf.length };
-        return { text: buf.toString('utf8') };
+        // line endings as git stores them: a Windows checkout's CRLF is not a change on every line
+        return { text: buf.toString('utf8').replace(/\r\n/g, '\n') };
       }
       case '/api/describeat': {
         const rev = q('side'), kind = q('kind'), qn = q('qn');

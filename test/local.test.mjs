@@ -69,6 +69,23 @@ test('a file changed and changed back is not a change', async () => {
   try { assert.deepEqual([...r.docs, ...r.files], []); } finally { r.close(); }
 });
 
+test('a Windows checkout (core.autocrlf): CRLF on disk is not a change, and a real edit diffs by line', async () => {
+  const wt = clone('crlf');
+  execFileSync('git', ['-C', wt, 'config', 'core.autocrlf', 'true']);
+  fs.rmSync(path.join(wt, 'README.md'));
+  execFileSync('git', ['-C', wt, 'checkout', '-q', 'README.md']);
+  assert.match(fs.readFileSync(path.join(wt, 'README.md'), 'utf8'), /\r\n/);
+  let r = await openReview({ repo: wt, worktree: true, theme: false });
+  try { assert.deepEqual(r.files, []); } finally { r.close(); }
+  fs.appendFileSync(path.join(wt, 'README.md'), 'More.\r\n');
+  r = await openReview({ repo: wt, worktree: true, theme: false });
+  try {
+    assert.deepEqual(r.files.map((f) => `${f.status} ${f.path}`), ['M README.md']);
+    const [a, b] = await Promise.all([r.base.id, 'worktree'].map(async (side) => (await r.answer(`/api/fileat?path=README.md&side=${side}`)).text));
+    assert.equal(b, a + 'More.\n');
+  } finally { r.close(); }
+});
+
 test('the local server: picker answers, a review served on demand, and nothing for other sites', async () => {
   const srv = await startServer({ repo, reviewOptions: { theme: false } });
   try {

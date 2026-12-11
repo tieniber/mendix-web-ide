@@ -4,11 +4,12 @@ import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
-export function git(repo, args, { encoding = 'utf8', maxBuffer = 512 * 1024 * 1024 } = {}) {
+export function git(repo, args, { encoding = 'utf8', maxBuffer = 512 * 1024 * 1024, input } = {}) {
   return new Promise((resolve, reject) => {
-    execFile('git', args, { cwd: repo, encoding: encoding === 'buffer' ? 'buffer' : 'utf8', maxBuffer }, (err, stdout, stderr) => {
+    const p = execFile('git', args, { cwd: repo, encoding: encoding === 'buffer' ? 'buffer' : 'utf8', maxBuffer }, (err, stdout, stderr) => {
       if (err) { err.message = `git ${args.join(' ')}: ${String(stderr || err.message).trim()}`; reject(err); } else resolve(stdout);
     });
+    if (input !== undefined) p.stdin.end(input);
   });
 }
 

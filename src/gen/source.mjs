@@ -10,7 +10,6 @@
 //   side.export(ps, dir)  the files under the pathspecs, written into dir
 import fs from 'node:fs';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { git, BlobReader, exportPaths, writeLink } from './git.mjs';
 
 export const WORKTREE = 'worktree';
@@ -62,7 +61,7 @@ export function worktreeSide(repo) {
     },
     async read(p) { try { return await fs.promises.readFile(abs(p)); } catch { return null; } },
     readEntry: (e) => fs.promises.readFile(e.file),
-    async blobId(p) { const b = await this.read(p); return b ? blobHash(b) : null; },
+    async blobId(p) { return (await git(repo, ['hash-object', '--', p]).catch(() => '')).trim() || null; },
     async export(pathspecs, dir) {
       const files = await this.list(pathspecs);
       for (const [rel, e] of files) {
@@ -76,9 +75,6 @@ export function worktreeSide(repo) {
     close() {},
   };
 }
-
-// git's object id for a blob with these bytes (sha1 repositories)
-export const blobHash = (buf) => crypto.createHash('sha1').update(`blob ${buf.length}\0`).update(buf).digest('hex');
 
 // What changed from a commit to the other side: [{ path, status A|M|D, oldBlob, blob }].
 // To the working tree: staged and unstaged changes to tracked files, and untracked files; a file
@@ -96,13 +92,17 @@ export async function changedFiles(repo, base, head) {
   if (!head.worktree) return out;
   const untracked = await git(repo, ['ls-files', '-z', '-o', '--exclude-standard']);
   for (const p of untracked.split('\0')) if (p) out.push({ path: p, status: 'A', oldBlob: null, blob: null });
+  // the blob ids git would store for the files on disk (its line-ending conversion included, so a
+  // Windows checkout with core.autocrlf compares as git does), in one call
+  const present = [];
+  for (const f of out) if (f.status !== 'D' && fs.existsSync(path.join(repo, f.path))) present.push(f);
+  const ids = present.length ? (await git(repo, ['hash-object', '--stdin-paths'], { input: present.map((f) => f.path).join('\n') + '\n' })).trim().split('\n') : [];
+  present.forEach((f, i) => { f.blob = ids[i]; });
   const kept = [];
   for (const f of out) {
-    if (f.status === 'D') { kept.push(f); continue; }
-    const buf = await head.read(f.path);
-    if (!buf) { if (f.oldBlob) kept.push({ ...f, status: 'D', blob: null }); continue; }
-    f.blob = blobHash(buf);
-    if (f.blob !== f.oldBlob) kept.push(f);
+    if (f.status === 'D') kept.push(f);
+    else if (!f.blob) { if (f.oldBlob) kept.push({ ...f, status: 'D' }); } // gone since git listed it
+    else if (f.blob !== f.oldBlob) kept.push(f);
   }
   return kept.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
