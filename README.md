@@ -137,5 +137,15 @@ npm ci && npm run build && npm test
 `.github/workflows/release.yml` builds all five on their own runners, checks each one by reviewing
 the test app, and attaches them to a release when a `v*` tag is pushed.
 
+To release a version: set `version` in `package.json` (the only place it is kept; `mxreview
+--version` reads it), push that to `main`, then tag the commit and push the tag:
+
+```bash
+git tag -a v0.3.0 -m "MxReview 0.3.0" && git push origin v0.3.0
+```
+
+The release appears with the platforms that built; if one did not (GitHub sometimes has no macOS
+runner free), re-run its failed job and its archive is added.
+
 `test/fixtures/testapp.bundle` is a git repository with a small Mendix 11 model and a `feature`
 branch, built by `test/fixtures/build-testapp.py` from the toolkit's captured fixture model.

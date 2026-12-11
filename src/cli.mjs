@@ -1,12 +1,14 @@
 // The mxreview command.
 import './gen/quiet.mjs';
+import pkg from '../package.json' with { type: 'json' };
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { checkTools } from './gen/check.mjs';
 import { parseGenerateArgs, writeReviewFile, log } from './gen/generate.mjs';
 import { repoRoot, defaultBase, fetchRemotes } from './pick.mjs';
 
-export const VERSION = '0.2.0';
+// the one place the version is kept: package.json (bundled into the executable)
+export const VERSION = pkg.version;
 
 const HELP = `MxReview ${VERSION}: see what changed in a Mendix app between two versions.
 
