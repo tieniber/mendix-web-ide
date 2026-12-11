@@ -258,7 +258,6 @@ text.t-v-del { fill: #d92d20 !important; text-decoration: line-through; }
 .chip.unread { background: var(--accent); color: #fff; }
 .day { padding: 6px 16px 4px; font-size: 12px; color: var(--muted); }
 /* the phone review shows the phone size only: one row of controls, not three */
-.pv-cmp.pv-cmp-toggle .pv-dev { display: none; }
 .pv-cmp.pv-cmp-toggle .pv-bar .hint { flex-basis: auto; }
 /* what changed inside each changed widget, under the preview */
 .wchg { padding: 0 8px 8px; }

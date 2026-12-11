@@ -13,6 +13,13 @@ import { canon } from './canon.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const DEVICES = { phone: [390, 844], tablet: [768, 1024], desktop: [1280, 800] };
+// The switch, in Studio Pro's names for the profiles, Web first. The choice is kept in this
+// browser (its own key: a phone default stored by the web IDE does not carry over); Web by default.
+const DEVICE_NAMES = [['desktop', 'Web'], ['tablet', 'Tablet'], ['phone', 'Mobile']];
+const DEVICE_KEY = 'mxreview.pvDevice';
+const savedDevice = () => { try { const d = localStorage.getItem(DEVICE_KEY); return DEVICES[d] ? d : 'desktop'; } catch { return 'desktop'; } };
+const saveDevice = (d) => { try { localStorage.setItem(DEVICE_KEY, d); } catch { /* private mode */ } };
+const deviceButtons = () => DEVICE_NAMES.map(([k, n]) => `<button data-dev="${k}" title="${n} profile">${n}</button>`).join('');
 
 let assetsP = null;
 const assets = (api) => (assetsP ||= api('/api/preview-assets').catch(() => ({ props: {}, images: {}, cssText: '' })));
@@ -324,9 +331,9 @@ export async function previewHtml(doc, kind, { api, device = 'phone', rev = null
 
 // The preview pane: device switch, a scaled iframe, click to select. onSelect(id) gets the $ID of
 // the widget clicked (the snippet call for anything inside a snippet; 'layout' for the layout's own).
-export function mountPreview(host, { getDoc, kind, api, onSelect, device = localStorage.getItem('mxide.pvDevice') || 'phone' }) {
+export function mountPreview(host, { getDoc, kind, api, onSelect, device = savedDevice() }) {
   host.innerHTML = `<div class="pv-pane">
-    <div class="pv-bar"><span class="seg">${Object.keys(DEVICES).map((k) => `<button data-dev="${k}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</span>
+    <div class="pv-bar"><span class="seg">${deviceButtons()}</span>
       <span class="hint">Design view: the app's theme, placeholder data, every widget shown. Click a widget to select it; Cmd/Ctrl+click follows its link.</span></div>
     <div class="pv-stage"><div class="pv-frame"><iframe title="Page preview"></iframe></div></div></div>`;
   const stage = host.querySelector('.pv-stage'), frameBox = host.querySelector('.pv-frame'), iframe = host.querySelector('iframe');
@@ -366,7 +373,7 @@ export function mountPreview(host, { getDoc, kind, api, onSelect, device = local
   host.querySelector('.pv-bar .seg').addEventListener('click', (e) => {
     const k = e.target.dataset.dev;
     if (!k) return;
-    cur = k; localStorage.setItem('mxide.pvDevice', k); load();
+    cur = k; saveDevice(k); load();
   });
   new ResizeObserver(fit).observe(stage);
   load();
@@ -463,13 +470,13 @@ const CMP_CSS = `
 .pv-cmp-toggle .pv-sides { padding: 6px; }
 `;
 
-export function mountCompare(host, { before, after, kind, api, revBefore = null, revAfter = null, layout = 'side', onPick = null, device = localStorage.getItem('mxide.pvDevice') || 'phone' }) {
+export function mountCompare(host, { before, after, kind, api, revBefore = null, revAfter = null, layout = 'side', onPick = null, device = savedDevice() }) {
   if (!document.getElementById('pv-cmp-css')) document.head.appendChild(Object.assign(document.createElement('style'), { id: 'pv-cmp-css', textContent: CMP_CSS }));
   const { marks, counts } = before && after ? widgetChanges(before, after) : { marks: { before: new Map(), after: new Map() }, counts: null };
   let cur = device, which = after ? 'after' : 'before';
   const sum = counts ? `${counts.added} added, ${counts.changed} changed, ${counts.removed} removed` : before ? 'Deleted: there is no after' : 'New: there is no before';
   host.innerHTML = `<div class="pv-cmp pv-cmp-${layout}">
-    <div class="pv-bar"><span class="pv-seg pv-dev">${Object.keys(DEVICES).map((k) => `<button data-dev="${k}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</span>
+    <div class="pv-bar"><span class="pv-seg pv-dev">${deviceButtons()}</span>
       ${layout === 'toggle' && before && after ? '<span class="pv-seg pv-side"><button data-side="before">Before</button><button data-side="after">After</button></span>' : ''}
       <span class="pv-key"><i class="k-new"></i>added <i class="k-chg"></i>changed <i class="k-del"></i>removed</span><span class="hint">${esc(sum)}. Placeholder data; every widget shown.</span></div>
     <div class="pv-sides">${layout === 'side' ? '<div class="pv-col"><div class="pv-t">Before</div><div class="pv-box" data-s="before"></div></div><div class="pv-col"><div class="pv-t">After</div><div class="pv-box" data-s="after"></div></div>' : '<div class="pv-col"><div class="pv-box" data-s="one"></div></div>'}</div></div>`;
@@ -485,7 +492,7 @@ export function mountCompare(host, { before, after, kind, api, revBefore = null,
       f.iframe.srcdoc = await previewHtml(doc, kind, { api, device: cur, rev: side === 'before' ? revBefore : revAfter, marks: marks[side] });
     }
   };
-  host.querySelector('.pv-dev').addEventListener('click', (e) => { if (e.target.dataset.dev) { cur = e.target.dataset.dev; localStorage.setItem('mxide.pvDevice', cur); draw(); } });
+  host.querySelector('.pv-dev').addEventListener('click', (e) => { if (e.target.dataset.dev) { cur = e.target.dataset.dev; saveDevice(cur); draw(); } });
   host.querySelector('.pv-side')?.addEventListener('click', (e) => { if (e.target.dataset.side) { which = e.target.dataset.side; draw(); } });
   draw();
   return { counts };

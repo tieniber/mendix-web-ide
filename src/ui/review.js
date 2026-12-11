@@ -238,7 +238,7 @@ async function loadDiff(d, i, f) {
       const [bu, au] = await Promise.all([before ? unitAt(d.path, before) : null, after ? unitAt(d.path, after) : null]);
       const el = document.createElement('div');
       el.className = 'pv-host';
-      const { counts: k } = mountCompare(el, { before: bu, after: au, kind: d.kind, api, revBefore: before, revAfter: after, layout: 'toggle', device: 'phone', onPick: (id, side, ids) => widgetSheet(side === 'before' ? bu : au, id, ids) });
+      const { counts: k } = mountCompare(el, { before: bu, after: au, kind: d.kind, api, revBefore: before, revAfter: after, layout: 'toggle', onPick: (id, side, ids) => widgetSheet(side === 'before' ? bu : au, id, ids) });
       // a changed widget may look the same (paging, a data source, an action): say what changed in it
       const wl = widgetDiffs(bu, au);
       if (wl.length) {
