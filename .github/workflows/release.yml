@@ -1,0 +1,62 @@
+# The mxreview executables: built on each platform (a single executable is a copy of that
+# platform's Node with MxReview packed in, scripts/build-exe.mjs), each checked by reviewing the
+# test app, then attached to a GitHub release when a v* tag is pushed. Run by hand, it only builds
+# (the executables are the run's artifacts).
+name: Release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, name: linux-x64 }
+          - { os: ubuntu-24.04-arm, name: linux-arm64 }
+          - { os: windows-latest, name: windows-x64 }
+          - { os: macos-latest, name: macos-arm64 }
+          - { os: macos-15-intel, name: macos-x64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - run: node scripts/build-exe.mjs
+      - name: The executable reviews the test app
+        shell: bash
+        run: |
+          exe="$PWD/build/mxreview${{ runner.os == 'Windows' && '.exe' || '' }}"
+          mkdir -p ../smoke && cd ../smoke
+          git clone -q "$GITHUB_WORKSPACE/test/fixtures/testapp.bundle" app && cd app
+          git branch -q feature origin/feature
+          "$exe" main feature --out review.html --json summary.json
+          node -e "const s = JSON.parse(require('fs').readFileSync('summary.json', 'utf8')); if (s.documents.length !== 5) { console.error(s); process.exit(1); }"
+      - name: Package
+        shell: bash
+        run: |
+          cd build
+          if [ "$RUNNER_OS" = Windows ]; then 7z a -bd "../mxreview-${{ matrix.name }}.zip" mxreview.exe >/dev/null
+          else tar -czf "../mxreview-${{ matrix.name }}.tar.gz" mxreview; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mxreview-${{ matrix.name }}
+          path: mxreview-${{ matrix.name }}.*
+          if-no-files-found: error
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "MxReview $GITHUB_REF_NAME" --generate-notes

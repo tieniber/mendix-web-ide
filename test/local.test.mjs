@@ -127,4 +127,5 @@ test('the command line: positional versions, --out, and clear errors', () => {
   assert.match(cli(['main', 'nope', '--out', out]).stderr, /nope is not a branch, tag or commit/);
   assert.match(cli(['main', '--out', out], tmp).stderr, /is not in a git repository/);
   assert.match(cli(['--help']).stdout, /mxreview <base> \[<head>\]/);
+  assert.match(cli(['pick']).stderr, /mxreview pick needs a terminal/);
 });

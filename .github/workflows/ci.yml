@@ -8,6 +8,12 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: '22' }
       - run: npm ci --no-audit --no-fund
-      - name: dist/ui.js is up to date with src/ui
+      - name: dist/ is up to date with src/ui
         run: npm run build && git diff --exit-code dist/
       - run: npm test
+      - name: The single executable builds and runs
+        run: |
+          node scripts/build-exe.mjs
+          git clone -q test/fixtures/testapp.bundle "$RUNNER_TEMP/app" && cd "$RUNNER_TEMP/app" && git branch -q feature origin/feature
+          "$GITHUB_WORKSPACE/build/mxreview" main feature --out review.html --json summary.json
+          test "$(node -p "require('./summary.json').documents.length")" = 5

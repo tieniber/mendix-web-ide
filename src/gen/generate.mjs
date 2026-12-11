@@ -59,12 +59,15 @@ export async function writeReviewFile(o) {
   } finally { r.close(); }
 }
 
+// this file, when run from source (not inside the bundled executable, where import.meta is empty)
+const self = typeof import.meta.url === 'string' ? fileURLToPath(import.meta.url) : null;
+
 async function main() {
   const o = parseGenerateArgs(process.argv.slice(2));
-  if (o.help) { console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(4, 9).map((l) => l.replace(/^\/\/ ?/, '')).join('\n')); return; }
+  if (o.help) { console.log(fs.readFileSync(self, 'utf8').split('\n').slice(4, 9).map((l) => l.replace(/^\/\/ ?/, '')).join('\n')); return; }
   if (!o.base || (!o.head && !o.worktree)) throw new Error('--base and --head (or --working-tree) are required');
   checkTools();
   await writeReviewFile(o);
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main().catch((e) => { log(e.message); process.exit(1); });
+if (self && process.argv[1] && path.resolve(process.argv[1]) === self) main().catch((e) => { log(e.message); process.exit(1); });

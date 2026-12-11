@@ -38,11 +38,17 @@ A reviewer downloads the artifact, unzips it and opens `mxreview.html`.
 ## Run it on your machine
 
 Compare any two versions of an app (branches, tags, commits, or your uncommitted work) without
-pushing anything. MxReview needs [git](https://git-scm.com/downloads) and either the `mxreview`
-executable (no install) or Node.js 22.13+.
+pushing anything. MxReview needs [git](https://git-scm.com/downloads) on the PATH, and either:
+
+- **the executable**: download `mxreview` for your system from the
+  [releases](../../releases) (Windows x64, macOS Apple silicon and Intel, Linux x64 and arm64),
+  unpack it, and put it on your PATH or double-click it. It brings its own Node.js. It is not
+  code-signed yet: Windows SmartScreen asks once ("More info", "Run anyway"), and on macOS remove
+  the download mark first: `xattr -d com.apple.quarantine mxreview`.
+- **Node.js 22.13+** and a checkout of MxReview: `npm ci`, then `node bin/mxreview.mjs` (or
+  `npm link` once, for an `mxreview` command).
 
 ```bash
-npm ci                       # once, in a checkout of MxReview (or use the executable)
 cd path/to/YourApp-main      # the app's folder: the one with the .mpr
 
 mxreview                     # pick the two versions in your browser
@@ -54,7 +60,7 @@ mxreview main --out r.html   # one HTML file, to share or keep (--open opens it)
 mxreview pick                # pick in the terminal instead
 ```
 
-From a checkout of MxReview, `mxreview` is `node bin/mxreview.mjs` (or `npm link` once).
+Double-clicked, the executable opens the picker, which asks for the app's folder first.
 
 With no versions named, MxReview opens a **version picker** in the browser: the app's branches
 (local and remote, newest first), tags, and the commits of each, with a filter that also takes a
@@ -125,6 +131,11 @@ pull request gives under 1 MB. Served locally the same review is ready in 0.1 s,
 ```bash
 npm ci && npm run build && npm test
 ```
+
+`node scripts/build-exe.mjs` builds the executable for the machine it runs on into `build/`
+(Node's single executable applications: one bundled script, the UI files as assets).
+`.github/workflows/release.yml` builds all five on their own runners, checks each one by reviewing
+the test app, and attaches them to a release when a `v*` tag is pushed.
 
 `test/fixtures/testapp.bundle` is a git repository with a small Mendix 11 model and a `feature`
 branch, built by `test/fixtures/build-testapp.py` from the toolkit's captured fixture model.
