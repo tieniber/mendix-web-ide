@@ -3,29 +3,29 @@ description: Visual review of Mendix model changes (microflows, domain models, p
 branding: { icon: eye, color: blue }
 inputs:
   base:
-    description: Base revision. Default: the pull request's base commit.
+    description: 'Base revision. Default: the pull request''s base commit.'
     default: ${{ github.event.pull_request.base.sha }}
   head:
-    description: Head revision. Default: the pull request's head commit.
+    description: 'Head revision. Default: the pull request''s head commit.'
     default: ${{ github.event.pull_request.head.sha }}
   mpr:
-    description: Path of the .mpr in the repository, when there is more than one.
+    description: 'Path of the .mpr in the repository, when there is more than one.'
     default: ''
   mxcli-version:
-    description: mxcli release tag to download for the MDL view (e.g. v0.35.0). Empty means no MDL view.
+    description: 'mxcli release tag to download for the MDL view (e.g. v0.35.0). Empty means no MDL view.'
     default: ''
   theme:
-    description: Compile the app's theme SCSS for page previews (true/false).
+    description: 'Compile the app''s theme SCSS for page previews (true/false).'
     default: 'true'
   comment:
-    description: Post or update a summary comment on the pull request (true/false).
+    description: 'Post or update a summary comment on the pull request (true/false).'
     default: 'true'
   retention-days:
-    description: Days to keep the review artifact.
+    description: 'Days to keep the review artifact.'
     default: '14'
 outputs:
   artifact-url:
-    description: Download URL of the review artifact.
+    description: 'Download URL of the review artifact.'
     value: ${{ steps.upload.outputs.artifact-url }}
 runs:
   using: composite
@@ -77,7 +77,8 @@ runs:
       env:
         SUMMARY: ${{ runner.temp }}/mxreview-summary.json
         ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+        MXREVIEW_PATH: ${{ github.action_path }}   # GITHUB_ACTION_PATH here is github-script's own
       with:
         script: |
-          const { comment } = require(process.env.GITHUB_ACTION_PATH + '/src/gen/comment.cjs');
+          const { comment } = require(process.env.MXREVIEW_PATH + '/src/gen/comment.cjs');
           await comment({ github, context, summaryFile: process.env.SUMMARY, artifactUrl: process.env.ARTIFACT_URL, runUrl: `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}` });
