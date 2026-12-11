@@ -206,11 +206,10 @@ export function attrType(a) {
 }
 
 // The kind of entity, coloured as Studio Pro's Beta domain model editor does: a pastel header and
-// a strong bar down the left edge. Non-persistent is a deeper orange than Studio Pro's, to stay
-// apart from the amber of "changed".
+// a strong bar down the left edge.
 export const ENTITY_KINDS = {
   persistent: { head: '#cfe6fc', bar: '#3d97f3', label: 'Persistent' },
-  npe: { head: '#ffdcc2', bar: '#e8590c', label: 'Non-persistent' },
+  npe: { head: '#fde6a8', bar: '#f5a623', label: 'Non-persistent' },
   external: { head: '#ded4fb', bar: '#8b6ee8', label: 'External' },
   view: { head: '#c9f2c5', bar: '#3cbf3a', label: 'View' },
 };
