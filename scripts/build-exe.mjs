@@ -4,7 +4,8 @@
 //
 //   npm run build && node scripts/build-exe.mjs      →  build/mxreview[.exe]
 //
-// It needs a Node 22.13+ that is an official build (setup-node's are). The release workflow
+// It needs a Node 22.13+ that is an official build (nodejs.org, nvm, fnm, volta, setup-node; not
+// Homebrew's). On macOS it builds for the Mac's own architecture. The release workflow
 // (.github/workflows/release.yml) runs it on Windows, macOS and Linux runners, one per platform.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -44,7 +45,21 @@ run(process.execPath, ['--experimental-sea-config', path.join(out, 'sea-config.j
 // 3. a copy of this node, with the blob injected
 fs.copyFileSync(process.execPath, exe);
 fs.chmodSync(exe, 0o755);
-if (process.platform === 'darwin') run('codesign', ['--remove-signature', exe]);
+if (process.platform === 'darwin') {
+  // Homebrew's node keeps its code in a shared libnode, which a single executable cannot use
+  const libs = execFileSync('otool', ['-L', process.execPath], { encoding: 'utf8' });
+  if (/libnode\.\d+\.dylib/.test(libs)) throw new Error(`${process.execPath} is Homebrew's Node, which cannot make a single executable: run this with an official build (nodejs.org, nvm, fnm, volta), e.g. ~/.nvm/versions/node/v22.x/bin/node scripts/build-exe.mjs`);
+  // the nodejs.org installer's node is universal (Intel and Apple silicon in one file), and the
+  // injector finds its marker once in each: keep only this Mac's architecture
+  const archs = execFileSync('lipo', ['-archs', exe], { encoding: 'utf8' }).trim().split(/\s+/);
+  if (archs.length > 1) {
+    const arch = process.arch === 'arm64' ? 'arm64' : 'x86_64';
+    run('lipo', [exe, '-thin', arch, '-output', exe + '.thin']);
+    fs.renameSync(exe + '.thin', exe);
+    console.log(`${path.relative(ROOT, exe)}: ${archs.join(' + ')} → ${arch} only`);
+  }
+  run('codesign', ['--remove-signature', exe]);
+}
 run(process.execPath, [path.join(ROOT, 'node_modules', 'postject', 'dist', 'cli.js'), exe, 'NODE_SEA_BLOB', path.join(out, 'sea-prep.blob'),
   '--sentinel-fuse', 'NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2', ...(process.platform === 'darwin' ? ['--macho-segment-name', 'NODE_SEA'] : [])]);
 if (process.platform === 'darwin') run('codesign', ['--sign', '-', exe]);
