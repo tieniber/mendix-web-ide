@@ -1,12 +1,10 @@
 // Read-only renderers for decoded .mxunit documents.
 // Each render* returns a DOM element and calls onSelect(obj) when an element is clicked.
 import { textOf as translated } from './text.js';
+import { esc, short, humanize, clip, attrType } from './util.js';
 
 const SVGNS = 'http://www.w3.org/2000/svg';
-const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const pt = (s, d = [0, 0]) => (typeof s === 'string' && s.includes(';') ? s.split(';').map(Number) : d);
-const short = (qn) => String(qn || '').split('.').pop();
-const humanize = (t) => short(String(t).split('$').pop()).replace(/Action$/, '').replace(/([a-z])([A-Z])/g, '$1 $2');
 
 // a widget's text: a translation (text.js), or the one inside a template or caption
 export function textOf(t) {
@@ -36,7 +34,6 @@ function textLines(lines, cx, cy, lh = 13, attrs = '') {
 
 // ---------------------------------------------------------------- microflows / nanoflows
 
-const clip = (t, n) => (t.length > n ? t.slice(0, Math.max(1, n - 1)) + '…' : t);
 
 // Caption as up to three short lines: what it does, what it targets, what it produces.
 function actionLines(o, max) {
@@ -197,14 +194,6 @@ export function renderMicroflow(doc, outputs = new Map()) {
 
 // ---------------------------------------------------------------- domain model
 
-export function attrType(a) {
-  if (a.__type != null) return a.__type; // a diff view's 'old → new'
-  const t = a.NewType || a.Type || {}; // the BSON key is NewType
-  const k = short(String(t.$Type || '').split('$').pop()).replace(/AttributeType$/, '');
-  if (k === 'String') return t.Length ? `String(${t.Length})` : 'String(unlimited)';
-  if (k === 'Enumeration') return 'Enum ' + short(t.Enumeration);
-  return k || '?';
-}
 
 // The kind of entity, coloured as Studio Pro's Beta domain model editor does: a pastel header and
 // a strong bar down the left edge.
@@ -525,3 +514,5 @@ function pendingOut(stmt) {
   const c = /=\s*create\s+([\w.]+)/.exec(stmt);
   return [m[1], c && !/^list$/i.test(c[1]) ? c[1] : ''];
 }
+
+export { attrType };

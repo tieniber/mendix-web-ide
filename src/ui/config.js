@@ -5,10 +5,9 @@
 // Before / Changes / After switch; Changes shows only what changed. Passwords are never shown.
 import { shell, countLine, tapper } from './visual.js';
 import { textOf } from './diagrams.js';
+import { esc, OP_WORD } from './util.js';
 
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const OPC = { '+': 'c-add', '~': 'c-chg', '-': 'c-del' };
-const OPWORD = { '+': 'added', '~': 'changed', '-': 'removed' };
 const list = (x) => (Array.isArray(x) ? x.filter((y) => y && typeof y === 'object') : []);
 const opOf = (b, a) => (b === undefined ? (a === undefined ? '' : '+') : a === undefined ? '-' : b === a ? '' : '~');
 const SECRET = /password|secret|token/i;
@@ -86,7 +85,7 @@ function build(B, A, onTap, sections, noun) {
       if ((mode === 'before' && s.op === '+') || (mode === 'after' && s.op === '-')) return '';
       const body = s.html(mode);
       if (!body) return '';
-      const tag = s.op && mode === 'changes' ? ` <span class="cf-tag ${OPC[s.op]}">${OPWORD[s.op]}</span>` : '';
+      const tag = s.op && mode === 'changes' ? ` <span class="cf-tag ${OPC[s.op]}">${OP_WORD[s.op]}</span>` : '';
       return `<section class="cf-sec${s.op && mode === 'changes' ? ' ' + OPC[s.op] : ''}"><h4>${esc(s.title)}${tag}</h4>${body}</section>`;
     }).join('');
     el.innerHTML = parts || emptyNote(mode === 'changes' ? 'Nothing that this overview shows changed: the Text tab has the full difference.' : `No ${noun.toLowerCase()}.`);
@@ -195,7 +194,7 @@ export function moduleSecurityVisual(B, A, onTap) {
           const x = mode === 'before' ? r.b : r.a || r.b;
           const renamed = mode !== 'before' && r.op === '~' && r.b.Name !== r.a.Name ? `<span class="cf-was">${esc(r.b.Name)}</span> → ` : '';
           const descWas = mode !== 'before' && r.op === '~' && (r.b.Description || '') !== (r.a.Description || '') ? `<span class="cf-was">${esc(r.b.Description || '(no description)')}</span> → ` : '';
-          return `<li class="${OPC[o] || ''}" ${o ? r.tap : ''}><b>${renamed}${esc(x.Name)}</b><span>${descWas}${esc(x.Description || '') || '<span class="faint">(no description)</span>'}</span>${o ? `<em class="cf-tag ${OPC[o]}">${renamed ? 'renamed' : OPWORD[o]}</em>` : ''}</li>`;
+          return `<li class="${OPC[o] || ''}" ${o ? r.tap : ''}><b>${renamed}${esc(x.Name)}</b><span>${descWas}${esc(x.Description || '') || '<span class="faint">(no description)</span>'}</span>${o ? `<em class="cf-tag ${OPC[o]}">${renamed ? 'renamed' : OP_WORD[o]}</em>` : ''}</li>`;
         }).join('')}</ul>`;
       },
     }];
@@ -329,7 +328,7 @@ export function navigationVisual(B, A, onTap) {
           const opens = was && was.Opens !== d.Opens ? `<span class="cf-was">${esc(was.Opens)}</span> → ` : '';
           const kids = mode === 'before' ? tree(m.b?.Items, mode, []) : tree(m.a ? m.a.Items : [], mode, m.b?.Items);
           const icon = was && was.Icon !== d.Icon ? ` · icon <span class="cf-was">${esc(was.Icon || 'none')}</span> → ${esc(d.Icon || 'none')}` : d.Icon ? ` · icon ${esc(d.Icon)}` : '';
-          return `<li><div class="cf-mi ${OPC[o] || ''}" ${o ? x.tap : ''}><b>${cap}${esc(d.Caption || '(no caption)')}</b><small>${opens}${esc(d.Opens)}${icon}</small>${o ? `<em class="cf-tag ${OPC[o]}">${x.moved && o === '~' ? 'moved' : OPWORD[o]}</em>` : ''}</div>${kids}</li>`;
+          return `<li><div class="cf-mi ${OPC[o] || ''}" ${o ? x.tap : ''}><b>${cap}${esc(d.Caption || '(no caption)')}</b><small>${opens}${esc(d.Opens)}${icon}</small>${o ? `<em class="cf-tag ${OPC[o]}">${x.moved && o === '~' ? 'moved' : OP_WORD[o]}</em>` : ''}</div>${kids}</li>`;
         }).join('')}</ul>`;
       };
       const menuChanged = [...info.values()].some((x) => x.op);

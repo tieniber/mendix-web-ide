@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { esc } from '../ui/util.js';
 
 const sea = process.getBuiltinModule?.('node:sea');
 const inSea = !!sea?.isSea?.();
@@ -34,5 +35,5 @@ async function bundleNow(name) {
   return r.outputFiles[0].text;
 }
 
-export const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 export const inlineScript = (js) => js.replace(/<\/script/gi, '<\\/script');
+export { esc };

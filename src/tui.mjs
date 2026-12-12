@@ -3,11 +3,11 @@
 import readline from 'node:readline/promises';
 import { listRefs, repoState, previewComparison } from './pick.mjs';
 import { resolveCommit, WORKTREE } from './gen/review.mjs';
+import { plural } from './ui/util.js';
 
 const tty = process.stdout.isTTY;
 const c = (code) => (s) => (tty ? `\x1b[${code}m${s}\x1b[0m` : String(s));
 const bold = c(1), dim = c(2), yellow = c(33), cyan = c(36);
-const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 function ago(iso) {
   const s = (Date.now() - new Date(iso)) / 1000;

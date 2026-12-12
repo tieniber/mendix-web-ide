@@ -10,12 +10,11 @@ import { buildSteps, diffSteps, oneLine } from './steps.js';
 import { canon } from './canon.js';
 import { pageDiff, propChanges } from './pagetree.js';
 import { savedDevice, saveDevice, deviceButtons } from './preview.js';
+import { esc, OP_WORD } from './util.js';
 
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const clone = (x) => (x == null ? x : JSON.parse(JSON.stringify(x)));
 const pt = (s, d = [0, 0]) => (typeof s === 'string' && s.includes(';') ? s.split(';').map(Number) : d);
 const OPC = { '+': 'v-add', '~': 'v-chg', '-': 'v-del' };
-const OPWORD = { '+': 'added', '~': 'changed', '-': 'removed' };
 const PENDING = { '+': 'new', '~': 'edit', '-': 'drop' };
 const GONE = 'gone-';
 
@@ -429,7 +428,6 @@ export function pageVisual(B, A, onTap) {
   return { el: root, counts };
 }
 
-export const OP_WORD = OPWORD;
 
 // ---------------------------------------------------------------- enumerations
 
@@ -479,7 +477,7 @@ export function enumVisual(B, A, onTap) {
     const capWas = was && was.caption !== v.caption ? `<span class="ev-was">${esc(was.caption || '(no caption)')}</span> → ` : '';
     return `<li class="ev ${op ? OPC[op] : ''}${mode === 'changes' && op === '-' ? ' ghost' : ''}" ${op ? `data-vid="${esc(v.name)}"` : ''}>
       <span class="ev-name">${esc(v.name)}</span><span class="ev-cap">${capWas}${esc(v.caption) || '<span class="faint">(no caption)</span>'}</span>
-      ${op ? `<span class="ev-tag">${x.moved && op === '~' && x.rows.length === 1 ? 'moved' : OPWORD[op]}</span>` : ''}</li>`;
+      ${op ? `<span class="ev-tag">${x.moved && op === '~' && x.rows.length === 1 ? 'moved' : OP_WORD[op]}</span>` : ''}</li>`;
   };
   const draw = (mode) => {
     const el = document.createElement('div');
@@ -504,3 +502,5 @@ export function enumVisual(B, A, onTap) {
 
 // the shell, count line and tap handling, for the configuration overviews (config.js)
 export { shell, countLine, tapper };
+
+export { OP_WORD };

@@ -3,10 +3,8 @@
 // (return, error) is shown as a branch while the flow carries on at the same level. Also: a
 // step-by-step diff of two versions of the same flow.
 import { textOf } from './text.js';
+import { short, humanize, oneLine, attrType } from './util.js';
 
-const short = (qn) => String(qn || '').split('.').pop();
-const humanize = (t) => short(String(t).split('$').pop()).replace(/Action$/, '').replace(/([a-z])([A-Z])/g, '$1 $2');
-const one = (s, n = 90) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
 
 
 // "{1} archived" with its parameters filled in
@@ -340,7 +338,6 @@ export function diffLines(a, b) {
   return folded;
 }
 
-export const oneLine = one;
 
 // Steps folded for the Changes list: a run of unchanged rows longer than the context kept either
 // side (FOLD_CTX) becomes one row { fold, key, n, depth }, keyed by where it starts; a key in
@@ -383,13 +380,6 @@ export function foldSteps(rows, unfolded = new Set()) {
 export function domainText(dm) {
   if (!dm) return '';
   const ents = new Map((dm.Entities || []).map((e) => [e.$ID, e.Name]));
-  const attrType = (a) => {
-    const t = a.NewType || a.Type || {};
-    const k = String(t.$Type || '').split('$').pop().replace(/AttributeType$/, '');
-    if (k === 'String') return t.Length ? `String(${t.Length})` : 'String(unlimited)';
-    if (k === 'Enumeration') return 'Enum ' + short(t.Enumeration);
-    return k || '?';
-  };
   const out = [];
   for (const e of [...(dm.Entities || [])].sort((a, b) => a.Name.localeCompare(b.Name))) {
     const gen = e.Generalization?.Generalization ? ` extends ${e.Generalization.Generalization}` : '';
@@ -401,12 +391,14 @@ export function domainText(dm) {
     }
     for (const r of e.AccessRules || []) {
       const rights = [r.AllowCreate && 'create', r.AllowDelete && 'delete', `default ${r.DefaultMemberAccessRights}`].filter(Boolean).join(', ');
-      out.push(`  access ${(r.AllowedModuleRoles || []).map(short).join(', ')}: ${rights}${r.XPathConstraint ? ` where ${one(r.XPathConstraint, 120)}` : ''}`);
+      out.push(`  access ${(r.AllowedModuleRoles || []).map(short).join(', ')}: ${rights}${r.XPathConstraint ? ` where ${oneLine(r.XPathConstraint, 120)}` : ''}`);
     }
-    if (e.Documentation) out.push(`  -- ${one(e.Documentation, 160)}`);
+    if (e.Documentation) out.push(`  -- ${oneLine(e.Documentation, 160)}`);
   }
   for (const a of [...(dm.Associations || []), ...(dm.CrossAssociations || [])].sort((x, y) => x.Name.localeCompare(y.Name))) {
     out.push(`association ${a.Name}: ${ents.get(a.ParentPointer) || short(a.Parent) || '?'} → ${ents.get(a.ChildPointer) || a.Child || '?'} (${a.Type || 'Reference'}${a.Owner === 'Both' ? ', both' : ''})`);
   }
   return out.join('\n');
 }
+
+export { oneLine };

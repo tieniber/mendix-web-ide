@@ -12,8 +12,8 @@
 import { pageDiff } from './pagetree.js';
 import { PAGE_KINDS } from './kinds.js';
 import { textOf } from './text.js';
+import { esc, short } from './util.js';
 
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const DEVICES = { phone: [390, 844], tablet: [768, 1024], desktop: [1280, 800] };
 // The switch, in Studio Pro's names for the profiles, Web first. The choice is kept in this
 // browser (its own key: a phone default stored by the web IDE does not carry over); Web by default.
@@ -27,7 +27,6 @@ let assetsP = null;
 const assets = (api) => (assetsP ||= api('/api/preview-assets').catch(() => ({ props: {}, images: {}, cssText: '' })));
 
 
-const lastPart = (s) => String(s || '').split('.').pop();
 // a client template: literal text with {1}, {2} … replaced by [Attribute] the way Studio Pro shows them
 function template(ct) {
   if (!ct) return '';
@@ -36,10 +35,10 @@ function template(ct) {
     const p = params[+n - 1];
     if (!p) return m;
     const a = p.AttributeRef?.Attribute;
-    if (a) return `[${lastPart(a)}]`;
+    if (a) return `[${short(a)}]`;
     // a plain path ($obj/Mod.Assoc/Attr) shows its attribute; any other expression shows as […]
     const e = String(p.Expression || '').trim();
-    const path = /^\$\w+(?:\/[\w.]+)+$/.test(e) ? lastPart(e.split('/').pop()) : '';
+    const path = /^\$\w+(?:\/[\w.]+)+$/.test(e) ? short(e.split('/').pop()) : '';
     return path ? `[${path}]` : e ? '[…]' : m;
   });
 }
@@ -119,8 +118,8 @@ function makeRenderer(A, deps, pageDoc, marks = null) {
     const cls = (...extra) => [...extra, w.Name ? `mx-name-${w.Name}` : '', app.Class || '', ...dpClasses(app, A), mk ? `pv-mark pv-${mk}` : ''].filter(Boolean).join(' ');
     const at = (...extra) => `class="${esc(cls(...extra))}"${app.Style ? ` style="${esc(app.Style)}"` : ''} data-pv="${esc(id)}"`;
     const kids = (list) => (list || []).map((x) => r(x, owner)).join('');
-    const label = (w) => template(w.LabelTemplate) || (w.AttributeRef?.Attribute ? lastPart(w.AttributeRef.Attribute) : '');
-    const attr = (w) => (w.AttributeRef?.Attribute ? `[${lastPart(w.AttributeRef.Attribute)}]` : '');
+    const label = (w) => template(w.LabelTemplate) || (w.AttributeRef?.Attribute ? short(w.AttributeRef.Attribute) : '');
+    const attr = (w) => (w.AttributeRef?.Attribute ? `[${short(w.AttributeRef.Attribute)}]` : '');
     const formGroup = (control, extra = '') => {
       const l = label(w);
       return `<div ${at('form-group', extra)}>${l ? `<label class="control-label">${esc(l)}</label>` : ''}<div>${control}</div></div>`;
@@ -173,7 +172,7 @@ function makeRenderer(A, deps, pageDoc, marks = null) {
       }
       case 'SnippetCallWidget': {
         const sn = deps.get(w.FormCall?.Form);
-        if (!sn) return `<div ${at('pv-missing')}>Snippet ${esc(lastPart(w.FormCall?.Form))}</div>`;
+        if (!sn) return `<div ${at('pv-missing')}>Snippet ${esc(short(w.FormCall?.Form))}</div>`;
         // the client draws a snippet's widgets in place, with no element of its own (a marked call
         // gets a box around them, so the mark shows)
         const inner = (sn.Widgets || []).map((x) => r(x, owner || w.$ID)).join('');
@@ -242,14 +241,14 @@ function makeRenderer(A, deps, pageDoc, marks = null) {
     const P = props(w.Object);
     const widgets = (v) => (v?.Widgets || []).map((x) => r(x, owner)).join('');
     const text = (v) => template(v?.TextTemplate) || textOf(v?.TranslatableValue) || v?.PrimitiveValue || '';
-    const name = type.WidgetName || lastPart(type.WidgetId);
+    const name = type.WidgetName || short(type.WidgetId);
     const id = String(type.WidgetId || '');
     if (/\.gallery\.Gallery$/.test(id)) {
       return `<div ${at('widget-gallery')}><div class="widget-gallery-content"><div class="widget-gallery-items widget-gallery-lg-1 widget-gallery-md-1 widget-gallery-sm-1"><div class="widget-gallery-item">${widgets(P.get('content'))}</div></div></div></div>`;
     }
     if (/\.datagrid\.Datagrid$/.test(id)) {
       const cols = (P.get('columns')?.Objects || []).map((o) => props(o));
-      return `<div ${at('widget-datagrid')}><div class="widget-datagrid-grid table" role="grid" style="display:grid;grid-template-columns:repeat(${cols.length || 1},minmax(0,1fr))">${cols.map((c) => `<div class="th" role="columnheader"><div class="column-container"><div class="column-header"><span>${esc(text(c.get('header')) || '[Column]')}</span></div></div></div>`).join('')}${cols.map((c) => `<div class="td" role="gridcell">${c.get('showContentAs')?.PrimitiveValue === 'customContent' ? widgets(c.get('content')) : esc(c.get('attribute')?.AttributeRef?.Attribute ? `[${lastPart(c.get('attribute').AttributeRef.Attribute)}]` : '')}</div>`).join('')}</div></div>`;
+      return `<div ${at('widget-datagrid')}><div class="widget-datagrid-grid table" role="grid" style="display:grid;grid-template-columns:repeat(${cols.length || 1},minmax(0,1fr))">${cols.map((c) => `<div class="th" role="columnheader"><div class="column-container"><div class="column-header"><span>${esc(text(c.get('header')) || '[Column]')}</span></div></div></div>`).join('')}${cols.map((c) => `<div class="td" role="gridcell">${c.get('showContentAs')?.PrimitiveValue === 'customContent' ? widgets(c.get('content')) : esc(c.get('attribute')?.AttributeRef?.Attribute ? `[${short(c.get('attribute').AttributeRef.Attribute)}]` : '')}</div>`).join('')}</div></div>`;
     }
     if (/\.combobox\.Combobox$/.test(id)) {
       const l = template(w.LabelTemplate);
@@ -308,7 +307,7 @@ export async function previewHtml(doc, kind, { api, device = 'phone', rev = null
   if (pageLike) {
     const call = doc.FormCall || doc.LayoutCall || {};
     const layout = deps.get(call.Form);
-    const slots = new Map((call.Arguments || []).map((a) => [lastPart(a.Parameter), a.Widgets || []]));
+    const slots = new Map((call.Arguments || []).map((a) => [short(a.Parameter), a.Widgets || []]));
     R.setSlots(slots);
     const pa = doc.Appearance || {};
     if (layout) {

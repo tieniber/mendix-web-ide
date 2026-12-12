@@ -11,13 +11,12 @@ import { setLanguage } from './text.js';
 import { FLOW_KINDS, PREVIEW_KINDS, PICTURE_KINDS, viewOf, badgeOf } from './kinds.js';
 import { settingsVisual, navigationVisual, projectSecurityVisual, moduleSecurityVisual } from './config.js';
 import { patch } from './delta.js';
+import { esc, short, plural } from './util.js';
 
 const DATA = await loadData();
 const $app = document.getElementById('app');
 const $sheet = document.getElementById('sheet');
 
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-const short = (qn) => String(qn || '').split('.').pop();
 const enc = encodeURIComponent;
 
 // ---------------------------------------------------------------- plumbing
@@ -100,7 +99,6 @@ const stepBadge = (k) => { const [t, bg, fg] = KINDS[k] || KINDS.other; return `
 const FLOWS = FLOW_KINDS, PV = PREVIEW_KINDS, PICTURE = PICTURE_KINDS;
 const svg = (d, size = 20) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
 const I = { chev: 'M9 6l6 6-6 6', down: 'M6 9l6 6 6-6', up: 'M6 15l6-6 6 6' };
-const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 
 // ---------------------------------------------------------------- seen marks
 // Kept in this browser per exact content (git blob id), so a document that changes again in a

@@ -1,11 +1,10 @@
 // MxReview's version picker: choose the app, then two versions of it (a branch, tag or commit, or
 // the uncommitted changes on disk), see what the comparison holds, and open the review.
 // Served by src/server.mjs, which it asks under pick/… relative to its own address.
+import { esc, plural } from './util.js';
 const WORKTREE = 'worktree';
 const $app = document.getElementById('app');
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
-const short = (sha) => String(sha || '').slice(0, 7);
+const shortSha = (sha) => String(sha || '').slice(0, 7);
 
 async function call(what, { method = 'GET', body, params } = {}) {
   const url = 'pick/' + what + (params ? '?' + new URLSearchParams(params) : '');
@@ -111,9 +110,9 @@ function appChooser() {
 function label(name) {
   if (name === WORKTREE) return { title: 'Uncommitted changes', sub: `the files on disk: ${S.st.branch || 'HEAD'} plus what is not committed yet` };
   const r = S.refs.find((x) => x.name === name);
-  if (r) return { title: r.name, sub: `${r.type === 'remote' ? 'remote branch' : r.type} · ${short(r.sha)} · ${ago(r.date)}` };
-  for (const k of ['base', 'head']) { const c = S.side[k].commits.find((x) => x.sha === name); if (c) return { title: c.subject, sub: `commit ${short(c.sha)} · ${c.author} · ${ago(c.date)}` }; }
-  return { title: /^[0-9a-f]{40}$/.test(name) ? short(name) : name, sub: 'commit' };
+  if (r) return { title: r.name, sub: `${r.type === 'remote' ? 'remote branch' : r.type} · ${shortSha(r.sha)} · ${ago(r.date)}` };
+  for (const k of ['base', 'head']) { const c = S.side[k].commits.find((x) => x.sha === name); if (c) return { title: c.subject, sub: `commit ${shortSha(c.sha)} · ${c.author} · ${ago(c.date)}` }; }
+  return { title: /^[0-9a-f]{40}$/.test(name) ? shortSha(name) : name, sub: 'commit' };
 }
 
 function pane(k) {
@@ -133,7 +132,7 @@ function pane(k) {
     h += `<div class="grp">${title}</div>` + rs.slice(0, f ? 50 : type === 'tag' ? 8 : 15).map((r) => item(r.name, r.name, `${esc(ago(r.date))} · ${esc(r.author)} · ${esc(r.subject)}`, ` data-browse="1"`)).join('');
   }
   const cs = s.commits.filter((c) => match(c.sha, c.subject, c.author));
-  h += `<div class="grp">Commits on ${esc(s.browse || 'HEAD')}</div>` + (cs.map((c) => item(c.sha, c.subject, `${short(c.sha)} · ${esc(c.author)} · ${esc(ago(c.date))}${c.refs ? ` · <i>${esc(c.refs)}</i>` : ''}`)).join('') || '<div class="none muted">No commits match.</div>');
+  h += `<div class="grp">Commits on ${esc(s.browse || 'HEAD')}</div>` + (cs.map((c) => item(c.sha, c.subject, `${shortSha(c.sha)} · ${esc(c.author)} · ${esc(ago(c.date))}${c.refs ? ` · <i>${esc(c.refs)}</i>` : ''}`)).join('') || '<div class="none muted">No commits match.</div>');
   if (s.more && !f) h += `<button class="more" data-act="more" data-side="${k}">Show older commits</button>`;
   if (f && /^[\w./~^@{}-]{4,}$/.test(s.filter.trim())) h += `<button class="row" data-act="pick" data-side="${k}" data-name="${esc(s.filter.trim())}"><b>Use “${esc(s.filter.trim())}”</b><small>any branch, tag or commit id git knows</small></button>`;
   return h + '</div></section>';
@@ -149,7 +148,7 @@ function renderFooter() {
   else if (!p) info = '<div class="status muted"><span class="spin"></span>Looking at what changed…</div>';
   else {
     const what = p.units || p.others ? `<b>${plural(p.units, 'model file')}</b> and ${plural(p.others, 'other file')} changed` : 'No changes';
-    const from = p.mergeBase ? (p.behind ? `Compares from where they split, ${short(p.mergeBase)} (as a pull request would)` : `Compares from ${short(p.mergeBase)}`) : 'Compared directly';
+    const from = p.mergeBase ? (p.behind ? `Compares from where they split, ${shortSha(p.mergeBase)} (as a pull request would)` : `Compares from ${shortSha(p.mergeBase)}`) : 'Compared directly';
     info = `<div class="status">${what}${p.ahead ? ` · ${plural(p.ahead, 'commit')}` : ''}${p.head === WORKTREE ? ' · plus uncommitted work' : ''}<small class="muted">${from}${p.mendix.head ? ` · Mendix ${esc(p.mendix.base && p.mendix.base !== p.mendix.head ? p.mendix.base + ' → ' : '')}${esc(p.mendix.head)}` : ''}</small></div>`
       + p.warnings.map((w) => `<div class="warn">${esc(w)}</div>`).join('');
   }
