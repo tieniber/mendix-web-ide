@@ -8,7 +8,7 @@ import { flowVisual, domainVisual, pageVisual, enumVisual, OP_WORD } from './vis
 import { mountCompare } from './preview.js';
 import { settingsVisual, navigationVisual, projectSecurityVisual, moduleSecurityVisual } from './config.js';
 import { patch } from './delta.js';
-const PV = new Set(['page', 'snippet', 'layout']);
+const PV = new Set(['page', 'snippet', 'layout', 'pagetemplate', 'buildingblock']);
 
 const DATA = await loadData();
 const $app = document.getElementById('app');
@@ -81,13 +81,13 @@ function closeSheet() { $sheet.hidden = true; $sheet.innerHTML = ''; }
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$sheet.hidden) closeSheet(); });
 
 const DOC_BADGE = {
-  microflow: ['MF', '#0ea5e9'], nanoflow: ['NF', '#06b6d4'], page: ['PG', '#7c3aed'], snippet: ['SN', '#a855f7'], layout: ['LY', '#8b5cf6'],
+  microflow: ['MF', '#0ea5e9'], nanoflow: ['NF', '#06b6d4'], rule: ['RU', '#0891b2'], pagetemplate: ['PT', '#7c3aed'], buildingblock: ['BB', '#a855f7'], page: ['PG', '#7c3aed'], snippet: ['SN', '#a855f7'], layout: ['LY', '#8b5cf6'],
   domainmodel: ['DM', '#16a34a'], entity: ['EN', '#16a34a'], association: ['AS', '#16a34a'], enumeration: ['EU', '#ca8a04'], constant: ['CO', '#64748b'],
   settings: ['ST', '#344054'], navigation: ['NV', '#344054'], navprofile: ['NV', '#475467'], projectsecurity: ['SE', '#b42318'], userrole: ['UR', '#d92d20'], demouser: ['DU', '#f04438'],
 };
 const docBadge = (kind) => { const [t, c] = DOC_BADGE[kind] || [String(kind || '?').slice(0, 2).toUpperCase(), '#64748b']; return `<span class="dk" style="background:${c}">${esc(t)}</span>`; };
 const stepBadge = (k) => { const [t, bg, fg] = KINDS[k] || KINDS.other; return `<span class="badge" style="background:${bg};color:${fg}">${t}</span>`; };
-const FLOWS = new Set(['microflow', 'nanoflow']);
+const FLOWS = new Set(['microflow', 'nanoflow', 'rule']);
 const svg = (d, size = 20) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
 const I = { chev: 'M9 6l6 6-6 6', down: 'M6 9l6 6 6-6', up: 'M6 15l6-6 6 6' };
 const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
@@ -125,16 +125,19 @@ async function textAt(d, side) {
   const u = await unitAt(d.path, side);
   if (!u) return '';
   if (u.$Type === 'DomainModels$DomainModel') return domainText(u);
-  const strip = (x) => (Array.isArray(x) ? x.map(strip) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).filter(([k]) => !['$ID', 'RelativeMiddlePoint', 'Size', 'Location', 'StableId'].includes(k)).map(([k, v]) => [k, strip(v)])) : x);
+  // keys sorted ($Type first), so a re-save that stores the fields in another order shows no change
+  const SKIP = new Set(['$ID', 'RelativeMiddlePoint', 'Size', 'Location', 'StableId']);
+  const order = (a, b) => (a === '$Type' ? -1 : b === '$Type' ? 1 : a < b ? -1 : a > b ? 1 : 0);
+  const strip = (x) => (Array.isArray(x) ? x.map(strip) : x && typeof x === 'object' ? Object.fromEntries(Object.keys(x).filter((k) => !SKIP.has(k)).sort(order).map((k) => [k, strip(x[k])])) : typeof x === 'string' ? x.replace(/\r\n?/g, '\n') : x);
   return JSON.stringify(strip(u), null, 1);
 }
 
 const review = { data: null, open: new Set(), mode: new Map(), diffs: new Map(), vis: new Map() };
 // the configuration documents, as tables and trees (config.js): their tab is Overview
 const CONFIG = { settings: settingsVisual, navigation: navigationVisual, projectsecurity: projectSecurityVisual, modulesecurity: moduleSecurityVisual };
-const PICTURE = new Set(['microflow', 'nanoflow', 'domainmodel', 'page', 'snippet', 'layout', 'enumeration', ...Object.keys(CONFIG)]);
+const PICTURE = new Set([...FLOWS, ...PV, 'domainmodel', 'enumeration', ...Object.keys(CONFIG)]);
 // flows open on their steps, pages on the preview, the rest on the picture or text
-const defaultMode = (d) => (d.file ? 'diff' : PV.has(d.kind) ? 'preview' : PICTURE.has(d.kind) && !FLOWS.has(d.kind) ? 'picture' : 'diff');
+const defaultMode = (d) => (d.file ? 'diff' : PV.has(d.kind) ? 'preview' : PICTURE.has(d.kind) ? 'picture' : 'diff');
 
 // What the size budget left out, in one sentence, or nothing.
 function budgetNote(b) {
@@ -267,7 +270,8 @@ async function loadDiff(d, i, f) {
       const add = ds.filter((s) => s.op === '+').length, del = ds.filter((s) => s.op === '-').length, chg = ds.filter((s) => s.op === '~').length;
       count = `${add ? `<span class="plus">+${add}</span> ` : ''}${del ? `<span class="minus">−${del}</span> ` : ''}${chg ? `<span class="tilde">~${chg}</span>` : ''}`;
       const shown = mode === 'diff' ? ds : mode === 'before' ? ds.filter((s) => s.op !== '+').map((s) => (s.op === '~' ? { ...s.before, op: '' } : { ...s, op: '' })) : ds.filter((s) => s.op !== '-').map((s) => ({ ...s, op: '' }));
-      const tabs = ['diff', 'before', 'after'].map((m) => `<button role="tab" aria-selected="${mode === m}" ${on(() => { review.mode.set(i, m); review.diffs.delete(i); loadDiff(d, i, f); })}>${m[0].toUpperCase() + m.slice(1)}</button>`).join('');
+      // Before / Changes / After, as in the picture views
+      const tabs = [['before', 'Before'], ['diff', 'Changes'], ['after', 'After']].map(([m, label]) => `<button role="tab" aria-selected="${mode === m}" ${on(() => { review.mode.set(i, m); review.diffs.delete(i); loadDiff(d, i, f); })}>${label}</button>`).join('');
       html = top + `<div class="seg" role="tablist" style="position:static">${tabs}</div><div class="steps">${shown.map((s) => stepRow(s, { review: { d, f, c } })).join('')}</div>`;
       if (!ds.some((s) => s.op)) html += '<div class="loading">Only positions or layout changed: no step differs.</div>';
     } else {

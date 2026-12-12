@@ -146,3 +146,15 @@ test('the command line: positional versions, --out, and clear errors', () => {
   assert.match(cli(['--help']).stdout, /mxreview <base> \[<head>\]/);
   assert.match(cli(['pick']).stderr, /mxreview pick needs a terminal/);
 });
+
+test('mxcli is found on the PATH', async () => {
+  const { onPath } = await import('../src/cli.mjs');
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mxr-path-'));
+  const name = process.platform === 'win32' ? 'mxcli.EXE' : 'mxcli';
+  fs.writeFileSync(path.join(dir, name), '#!/bin/sh\n', { mode: 0o755 });
+  try {
+    assert.equal(onPath('mxcli', { PATH: ['/nonexistent', dir].join(path.delimiter), PATHEXT: '.EXE' }), path.join(dir, name));
+    assert.equal(onPath('mxcli', { PATH: '/nonexistent' }), undefined);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

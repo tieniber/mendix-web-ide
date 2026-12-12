@@ -22,11 +22,11 @@ const TEXT_LIMIT = 1e6;
 // A document is "converted" only when at least this many of its kind share its exact change pattern.
 const UPGRADE_PATTERN_MIN = 3;
 
-export const PREVIEW_KINDS = new Set(['page', 'snippet', 'layout']);
+export const PREVIEW_KINDS = new Set(['page', 'snippet', 'layout', 'pagetemplate', 'buildingblock']);
 
 // kind → mxcli DESCRIBE keyword
 export const DESCRIBE = {
-  microflow: 'MICROFLOW', nanoflow: 'NANOFLOW', page: 'PAGE', snippet: 'SNIPPET', layout: 'LAYOUT', enumeration: 'ENUMERATION', constant: 'CONSTANT',
+  microflow: 'MICROFLOW', nanoflow: 'NANOFLOW', rule: 'RULE', page: 'PAGE', snippet: 'SNIPPET', layout: 'LAYOUT', enumeration: 'ENUMERATION', constant: 'CONSTANT',
   javaaction: 'JAVA ACTION', javascriptaction: 'JAVASCRIPT ACTION', buildingblock: 'BUILDING BLOCK', importmapping: 'IMPORT MAPPING', exportmapping: 'EXPORT MAPPING',
   jsonstructure: 'JSON STRUCTURE', publishedrestservice: 'PUBLISHED REST SERVICE', scheduledevent: 'SCHEDULED EVENT', regularexpression: 'REGULAR EXPRESSION',
   workflow: 'WORKFLOW', navigation: true, settings: true, projectsecurity: true,

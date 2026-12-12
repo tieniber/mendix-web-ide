@@ -84,14 +84,15 @@ closes, or with Ctrl+C.
 
 | Document | Views |
 |---|---|
-| Microflow, nanoflow | Picture (the diagram: added green, changed amber, removed as red ghosts), Steps (the flow as a list, diffed) |
-| Domain model | Picture (entities, attributes, associations), Text |
-| Page, snippet, layout | Preview (themed, phone size, changed widgets outlined, with a list of property changes inside them), Structure, Text |
+| Microflow, nanoflow, rule | Picture (the diagram: added green, changed amber, removed as red ghosts), Steps (the flow as a list, diffed) |
+| Domain model | Picture (entities, attributes, associations, drawn like Studio Pro's domain model editor), Text |
+| Page, snippet, layout, page template, building block | Preview (themed, Web / Tablet / Mobile, changed widgets outlined, with a list of property changes inside them), Structure (the widget tree at the same widths), Text |
 | Enumeration | Picture (values in order), Text |
-| Anything else | Text: MDL when mxcli is available, else the stored properties |
+| Project settings, navigation, project and module security | Overview (tables and trees of what changed), Text |
+| Anything else | Text: MDL when mxcli is available (on the PATH, or `--mxcli`), else the stored properties |
 | Other files | Line diff |
 
-Each card has a **Seen** box, kept in the browser per exact content: a document that changes again comes back unticked.
+Every picture offers **Before / Changes / After**; the Steps list does too. Each card has a **Seen** box, kept in the browser per exact content: a document that changes again comes back unticked.
 
 ## How it works
 

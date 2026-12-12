@@ -302,11 +302,12 @@ a[href="#"] { pointer-events: auto; }
 export async function previewHtml(doc, kind, { api, device = 'phone', rev = null, marks = null }) {
   const A = await assets(api);
   const deps = await loadDeps(doc, kind, api, rev);
-  const R = makeRenderer(A, deps, kind === 'page' ? doc : null, marks);
+  const pageLike = kind === 'page' || kind === 'pagetemplate';
+  const R = makeRenderer(A, deps, pageLike ? doc : null, marks);
   let body = '';
   let rootCls = '';
-  if (kind === 'page') {
-    const call = doc.FormCall || {};
+  if (pageLike) {
+    const call = doc.FormCall || doc.LayoutCall || {};
     const layout = deps.get(call.Form);
     const slots = new Map((call.Arguments || []).map((a) => [lastPart(a.Parameter), a.Widgets || []]));
     R.setSlots(slots);

@@ -1,6 +1,7 @@
 // The mxreview command.
 import './gen/quiet.mjs';
 import pkg from '../package.json' with { type: 'json' };
+import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { checkTools } from './gen/check.mjs';
@@ -29,7 +30,8 @@ Options:
   --no-open            do not open a browser: print the address
   --port <n>           the port of the local page (default: any free one)
   --mpr <file>         the .mpr, when the repository holds more than one app
-  --mxcli <path>       an mxcli to show documents as MDL
+  --mxcli <path>       an mxcli to show documents as MDL (default: mxcli on the PATH, if any)
+  --no-mxcli           show documents' stored properties, even with mxcli on the PATH
   --max-mb <n>         with --out: the file's size limit (default 50)
   --no-theme           page previews without the app's theme
   --show-resaved       list documents that were only re-saved or converted by an upgrade
@@ -39,6 +41,19 @@ The local page is only reachable from this computer. MxReview reads the reposito
 nothing in it (Fetch only updates the remote branches).`;
 
 const VALUE_FLAGS = new Set(['--repo', '--base', '--head', '--out', '--mpr', '--title', '--base-ref', '--head-ref', '--repo-name', '--mxcli', '--json', '--max-mb', '--merge-base']);
+
+// A program on the PATH (with Windows' extensions), or undefined.
+export function onPath(name, env = process.env) {
+  const exts = process.platform === 'win32' ? (env.PATHEXT || '.EXE;.CMD;.BAT').split(';').filter(Boolean) : [''];
+  for (const dir of String(env.PATH || env.Path || '').split(path.delimiter)) {
+    if (!dir) continue;
+    for (const ext of exts) {
+      const f = path.join(dir, name + ext);
+      try { if (fs.statSync(f).isFile()) { if (process.platform !== 'win32') fs.accessSync(f, fs.constants.X_OK); return f; } } catch { /* not here */ }
+    }
+  }
+  return undefined;
+}
 
 export async function main(argv) {
   const words = [], rest = [];
@@ -52,11 +67,14 @@ export async function main(argv) {
     else if (a === '--open') o.openFile = true;
     else if (a === '--no-open') o.open = false;
     else if (a === '--port') o.port = Number(argv[++i]);
+    else if (a === '--no-mxcli') o.noMxcli = true;
     else if (VALUE_FLAGS.has(a)) rest.push(a, argv[++i] ?? '');
     else if (a.startsWith('-')) rest.push(a);
     else words.push(a);
   }
   const g = parseGenerateArgs(rest);
+  if (o.noMxcli) g.mxcli = undefined;
+  else if (!g.mxcli) { g.mxcli = onPath('mxcli'); if (g.mxcli) log(`using ${g.mxcli} for MDL text`); }
   if (!rest.includes('--out')) g.out = null;
   const sub = words[0] === 'pick' ? words.shift() : null;
   if (words.length > 2) throw new Error(`too many names: ${words.join(' ')} (mxreview <base> [<head>])`);

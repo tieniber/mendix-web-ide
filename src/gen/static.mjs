@@ -117,7 +117,7 @@ function deltaPass(api, base, head) {
 }
 
 // Which documents matter most when not everything fits: what a reviewer looks at first.
-const KIND_RANK = ['domainmodel', 'page', 'microflow', 'nanoflow', 'snippet', 'layout', 'workflow', 'settings', 'navigation', 'projectsecurity', 'modulesecurity', 'enumeration', 'constant'];
+const KIND_RANK = ['domainmodel', 'page', 'microflow', 'nanoflow', 'rule', 'snippet', 'layout', 'pagetemplate', 'buildingblock', 'workflow', 'settings', 'navigation', 'projectsecurity', 'modulesecurity', 'enumeration', 'constant'];
 const rankOf = (x) => (x.kind ? (KIND_RANK.includes(x.kind) ? KIND_RANK.indexOf(x.kind) : KIND_RANK.length) : KIND_RANK.length + 1);
 
 // Keeps the page under `budget` bytes of data, in two passes. First each document's and file's own
