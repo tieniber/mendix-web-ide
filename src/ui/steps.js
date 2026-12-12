@@ -345,6 +345,42 @@ export function diffLines(a, b) {
 
 export const oneLine = one;
 
+// Steps folded for the Changes list: a run of unchanged rows longer than the context kept either
+// side (FOLD_CTX) becomes one row { fold, key, n, depth }, keyed by where it starts; a key in
+// `unfolded` stays open. The branch labels ("if true", "otherwise") that lead to the first row
+// after a fold stay, with the decisions they belong to, so it still reads where in the flow that row is. Lists up to FOLD_MIN rows
+// are not folded.
+export const FOLD_CTX = 2, FOLD_MIN = 12;
+export function foldSteps(rows, unfolded = new Set()) {
+  if (rows.length <= FOLD_MIN) return rows;
+  const out = [];
+  for (let k = 0; k < rows.length;) {
+    if (rows[k].op) { out.push(rows[k++]); continue; }
+    let e = k; while (e < rows.length && !rows[e].op) e++;
+    const lead = k === 0 ? 0 : FOLD_CTX, tail = e === rows.length ? 0 : FOLD_CTX;
+    const hidden = rows.slice(k + lead, e - tail);
+    if (hidden.filter((r) => !r.label).length < 3 || unfolded.has(k + lead)) { out.push(...rows.slice(k, e)); k = e; continue; }
+    // the labels on the way to the first row after the fold
+    let target = e < rows.length ? rows[e - tail].depth : 0;
+    const keep = [];
+    for (let j = hidden.length - 1; j >= 0 && target > 0; j--) {
+      if (!hidden[j].label || hidden[j].depth > target || /^↩/.test(hidden[j].label)) continue;
+      const lab = hidden[j];
+      // and the decision (or loop) the label belongs to: the step one level up before it
+      let q = j - 1; while (q >= 0 && (hidden[q].label || hidden[q].depth !== lab.depth - 1)) q--;
+      keep.unshift(...(q >= 0 ? [hidden[q], lab] : [lab]));
+      target = lab.depth - 1;
+      if (q >= 0) j = q;
+    }
+    out.push(...rows.slice(k, k + lead));
+    out.push({ fold: true, key: k + lead, n: hidden.filter((r) => !r.label).length, depth: Math.min(...hidden.map((r) => r.depth)) });
+    out.push(...keep, ...rows.slice(e - tail, e));
+    k = e;
+  }
+  return out;
+}
+
+
 // A domain model as short lines (entity, its attributes, associations, access rules), so a diff
 // of two versions reads on a phone
 export function domainText(dm) {

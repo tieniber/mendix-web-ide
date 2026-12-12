@@ -42,3 +42,8 @@ ol.cm li { padding: 8px 2px; border-bottom: 1px solid var(--line, #e5e7eb); }
 ol.cm li.merge { opacity: .75; }
 ol.cm code { font-size: 12px; color: var(--muted, #667085); }
 .cm-b { margin: 6px 0 0; white-space: pre-wrap; word-break: break-word; font: inherit; font-size: 13px; color: var(--ink2, #344054); }
+
+/* unchanged steps folded away */
+.step-fold { display: block; width: 100%; padding: 8px 14px; border: 0; border-bottom: 1px solid var(--line2, #eef0f3); background: repeating-linear-gradient(-45deg, #f7f8fa 0 6px, #fff 6px 12px); color: var(--muted, #667085); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.step-fold:hover { color: var(--ink, #101828); }
+.foldsw { display: flex; align-items: center; gap: 6px; padding: 8px 4px 6px; cursor: pointer; width: fit-content; }

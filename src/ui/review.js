@@ -3,7 +3,7 @@
 // URLs the web IDE asks its server for, so the renderers are unchanged. In a review file they were
 // captured by the generator (src/gen/static.mjs) into the block #mxr-data and nothing is fetched;
 // opened from the mxreview command, a local server (src/server.mjs) answers them as they are asked.
-import { buildSteps, diffSteps, diffLines, domainText, KINDS, oneLine } from './steps.js';
+import { buildSteps, diffSteps, diffLines, domainText, KINDS, oneLine, foldSteps, FOLD_MIN } from './steps.js';
 import { flowVisual, domainVisual, pageVisual, enumVisual, OP_WORD } from './visual.js';
 import { mountCompare } from './preview.js';
 import { settingsVisual, navigationVisual, projectSecurityVisual, moduleSecurityVisual } from './config.js';
@@ -132,7 +132,7 @@ async function textAt(d, side) {
   return JSON.stringify(strip(u), null, 1);
 }
 
-const review = { data: null, open: new Set(), mode: new Map(), diffs: new Map(), vis: new Map() };
+const review = { data: null, open: new Set(), mode: new Map(), diffs: new Map(), vis: new Map(), unfolded: new Map() };
 // the configuration documents, as tables and trees (config.js): their tab is Overview
 const CONFIG = { settings: settingsVisual, navigation: navigationVisual, projectsecurity: projectSecurityVisual, modulesecurity: moduleSecurityVisual };
 const PICTURE = new Set([...FLOWS, ...PV, 'domainmodel', 'enumeration', ...Object.keys(CONFIG)]);
@@ -314,7 +314,16 @@ async function loadDiff(d, i, f) {
       const shown = mode === 'diff' ? ds : mode === 'before' ? ds.filter((s) => s.op !== '+').map((s) => (s.op === '~' ? { ...s.before, op: '' } : { ...s, op: '' })) : ds.filter((s) => s.op !== '-').map((s) => ({ ...s, op: '' }));
       // Before / Changes / After, as in the picture views
       const tabs = [['before', 'Before'], ['diff', 'Changes'], ['after', 'After']].map(([m, label]) => `<button role="tab" aria-selected="${mode === m}" ${on(() => { review.mode.set(i, m); review.diffs.delete(i); loadDiff(d, i, f); })}>${label}</button>`).join('');
-      html = top + `<div class="seg" role="tablist" style="position:static">${tabs}</div><div class="steps">${shown.map((s) => stepRow(s, { review: { d, f, c } })).join('')}</div>`;
+      // in Changes, runs of unchanged steps fold away (a long flow with one change reads as that change)
+      const folding = mode === 'diff' && foldPref() && ds.some((s) => s.op);
+      const unfolded = review.unfolded.get(i) || new Set();
+      const rows = folding ? foldSteps(shown, unfolded) : shown;
+      const openFold = (key) => on(() => { if (!review.unfolded.has(i)) review.unfolded.set(i, new Set()); review.unfolded.get(i).add(key); review.diffs.delete(i); loadDiff(d, i, f); });
+      const foldSwitch = mode === 'diff' && ds.some((s) => s.op) && shown.length > FOLD_MIN
+        ? `<label class="foldsw small"><input type="checkbox" ${foldPref() ? 'checked' : ''} ${on(() => { foldPref(!foldPref()); review.unfolded.clear(); for (const [j, x] of review.diffs) if (FLOWS.has(review.data.docs[j]?.kind) && x.mode === 'diff') review.diffs.delete(j); renderReview(f); })}> Collapse unchanged steps</label>` : '';
+      html = top + `<div class="seg" role="tablist" style="position:static">${tabs}</div>${foldSwitch}<div class="steps">${rows.map((s) => (s.fold
+        ? `<button class="step-fold" style="padding-left:${14 + s.depth * 20}px" ${openFold(s.key)}>⋯ ${plural(s.n, 'unchanged step')}<span class="muted"> · show</span></button>`
+        : stepRow(s, { review: { d, f, c } }))).join('')}</div>`;
       if (!ds.some((s) => s.op)) html += '<div class="loading">Only positions or layout changed: no step differs.</div>';
     } else {
       let a, b;
@@ -397,6 +406,15 @@ function stepRow(s) {
   const opc = { '+': 'op-add', '-': 'op-del', '~': 'op-chg' }[s.op] || '';
   return `<button class="step ${opc} ${s.disabled ? 'disabled' : ''}" style="padding-left:${pad}px;${guide}" ${on(() => stepSheet(s))}>
     ${stepBadge(s.kind)}<span class="b"><span class="tt">${esc(oneLine(s.title, 120))}${s.disabled ? ' (disabled)' : ''}</span>${s.detail ? `<span class="dt">${esc(oneLine(s.detail, 160))}</span>` : ''}${s.op === '~' && s.was ? `<span class="was">${esc(oneLine(s.was, 160))}</span>` : ''}</span></button>`;
+}
+
+// ---------------------------------------------------------------- folding unchanged steps
+// Folding unchanged steps (steps.js foldSteps) is on unless switched off; kept in this browser.
+const FOLD_KEY = 'mxreview.foldSteps';
+function foldPref(set) {
+  if (set === undefined) { try { return localStorage.getItem(FOLD_KEY) !== 'off'; } catch { return true; } }
+  try { localStorage.setItem(FOLD_KEY, set ? 'on' : 'off'); } catch { /* private mode */ }
+  return set;
 }
 
 // One view for a step, from Steps or from the picture: what changed as a Before / After table (the
