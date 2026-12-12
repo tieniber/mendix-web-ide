@@ -162,15 +162,17 @@ function renderReview() {
   h += `<div class="card" style="flex-direction:column;gap:4px"><span class="ttl">${plural(docs.length, 'model document')} changed${files.length ? `, ${plural(files.length, 'other file')}` : ''}</span>
     <span class="small muted">${[...byKind].map(([k, n]) => `${docBadge(k)} ${n}`).join(' &nbsp; ') || 'No model documents changed.'}</span>
     ${budgetNote(c.budget)}
-    <span class="small muted">Compared: merge base ${esc(String(c.parent || '').slice(0, 7))} → ${esc(c.short)}. Generated ${esc(new Date(c.generated || Date.now()).toLocaleString())}${c.mxcli ? ` · MDL by mxcli ${esc(c.mxcli)}` : ' · no MDL (mxcli not available)'}.</span></div>`;
+    <span class="small muted">Compared: merge base ${esc(String(c.parent || '').slice(0, 7))} → ${esc(c.short)}. Generated ${esc(new Date(c.generated || Date.now()).toLocaleString())}${c.mxcli ? ` · MDL by mxcli ${esc(c.mxcli)}` : ' · no MDL (mxcli not available)'}.</span>
+    ${commitsHtml(c)}</div>`;
+  if (total > 1) h += `<div class="find"><input type="search" id="find" placeholder="Find a document: name, module or type  ( / )" value="${esc(review.query || '')}" autocomplete="off" spellcheck="false" aria-label="Find a document"><span class="small muted" id="findn"></span></div>`;
   let mod = null;
   docs.forEach((d, i) => {
-    if (d.module !== mod) { mod = d.module; h += `<div class="sec">${esc(mod)}</div>`; }
+    if (d.module !== mod) { mod = d.module; h += `<div class="sec" data-sec="${esc(mod)}">${esc(mod)}</div>`; }
     h += docCardHtml(d, i);
   });
   if (!docs.length) h += '<div class="empty">No model documents changed.</div>';
   if (files.length) {
-    h += `<div class="sec">Other files · ${files.length}</div>`;
+    h += `<div class="sec" data-sec="(files)">Other files · ${files.length}</div>`;
     files.forEach((x, i) => { h += docCardHtml(fileDoc(x), 1000 + i); });
   }
   h += setAsideHtml(c);
@@ -178,8 +180,47 @@ function renderReview() {
   $app.innerHTML = h;
   for (const g of $app.querySelectorAll('details[data-g]')) g.addEventListener('toggle', () => { review.groups[g.dataset.g] = g.open; });
   for (const m of $app.querySelectorAll('.vis-mount')) { const v = review.vis.get(Number(m.dataset.i)); if (v) m.appendChild(v); }
+  applyFind();
   docs.forEach((d, i) => { if (review.open.has(i)) loadDiff(d, i); });
   files.forEach((x, i) => { if (review.open.has(1000 + i)) loadDiff(fileDoc(x), 1000 + i); });
+}
+
+// ---------------------------------------------------------------- find a document
+// Every word typed must appear in the document's name, path, module, type or status. Cards are
+// hidden in place (no redraw), so typing keeps its focus; a module heading with nothing left goes too.
+function applyFind() {
+  const words = String(review.query || '').toLowerCase().split(/\s+/).filter(Boolean);
+  let shown = 0, all = 0;
+  const left = new Map();
+  for (const el of $app.querySelectorAll('.doc[data-q]')) {
+    const hit = words.every((w) => el.dataset.q.includes(w));
+    el.hidden = !hit; all++; if (hit) shown++;
+    if (hit) left.set(el.dataset.s, true);
+  }
+  for (const s of $app.querySelectorAll('.sec[data-sec]')) s.hidden = !!words.length && !left.has(s.dataset.sec);
+  const n = $app.querySelector('#findn');
+  if (n) n.textContent = words.length ? `${shown} of ${all}` : '';
+}
+document.addEventListener('input', (e) => { if (e.target.id === 'find') { review.query = e.target.value; applyFind(); } });
+document.addEventListener('keydown', (e) => {
+  const find = $app.querySelector('#find');
+  if (!find) return;
+  if (e.key === '/' && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '') && $sheet.hidden) { e.preventDefault(); find.focus(); find.select(); }
+  else if (e.key === 'Escape' && document.activeElement === find && find.value) { find.value = ''; review.query = ''; applyFind(); }
+});
+
+// ---------------------------------------------------------------- the commits in the comparison
+function commitsHtml(c) {
+  const k = c.commits;
+  if (!k) return '';
+  const list = k.list || [];
+  if (!list.length) return c.worktree ? '' : '<span class="small muted">No commits between the two versions.</span>';
+  const when = (t) => { const d = new Date(t); return isNaN(d) ? '' : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }); };
+  const rows = list.map((x) => `<li${x.merge ? ' class="merge"' : ''}><div class="cm-h"><code>${esc(x.sha.slice(0, 7))}</code> <b>${esc(x.subject)}</b></div>
+    <div class="small muted">${esc(x.author)} · ${esc(when(x.at))}${x.merge ? ' · merge' : ''}</div>${x.body ? `<pre class="cm-b">${esc(x.body)}</pre>` : ''}</li>`).join('');
+  const note = [k.more ? `the newest ${list.length} shown` : '', k.partial ? 'the history was not fetched, so the list may be incomplete' : ''].filter(Boolean).join('; ');
+  review.groups = review.groups || {};
+  return `<details class="commits" data-g="commits"${review.groups.commits ? ' open' : ''}><summary class="small"><b>${plural(list.length, 'commit')}${k.more ? '+' : ''}</b>${c.worktree ? ' and the uncommitted changes' : ''}${note ? ` <span class="muted">(${esc(note)})</span>` : ''}</summary><ol class="cm">${rows}</ol></details>`;
 }
 
 // The documents taken out of the list, so a reviewer can still see what they were: converted by a
@@ -216,7 +257,8 @@ function docCardHtml(d, i, f) {
   const diff = review.diffs.get(i);
   const count = diff ? diff.count : '';
   const seen = isSeen(d);
-  return `<div class="doc${seen ? ' seen' : ''}" id="doc-${i}"><button class="h" aria-expanded="${isOpen}" ${on(() => { isOpen ? review.open.delete(i) : review.open.add(i); renderReview(f); })}>
+  const q = [d.qn, d.path, d.kind, d.module, DOC_BADGE[d.kind]?.[0], STATUS_WORD[d.status]].filter(Boolean).join(' ').toLowerCase();
+  return `<div class="doc${seen ? ' seen' : ''}" id="doc-${i}" data-q="${esc(q)}" data-s="${esc(d.file ? '(files)' : d.module)}"><button class="h" aria-expanded="${isOpen}" ${on(() => { isOpen ? review.open.delete(i) : review.open.add(i); renderReview(f); })}>
     ${d.file ? '<span class="dk" style="background:#64748b">F</span>' : docBadge(d.kind)}
     <span class="b"><b>${esc(d.file ? d.path.split('/').pop() : d.qn)}</b><small>${esc(d.file ? d.path : d.kind)} · ${STATUS_WORD[d.status] || d.status}${d.notCaptured ? ' · <span style="color:#b45309">not captured</span>' : d.previewPartial ? ' · <span style="color:#b45309" title="The review hit its size limit: some layouts or snippets this page draws are placeholders">preview partial</span>' : ''}</small></span>
     <span class="cnt">${count}</span><label class="seenbox" title="Mark seen: kept in this browser, per exact content" onclick="event.stopPropagation()"><input type="checkbox" data-seen="${i}" ${seen ? 'checked' : ''}> Seen</label><span class="chev">${svg(isOpen ? I.up : I.down, 18)}</span></button>
@@ -335,11 +377,14 @@ function widgetDiffs(B, A) {
   return res;
 }
 
+const changeVal = (v) => (v === undefined ? '<span class="faint">—</span>' : esc(String(v).length > 4000 ? String(v).slice(0, 4000) + ' …' : String(v)) || '<span class="faint">(empty)</span>');
+const changeTable = (rows) => `<table class="vis-rows"><tr><th></th><th>Before</th><th>After</th></tr>${rows.map(([k, b, a]) => `<tr><td>${esc(k)}</td><td class="b">${changeVal(b)}</td><td class="a">${changeVal(a)}</td></tr>`).join('')}</table>`;
+
 function detailSheet(x) {
-  const val = (v) => (v === undefined ? '<span class="faint">—</span>' : esc(oneLine(String(v), 200)) || '<span class="faint">(empty)</span>');
+  if (x.step) return stepSheet(x.step); // a flow step tapped in the picture: the same view as in Steps
   openSheet(`<h2>${esc(x.title)}</h2><div class="small muted" style="margin:-6px 0 10px">${esc(x.kind || '')} · <span class="op-${x.op === '+' ? 'add' : x.op === '-' ? 'del' : 'chg'}-t">${esc(OP_WORD[x.op] || '')}</span></div>
     ${x.detail ? `<div class="vis-det">${esc(x.detail)}</div>` : ''}
-    ${x.rows?.length ? `<table class="vis-rows"><tr><th></th><th>Before</th><th>After</th></tr>${x.rows.map(([k, b, a]) => `<tr><td>${esc(k)}</td><td class="b">${val(b)}</td><td class="a">${val(a)}</td></tr>`).join('')}</table>` : x.op === '~' ? '<div class="small muted">Only settings the diagram does not show changed. The Steps or Text tab has the full difference.</div>' : ''}
+    ${x.rows?.length ? changeTable(x.rows) : x.op === '~' ? '<div class="small muted">Only settings the diagram does not show changed. The Steps or Text tab has the full difference.</div>' : ''}
     <button class="btn block" ${on(closeSheet)}>Close</button>`);
 }
 
@@ -354,16 +399,23 @@ function stepRow(s) {
     ${stepBadge(s.kind)}<span class="b"><span class="tt">${esc(oneLine(s.title, 120))}${s.disabled ? ' (disabled)' : ''}</span>${s.detail ? `<span class="dt">${esc(oneLine(s.detail, 160))}</span>` : ''}${s.op === '~' && s.was ? `<span class="was">${esc(oneLine(s.was, 160))}</span>` : ''}</span></button>`;
 }
 
+// One view for a step, from Steps or from the picture: what changed as a Before / After table (the
+// same table every picture uses), then all its properties, the changed ones marked.
 function stepSheet(s) {
-  const before = s.op === '~' ? new Map(s.before.props) : null;
   const changed = new Set(s.changedProps || []);
-  const props = s.props.length ? `<dl class="kv">${s.props.map(([k, v]) => `<dt>${esc(k)}</dt><dd class="${changed.has(k) ? 'ch' : ''}">${esc(v)}${before && changed.has(k) && before.has(k) ? `\n<s style="color:var(--del-ink)">${esc(before.get(k))}</s>` : ''}</dd>`).join('')}</dl>` : '';
-  const opWord = { '+': 'Added in this change', '-': 'Removed in this change', '~': 'Changed in this change' }[s.op];
+  let rows = [];
+  if (s.op === '~') {
+    const bp = new Map(s.before?.props || []), ap = new Map(s.props || []);
+    rows = [...changed].map((k) => [k, bp.get(k), ap.get(k)]);
+    if (!rows.length && s.was) rows.push(['', s.was, s.detail || s.title]);
+  }
+  const props = s.props?.length ? `<dl class="kv">${s.props.map(([k, v]) => `<dt>${esc(k)}</dt><dd class="${changed.has(k) ? 'ch' : ''}">${esc(v)}</dd>`).join('')}</dl>` : '';
   openSheet(`<h2>${stepBadge(s.kind)}<span>${esc(oneLine(s.title, 80))}</span></h2>
-    ${opWord ? `<div class="small" style="font-weight:600;color:${s.op === '+' ? 'var(--add-ink)' : s.op === '-' ? 'var(--del-ink)' : '#b54708'}">${opWord}</div>` : ''}
-    ${s.detail ? `<div class="mono" style="color:var(--ink);white-space:pre-wrap">${esc(s.detail)}</div>` : ''}
+    <div class="small muted" style="margin:-6px 0 10px">Step${s.op ? ` · <span class="op-${s.op === '+' ? 'add' : s.op === '-' ? 'del' : 'chg'}-t">${esc(OP_WORD[s.op] || '')}</span>` : ''}</div>
+    ${s.op !== '~' && s.detail ? `<div class="vis-det">${esc(s.detail)}</div>` : ''}
+    ${rows.length ? changeTable(rows) : ''}
     ${s.goes ? `<div class="small muted">Goes to ${esc(s.goes)}</div>` : ''}
-    ${props ? `<details${s.op === '~' ? ' open' : ''}><summary class="small" style="min-height:32px">Properties</summary>${props}</details>` : ''}
+    ${props ? `<details${s.op === '~' ? '' : ' open'}><summary class="small" style="min-height:32px">All properties</summary>${props}</details>` : ''}
     <button class="btn block" ${on(closeSheet)}>Close</button>`);
 }
 

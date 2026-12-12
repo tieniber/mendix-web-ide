@@ -56,6 +56,20 @@ export async function resolveSides(repo, o) {
   return { base, head: headSha };
 }
 
+// The commits from base to head (newest first): id, author name, date, subject and message body.
+// Merges are kept. A shallow clone (CI fetching only the two commits) cannot list them all, so
+// `partial` says the list may stop early.
+export const COMMIT_MAX = 300;
+export async function commitLog(repo, base, head) {
+  const out = await git(repo, ['log', `--max-count=${COMMIT_MAX + 1}`, '--format=%H%x1f%an%x1f%aI%x1f%P%x1f%s%x1f%b%x1e', `${base}..${head}`]);
+  const list = out.split('\x1e').map((r) => r.replace(/^\n/, '')).filter(Boolean).map((r) => {
+    const [sha, author, at, parents, subject, body] = r.split('\x1f');
+    return { sha, author, at, merge: parents.trim().split(' ').length > 1 || undefined, subject, body: (body || '').trim() || undefined };
+  });
+  const shallow = (await git(repo, ['rev-parse', '--is-shallow-repository']).catch(() => 'false')).trim() === 'true';
+  return { list: list.slice(0, COMMIT_MAX), more: list.length > COMMIT_MAX || undefined, partial: shallow || undefined };
+}
+
 export async function openReview(o) {
   const log = o.log || (() => {});
   const repo = path.resolve(o.repo || '.');
@@ -153,12 +167,13 @@ export async function openReview(o) {
   else [title, at] = (await git(repo, ['show', '-s', '--format=%s%x09%cI', headSha])).trim().split('\t');
   const mxcliVersion = o.mxcli ? await run(o.mxcli, ['--version']).then((r) => r.stdout.trim().split('\n')[0] || null).catch(() => null) : null;
   if (o.mxcli && !mxcliVersion) log(`mxcli at ${o.mxcli} did not run: no MDL view`);
+  const commits = await commitLog(repo, baseSide.id, headSide.worktree ? 'HEAD' : headSha).catch(() => null);
   const review = {
     title: o.title || title, repo: o.repoName || path.basename(repo), baseRef: o.baseRef || o.base || 'HEAD', headRef: o.headRef || (headSide.worktree ? 'uncommitted changes' : o.head),
     hash: headSide.id, short: headSide.worktree ? 'uncommitted' : headSha.slice(0, 7), parent: baseSide.id, at, docs, files,
     resaved: resaved.map(({ qn, kind, module }) => ({ qn, kind, module })), converted,
     upgrade: upgraded ? { from: mB.version, to: mH.version } : null, generated: new Date().toISOString(),
-    mendix: mH.version, mxcli: mxcliVersion, worktree: headSide.worktree || undefined,
+    mendix: mH.version, mxcli: mxcliVersion, worktree: headSide.worktree || undefined, commits,
   };
 
   // ---- answers, by URL

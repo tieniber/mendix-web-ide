@@ -79,7 +79,7 @@ function shell({ modes, initial = 'changes', draw, counts, zoomable }) {
 
 const countLine = (c) => {
   const parts = [c['+'] && `<span class="k-add">${c['+']} added</span>`, c['~'] && `<span class="k-chg">${c['~']} changed</span>`, c['-'] && `<span class="k-del">${c['-']} removed</span>`].filter(Boolean);
-  return parts.length ? parts.join(' ') + '<span class="faint"> · tap a marked item for details</span>' : '<span class="faint">Nothing visible changed (positions or layout only).</span>';
+  return parts.length ? parts.join(' ') + '<span class="faint"> · click a marked item for details</span>' : '<span class="faint">Nothing visible changed (positions or layout only).</span>';
 };
 
 function svgOf(r, extraClass = '') {
@@ -223,6 +223,7 @@ export function flowVisual(B, A, onTap) {
       }
       if (!rows.length && s?.was) rows.push(['', s.was, s.detail || s.title]);
     }
+    if (s?.props) return { step: s }; // a step: the same view as in the Steps list
     return { title: oneLine(s?.title || o?.Name || o?.Caption || shortType(o), 90), kind: s?.kind || shortType(o), op: x, detail: x !== '~' ? s?.detail : '', rows };
   }, onTap);
   return { el: root, counts };

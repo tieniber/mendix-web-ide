@@ -158,3 +158,24 @@ test('mxcli is found on the PATH', async () => {
     assert.equal(onPath('mxcli', { PATH: '/nonexistent' }), undefined);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('the commits between the two versions are listed, newest first', async () => {
+  const { commitLog } = await import('../src/gen/review.mjs');
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path');
+  const { execFileSync } = await import('node:child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mxr-log-'));
+  const g = (...a) => execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_NAME: 'Ann', GIT_AUTHOR_EMAIL: 'a@example.com', GIT_COMMITTER_NAME: 'Ann', GIT_COMMITTER_EMAIL: 'a@example.com' } }).trim();
+  try {
+    g('init', '-q');
+    g('commit', '-q', '--allow-empty', '-m', 'base');
+    const base = g('rev-parse', 'HEAD');
+    g('commit', '-q', '--allow-empty', '-m', 'first', '-m', 'why: a reason\nsecond line');
+    g('commit', '-q', '--allow-empty', '-m', 'second');
+    const k = await commitLog(dir, base, 'HEAD');
+    assert.deepEqual(k.list.map((c) => c.subject), ['second', 'first']);
+    assert.equal(k.list[1].body, 'why: a reason\nsecond line');
+    assert.equal(k.list[0].author, 'Ann');
+    assert.ok(!('email' in k.list[0]), 'no e-mail addresses in the review');
+    assert.equal(k.partial, undefined);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

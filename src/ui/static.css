@@ -23,3 +23,22 @@ details.setaside > summary { font-weight: 600; }
 .hd .hbtn:hover { background: rgba(255,255,255,.12); }
 .hd .hbtn:disabled { opacity: .6; cursor: default; }
 @media (max-width: 560px) { .hd .hbtn { padding: 6px 7px; font-size: 12px; } }
+
+/* the before / after table in a detail sheet: whole values, wrapped */
+.vis-rows td.b, .vis-rows td.a { white-space: pre-wrap; word-break: break-word; }
+
+/* find a document */
+.find { display: flex; align-items: center; gap: 10px; margin: 10px 12px 2px; }
+.find span { white-space: nowrap; }
+.doc[hidden], .sec[hidden] { display: none !important; }
+.find input { flex: 1; min-width: 0; height: 38px; padding: 0 12px; border: 1px solid var(--line, #e5e7eb); border-radius: 10px; font: inherit; font-size: 14px; background: #fff; }
+.find input:focus { outline: 2px solid #2563eb33; border-color: #2563eb; }
+
+/* the commits in the comparison */
+details.commits { margin-top: 4px; }
+details.commits > summary { cursor: pointer; line-height: 1.8; }
+ol.cm { list-style: none; margin: 6px 0 0; padding: 0; max-height: 420px; overflow: auto; border-top: 1px solid var(--line, #e5e7eb); }
+ol.cm li { padding: 8px 2px; border-bottom: 1px solid var(--line, #e5e7eb); }
+ol.cm li.merge { opacity: .75; }
+ol.cm code { font-size: 12px; color: var(--muted, #667085); }
+.cm-b { margin: 6px 0 0; white-space: pre-wrap; word-break: break-word; font: inherit; font-size: 13px; color: var(--ink2, #344054); }
