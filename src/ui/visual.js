@@ -5,7 +5,7 @@
 //   Before   the old version, with what is about to go or change marked;
 //   After    the new version, with what is new or changed marked.
 // Tapping a marked element calls onTap({ title, kind, op, rows:[[label, before, after]…], note }).
-import { renderMicroflow, renderDomainModel, attrType, textOf, entityKind, ENTITY_KINDS } from './diagrams.js';
+import { renderMicroflow, renderDomainModel, entityBox, attrType, textOf, entityKind, ENTITY_KINDS } from './diagrams.js';
 import { buildSteps, diffSteps, oneLine } from './steps.js';
 import { canon } from './canon.js';
 import { pageDiff, propChanges } from './pagetree.js';
@@ -293,7 +293,7 @@ export function domainVisual(B, A, onTap) {
   };
   const merged = () => {
     const d = clone(A);
-    const boxes = (d.Entities || []).map((e) => { const [x, y] = pt(e.Location); return [x, y, 190, 44 + 20 * (e.Attributes || []).length]; });
+    const boxes = (d.Entities || []).map((e) => { const [x, y] = pt(e.Location); const { w, h } = entityBox(e); return [x, y, w, h]; });
     const maxY = Math.max(0, ...boxes.map((b) => b[1] + b[3]));
     let laneX = Math.min(0, ...boxes.map((b) => b[0]));
     for (const e of d.Entities || []) {
@@ -307,8 +307,9 @@ export function domainVisual(B, A, onTap) {
       if (x !== '-') continue;
       const g = clone(eb.get(n)); g.$ID = GONE + g.$ID;
       const [ex, ey] = pt(g.Location);
-      const h = 44 + 20 * (g.Attributes || []).length;
-      if (boxes.some(([x2, y2, w2, h2]) => ex < x2 + w2 && ex + 190 > x2 && ey < y2 + h2 && ey + h > y2)) { g.Location = `${laneX};${maxY + 80}`; laneX += 220; }
+      const { w, h } = entityBox(g);
+      if (boxes.some(([x2, y2, w2, h2]) => ex < x2 + w2 && ex + w > x2 && ey < y2 + h2 && ey + h > y2)) { g.Location = `${laneX};${maxY + 80}`; laneX += w + 30; }
+      boxes.push([...pt(g.Location), w, h]);
       d.Entities.push(g); idByName.set(n, g.$ID);
     }
     for (const [n, x] of assocOp) {

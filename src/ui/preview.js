@@ -10,6 +10,7 @@
 // box with their content slots inside).
 
 import { pageDiff } from './pagetree.js';
+import { previewDeps } from './deps.js';
 import { PAGE_KINDS } from './kinds.js';
 import { textOf } from './text.js';
 import { esc, short } from './util.js';
@@ -80,31 +81,14 @@ const WIDGET_KEYS = ['Widgets', 'FooterWidgets'];
 const REV_OK = /^([0-9a-f]{7,40}\^?|worktree)$/;
 
 // Everything the renderer needs to fetch: the layout and each snippet, cached per preview
-async function loadDeps(doc, kind, api, rev = null) {
-  const docs = new Map();
-  const want = [];
-  const scan = (o) => {
-    if (!o || typeof o !== 'object') return;
-    if (Array.isArray(o)) return o.forEach(scan);
-    if (o.$Type === 'Forms$SnippetCall' && o.Form) want.push(['snippet', o.Form]);
-    if (o.$Type === 'Forms$LayoutCall' && o.Form) want.push(['layout', o.Form]);
-    for (const k in o) if (k !== 'Type') scan(o[k]);
-  };
-  scan(doc);
-  const seen = new Set();
-  while (want.length) {
-    const [k, qn] = want.shift();
-    if (seen.has(qn)) continue;
-    seen.add(qn);
-    // the layout and snippets as they were at `rev` (a commit), else as they are now
-    const url = `/api/unit?kind=${k}&qn=${encodeURIComponent(qn)}`;
-    let u = null;
-    if (rev && REV_OK.test(rev)) u = await api(`${url}&rev=${encodeURIComponent(rev)}`).catch(() => null);
-    if (!u) u = await api(url).catch(() => null);
-    if (u?.doc) { docs.set(qn, u.doc); scan(u.doc); }
-  }
-  return docs;
-}
+// the layout and snippets as they were at `rev` (a commit), else as they are now
+const loadDeps = (doc, kind, api, rev = null) => previewDeps(doc, async (k, qn) => {
+  const url = `/api/unit?kind=${k}&qn=${encodeURIComponent(qn)}`;
+  let u = null;
+  if (rev && REV_OK.test(rev)) u = await api(`${url}&rev=${encodeURIComponent(rev)}`).catch(() => null);
+  if (!u) u = await api(url).catch(() => null);
+  return u?.doc;
+});
 
 function makeRenderer(A, deps, pageDoc, marks = null) {
   // owner: inside an expanded snippet or the layout every element answers to the call or

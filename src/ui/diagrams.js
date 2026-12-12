@@ -226,21 +226,27 @@ function typeGlyph(t) {
   return '·';
 }
 
+const HDR = 24, ROW = 17, BAR = 4;
+// An entity's card as drawn: its size, its generalization and its attribute rows. The Changes view
+// asks for it too, to find free room for removed entities.
+export function entityBox(e) {
+  const gen = e.MaybeGeneralization?.$Type === 'DomainModels$Generalization' ? e.MaybeGeneralization.Generalization : null;
+  const rules = new Set((e.ValidationRules || []).map((r) => String(r.Attribute || '').split('.').pop()));
+  const attrs = (e.Attributes || []).map((a) => ({ name: a.Name, type: attrType(a), rule: rules.has(a.Name), calc: /Microflow|Calculated/.test(String(a.Value?.$Type || '')) }));
+  const longest = Math.max(e.Name.length * 7.4 + 34, ...attrs.map((a) => a.name.length * 6.5 + a.type.length * 5.6 + 58), gen ? gen.length * 6.4 + 16 : 0);
+  const w = Math.max(160, Math.ceil(longest + 12));
+  const h = HDR + Math.max(1, attrs.length) * ROW + 8;
+  return { w, h, gen, attrs };
+}
+
 export function renderDomainModel(doc) {
   const ents = doc.Entities || [];
   if (!ents.length) return { markup: '', w: 1200, h: 800, objects: new Map(), offset: [60, 60], empty: 'This module has no entities yet. Use + Entity to add one.' };
   const boxes = new Map();
   const objects = new Map();
-  const HDR = 24, ROW = 17, BAR = 4;
   for (const e of ents) {
     const [x, y] = pt(e.Location);
-    const gen = e.MaybeGeneralization?.$Type === 'DomainModels$Generalization' ? e.MaybeGeneralization.Generalization : null;
-    const rules = new Set((e.ValidationRules || []).map((r) => String(r.Attribute || '').split('.').pop()));
-    const attrs = (e.Attributes || []).map((a) => ({ name: a.Name, type: attrType(a), rule: rules.has(a.Name), calc: /Microflow|Calculated/.test(String(a.Value?.$Type || '')) }));
-    const longest = Math.max(e.Name.length * 7.4 + 34, ...attrs.map((a) => a.name.length * 6.5 + a.type.length * 5.6 + 58), gen ? gen.length * 6.4 + 16 : 0);
-    const w = Math.max(160, Math.ceil(longest + 12));
-    const h = HDR + Math.max(1, attrs.length) * ROW + 8;
-    boxes.set(e.$ID, { e, x, y, w, h, gen, attrs });
+    boxes.set(e.$ID, { e, x, y, ...entityBox(e) });
   }
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (const b of boxes.values()) { minX = Math.min(minX, b.x); minY = Math.min(minY, b.y - (b.gen ? 20 : 0)); maxX = Math.max(maxX, b.x + b.w); maxY = Math.max(maxY, b.y + b.h); }

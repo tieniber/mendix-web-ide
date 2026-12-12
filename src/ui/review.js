@@ -11,6 +11,7 @@ import { setLanguage } from './text.js';
 import { FLOW_KINDS, PREVIEW_KINDS, PICTURE_KINDS, viewOf, badgeOf } from './kinds.js';
 import { settingsVisual, navigationVisual, projectSecurityVisual, moduleSecurityVisual } from './config.js';
 import { patch } from './delta.js';
+import { stable } from './canon.js';
 import { esc, short, plural } from './util.js';
 
 const DATA = await loadData();
@@ -133,11 +134,8 @@ async function textAt(d, side) {
   const u = await unitAt(d.path, side);
   if (!u) return '';
   if (u.$Type === 'DomainModels$DomainModel') return domainText(u);
-  // keys sorted ($Type first), so a re-save that stores the fields in another order shows no change
-  const SKIP = new Set(['$ID', 'RelativeMiddlePoint', 'Size', 'Location', 'StableId']);
-  const order = (a, b) => (a === '$Type' ? -1 : b === '$Type' ? 1 : a < b ? -1 : a > b ? 1 : 0);
-  const strip = (x) => (Array.isArray(x) ? x.map(strip) : x && typeof x === 'object' ? Object.fromEntries(Object.keys(x).filter((k) => !SKIP.has(k)).sort(order).map((k) => [k, strip(x[k])])) : typeof x === 'string' ? x.replace(/\r\n?/g, '\n') : x);
-  return JSON.stringify(strip(u), null, 1);
+  // the same stable form that decides what changed, so a re-save that only reorders fields shows none
+  return JSON.stringify(stable(u), null, 1);
 }
 
 const review = { data: null, open: new Set(), mode: new Map(), diffs: new Map(), vis: new Map(), unfolded: new Map() };

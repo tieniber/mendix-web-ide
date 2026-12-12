@@ -3,6 +3,7 @@
 import zlib from 'node:zlib';
 import { delta, patch } from '../ui/delta.js';
 import { PREVIEW_KINDS, DESCRIBE, KIND_RANK } from '../ui/kinds.js';
+import { previewDeps } from '../ui/deps.js';
 import { asset, esc, inlineScript } from './assets.mjs';
 
 const enc = encodeURIComponent;
@@ -72,27 +73,12 @@ export async function staticReview(r, { maxMb = 50, compress = true, log = () =>
 
 // Snippets and layouts a page, snippet or layout draws inside itself, at the same revision,
 // under the URL preview.js asks for.
-async function capturePreviewDeps(get, doc, rev, keys) {
-  const want = [];
-  const scan = (o) => {
-    if (!o || typeof o !== 'object') return;
-    if (Array.isArray(o)) return o.forEach(scan);
-    if (o.$Type === 'Forms$SnippetCall' && o.Form) want.push(['snippet', o.Form]);
-    if (o.$Type === 'Forms$LayoutCall' && o.Form) want.push(['layout', o.Form]);
-    for (const k in o) if (k !== 'Type') scan(o[k]);
-  };
-  scan(doc);
-  const seen = new Set();
-  while (want.length) {
-    const [k, qn] = want.shift();
-    const key = `/api/unit?kind=${k}&qn=${enc(qn)}&rev=${enc(rev)}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    keys.add(key);
-    const v = await get(key);
-    if (v?.doc) scan(v.doc);
-  }
-}
+// a page's layouts and snippets as they were at `rev`, captured under the keys the preview asks for
+const capturePreviewDeps = (get, doc, rev, keys) => previewDeps(doc, async (kind, qn) => {
+  const key = `/api/unit?kind=${kind}&qn=${enc(qn)}&rev=${enc(rev)}`;
+  keys.add(key);
+  return (await get(key))?.doc;
+});
 
 // Each answer for the old side (a unit, or a layout or snippet a page draws) becomes a delta from
 // the same answer for the new side, when both were captured. Checked on the way: an answer that
