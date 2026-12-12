@@ -2,7 +2,7 @@
 // src/gen/review.mjs, made smaller (old sides as deltas, gzip) and kept under a size budget.
 import zlib from 'node:zlib';
 import { delta, patch } from '../ui/delta.js';
-import { PREVIEW_KINDS, DESCRIBE } from './review.mjs';
+import { PREVIEW_KINDS, DESCRIBE, KIND_RANK } from '../ui/kinds.js';
 import { asset, esc, inlineScript } from './assets.mjs';
 
 const enc = encodeURIComponent;
@@ -117,7 +117,6 @@ function deltaPass(api, base, head) {
 }
 
 // Which documents matter most when not everything fits: what a reviewer looks at first.
-const KIND_RANK = ['domainmodel', 'page', 'microflow', 'nanoflow', 'rule', 'snippet', 'layout', 'pagetemplate', 'buildingblock', 'workflow', 'settings', 'navigation', 'projectsecurity', 'modulesecurity', 'enumeration', 'constant'];
 const rankOf = (x) => (x.kind ? (KIND_RANK.includes(x.kind) ? KIND_RANK.indexOf(x.kind) : KIND_RANK.length) : KIND_RANK.length + 1);
 
 // Keeps the page under `budget` bytes of data, in two passes. First each document's and file's own

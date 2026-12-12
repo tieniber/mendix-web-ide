@@ -1,5 +1,6 @@
 // Read-only renderers for decoded .mxunit documents.
 // Each render* returns a DOM element and calls onSelect(obj) when an element is clicked.
+import { textOf as translated } from './text.js';
 
 const SVGNS = 'http://www.w3.org/2000/svg';
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -7,10 +8,10 @@ const pt = (s, d = [0, 0]) => (typeof s === 'string' && s.includes(';') ? s.spli
 const short = (qn) => String(qn || '').split('.').pop();
 const humanize = (t) => short(String(t).split('$').pop()).replace(/Action$/, '').replace(/([a-z])([A-Z])/g, '$1 $2');
 
+// a widget's text: a translation (text.js), or the one inside a template or caption
 export function textOf(t) {
-  // Texts$Text → first translation
   if (!t || typeof t !== 'object') return '';
-  if (t.$Type === 'Texts$Text') return t.Items?.[0]?.Text ?? '';
+  if (t.Items) return translated(t);
   if (t.Template) return textOf(t.Template);
   if (t.Caption) return textOf(t.Caption);
   return '';

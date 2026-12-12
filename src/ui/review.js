@@ -6,9 +6,11 @@
 import { buildSteps, diffSteps, diffLines, domainText, KINDS, oneLine, foldSteps, FOLD_MIN } from './steps.js';
 import { flowVisual, domainVisual, pageVisual, enumVisual, OP_WORD } from './visual.js';
 import { mountCompare } from './preview.js';
+import { pageDiff } from './pagetree.js';
+import { setLanguage } from './text.js';
+import { FLOW_KINDS, PREVIEW_KINDS, PICTURE_KINDS, viewOf, badgeOf } from './kinds.js';
 import { settingsVisual, navigationVisual, projectSecurityVisual, moduleSecurityVisual } from './config.js';
 import { patch } from './delta.js';
-const PV = new Set(['page', 'snippet', 'layout', 'pagetemplate', 'buildingblock']);
 
 const DATA = await loadData();
 const $app = document.getElementById('app');
@@ -66,6 +68,19 @@ async function api(url) {
 // click handlers by key: a render registers them, delegation calls them
 let acts = new Map(), seq = 0;
 const on = (fn) => { const k = 'a' + (++seq); acts.set(k, fn); return `data-a="${k}"`; };
+// Every redraw registers its handlers anew, so the ones no longer reachable are dropped: those on
+// the page, in a cached diff (a card closed and opened again reuses its HTML) or in a kept
+// picture stay. Run after each redraw, once there are enough to be worth it.
+function sweepActs() {
+  if (acts.size < 400) return;
+  const live = new Set();
+  const keep = (root) => { for (const el of root.querySelectorAll('[data-a]')) live.add(el.dataset.a); };
+  keep(document);
+  for (const v of review.vis.values()) if (v?.querySelectorAll) keep(v);
+  for (const x of review.diffs.values()) for (const m of String(x.html || '').matchAll(/data-a="(a\d+)"/g)) live.add(m[1]);
+  for (const k of acts.keys()) if (!live.has(k)) acts.delete(k);
+}
+globalThis.mxreviewDebug = { handlers: () => acts.size };
 document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-a]');
   if (!el || !acts.has(el.dataset.a)) return;
@@ -80,14 +95,9 @@ function openSheet(html) {
 function closeSheet() { $sheet.hidden = true; $sheet.innerHTML = ''; }
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$sheet.hidden) closeSheet(); });
 
-const DOC_BADGE = {
-  microflow: ['MF', '#0ea5e9'], nanoflow: ['NF', '#06b6d4'], rule: ['RU', '#0891b2'], pagetemplate: ['PT', '#7c3aed'], buildingblock: ['BB', '#a855f7'], page: ['PG', '#7c3aed'], snippet: ['SN', '#a855f7'], layout: ['LY', '#8b5cf6'],
-  domainmodel: ['DM', '#16a34a'], entity: ['EN', '#16a34a'], association: ['AS', '#16a34a'], enumeration: ['EU', '#ca8a04'], constant: ['CO', '#64748b'],
-  settings: ['ST', '#344054'], navigation: ['NV', '#344054'], navprofile: ['NV', '#475467'], projectsecurity: ['SE', '#b42318'], userrole: ['UR', '#d92d20'], demouser: ['DU', '#f04438'],
-};
-const docBadge = (kind) => { const [t, c] = DOC_BADGE[kind] || [String(kind || '?').slice(0, 2).toUpperCase(), '#64748b']; return `<span class="dk" style="background:${c}">${esc(t)}</span>`; };
+const docBadge = (kind) => { const [t, c] = badgeOf(kind); return `<span class="dk" style="background:${c}">${esc(t)}</span>`; };
 const stepBadge = (k) => { const [t, bg, fg] = KINDS[k] || KINDS.other; return `<span class="badge" style="background:${bg};color:${fg}">${t}</span>`; };
-const FLOWS = new Set(['microflow', 'nanoflow', 'rule']);
+const FLOWS = FLOW_KINDS, PV = PREVIEW_KINDS, PICTURE = PICTURE_KINDS;
 const svg = (d, size = 20) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
 const I = { chev: 'M9 6l6 6-6 6', down: 'M6 9l6 6 6-6', up: 'M6 15l6-6 6 6' };
 const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
@@ -135,7 +145,9 @@ async function textAt(d, side) {
 const review = { data: null, open: new Set(), mode: new Map(), diffs: new Map(), vis: new Map(), unfolded: new Map() };
 // the configuration documents, as tables and trees (config.js): their tab is Overview
 const CONFIG = { settings: settingsVisual, navigation: navigationVisual, projectsecurity: projectSecurityVisual, modulesecurity: moduleSecurityVisual };
-const PICTURE = new Set([...FLOWS, ...PV, 'domainmodel', 'enumeration', ...Object.keys(CONFIG)]);
+// what each kind's picture tab draws (kinds.js `view`)
+const VISUAL = { flow: flowVisual, domain: domainVisual, enum: enumVisual, preview: pageVisual };
+const visualOf = (kind) => (viewOf(kind) === 'overview' ? CONFIG[kind] : VISUAL[viewOf(kind)]);
 // flows open on their steps, pages on the preview, the rest on the picture or text
 const defaultMode = (d) => (d.file ? 'diff' : PV.has(d.kind) ? 'preview' : PICTURE.has(d.kind) ? 'picture' : 'diff');
 
@@ -181,6 +193,7 @@ function renderReview() {
   for (const g of $app.querySelectorAll('details[data-g]')) g.addEventListener('toggle', () => { review.groups[g.dataset.g] = g.open; });
   for (const m of $app.querySelectorAll('.vis-mount')) { const v = review.vis.get(Number(m.dataset.i)); if (v) m.appendChild(v); }
   applyFind();
+  sweepActs();
   docs.forEach((d, i) => { if (review.open.has(i)) loadDiff(d, i); });
   files.forEach((x, i) => { if (review.open.has(1000 + i)) loadDiff(fileDoc(x), 1000 + i); });
 }
@@ -257,7 +270,7 @@ function docCardHtml(d, i, f) {
   const diff = review.diffs.get(i);
   const count = diff ? diff.count : '';
   const seen = isSeen(d);
-  const q = [d.qn, d.path, d.kind, d.module, DOC_BADGE[d.kind]?.[0], STATUS_WORD[d.status]].filter(Boolean).join(' ').toLowerCase();
+  const q = [d.qn, d.path, d.kind, d.module, badgeOf(d.kind)[0], STATUS_WORD[d.status]].filter(Boolean).join(' ').toLowerCase();
   return `<div class="doc${seen ? ' seen' : ''}" id="doc-${i}" data-q="${esc(q)}" data-s="${esc(d.file ? '(files)' : d.module)}"><button class="h" aria-expanded="${isOpen}" ${on(() => { isOpen ? review.open.delete(i) : review.open.add(i); renderReview(f); })}>
     ${d.file ? '<span class="dk" style="background:#64748b">F</span>' : docBadge(d.kind)}
     <span class="b"><b>${esc(d.file ? d.path.split('/').pop() : d.qn)}</b><small>${esc(d.file ? d.path : d.kind)} · ${STATUS_WORD[d.status] || d.status}${d.notCaptured ? ' · <span style="color:#b45309">not captured</span>' : d.previewPartial ? ' · <span style="color:#b45309" title="The review hit its size limit: some layouts or snippets this page draws are placeholders">preview partial</span>' : ''}</small></span>
@@ -279,7 +292,7 @@ async function loadDiff(d, i, f) {
   let html = '', count = '';
   const setMode = (m) => on(() => { review.mode.set(i, m); review.diffs.delete(i); loadDiff(d, i, f); });
   const top = PICTURE.has(d.kind) && !d.file
-    ? `<div class="seg seg-top" role="tablist" style="position:static">${PV.has(d.kind) ? `<button role="tab" aria-selected="${mode === 'preview'}" ${setMode('preview')}>Preview</button>` : ''}<button role="tab" aria-selected="${mode === 'picture'}" ${setMode('picture')}>${PV.has(d.kind) ? 'Structure' : CONFIG[d.kind] ? 'Overview' : 'Picture'}</button><button role="tab" aria-selected="${mode !== 'picture' && mode !== 'preview'}" ${setMode('diff')}>${FLOWS.has(d.kind) ? 'Steps' : 'Text'}</button></div>` : '';
+    ? `<div class="seg seg-top" role="tablist" style="position:static">${PV.has(d.kind) ? `<button role="tab" aria-selected="${mode === 'preview'}" ${setMode('preview')}>Preview</button>` : ''}<button role="tab" aria-selected="${mode === 'picture'}" ${setMode('picture')}>${PV.has(d.kind) ? 'Structure' : viewOf(d.kind) === 'overview' ? 'Overview' : 'Picture'}</button><button role="tab" aria-selected="${mode !== 'picture' && mode !== 'preview'}" ${setMode('diff')}>${FLOWS.has(d.kind) ? 'Steps' : 'Text'}</button></div>` : '';
   try {
     if (mode === 'preview') {
       // the page drawn in the app's theme, before and after, changed widgets outlined
@@ -288,7 +301,7 @@ async function loadDiff(d, i, f) {
       el.className = 'pv-host';
       const { counts: k } = mountCompare(el, { before: bu, after: au, kind: d.kind, api, revBefore: before, revAfter: after, layout: 'toggle', onPick: (id, side, ids) => widgetSheet(side === 'before' ? bu : au, id, ids) });
       // a changed widget may look the same (paging, a data source, an action): say what changed in it
-      const wl = widgetDiffs(bu, au);
+      const wl = bu && au ? pageDiff(bu, au).widgets : [];
       if (wl.length) {
         const list = document.createElement('div');
         list.className = 'wchg';
@@ -301,7 +314,7 @@ async function loadDiff(d, i, f) {
       html = top + `<div class="vis-mount" data-i="${i}"></div>`;
     } else if (mode === 'picture') {
       const [bu, au] = await Promise.all([before ? unitAt(d.path, before) : null, after ? unitAt(d.path, after) : null]);
-      const v = (CONFIG[d.kind] || (FLOWS.has(d.kind) ? flowVisual : d.kind === 'domainmodel' ? domainVisual : d.kind === 'enumeration' ? enumVisual : pageVisual))(bu, au, detailSheet);
+      const v = visualOf(d.kind)(bu, au, detailSheet);
       review.vis.set(i, v.el);
       const k = v.counts || {};
       count = `${k['+'] ? `<span class="plus">+${k['+']}</span> ` : ''}${k['-'] ? `<span class="minus">−${k['-']}</span> ` : ''}${k['~'] ? `<span class="tilde">~${k['~']}</span>` : ''}`;
@@ -344,47 +357,6 @@ async function loadDiff(d, i, f) {
   renderReview(f);
 }
 
-// The property differences of each widget a page change kept but changed, for the list under the
-// preview. Child widgets are compared on their own; property names of pluggable widgets come from
-// their type's PropertyKey.
-const WIDGET_RE = /^(Forms\$(?!Page$|Snippet$|Layout$)|CustomWidgets\$CustomWidget$)/;
-const NOISE = new Set(['$ID', '$Type', 'TypePointer', 'Type', 'RelativeMiddlePoint', 'Size', 'Location', 'StableId']);
-function widgetDiffs(B, A) {
-  if (!B || !A) return [];
-  const collect = (d) => { const m = new Map(); const w = (o) => { if (!o || typeof o !== 'object') return; if (Array.isArray(o)) return o.forEach(w); if (o.$ID && 'Name' in o && WIDGET_RE.test(o.$Type || '')) m.set(o.$ID, o); for (const k in o) if (k !== 'Type') w(o[k]); }; w(d); return m; };
-  const wb = collect(B), wa = collect(A), ids = new Set([...wb.keys(), ...wa.keys()]);
-  const leaves = (o) => {
-    const keys = new Map();
-    const tw = (x) => { if (!x || typeof x !== 'object') return; if (Array.isArray(x)) return x.forEach(tw); if (x.$ID && x.PropertyKey) keys.set(x.$ID, x.PropertyKey); Object.values(x).forEach(tw); };
-    tw(o.Type);
-    const out = new Map();
-    const walk = (x, path) => {
-      if (x && typeof x === 'object' && x !== o && x.$ID && ids.has(x.$ID)) return; // a child widget
-      if (Array.isArray(x)) { const items = x.filter((y) => typeof y !== 'number' || x.indexOf(y) > 0); if (!items.length) return; items.forEach((y, n) => walk(y, path)); if (items.every((y) => typeof y !== 'object')) out.set(path, items.join(', ')); return; }
-      if (x && typeof x === 'object') {
-        const seg = x.TypePointer && keys.get(x.TypePointer);
-        for (const [k, v] of Object.entries(x)) if (!NOISE.has(k)) walk(v, seg ? seg : path ? `${path}.${k}` : k);
-        return;
-      }
-      if (x === '' || x == null) return;
-      const p = path.replace(/\.(PrimitiveValue|Value|Expression|Text|Translations|Items|Object|Properties)(?=\.|$)/g, '');
-      out.set(p || path, out.has(p || path) ? `${out.get(p || path)}; ${x}` : String(x));
-    };
-    walk(o, '');
-    return out;
-  };
-  const res = [];
-  for (const [id, a] of wa) {
-    const b = wb.get(id);
-    if (!b) continue;
-    const lb = leaves(b), la = leaves(a), rows = [];
-    for (const k of new Set([...lb.keys(), ...la.keys()])) if (lb.get(k) !== la.get(k)) rows.push([k, lb.get(k), la.get(k)]);
-    if (!rows.length) continue;
-    const visible = rows.some(([k]) => /caption|text|label|class|style|icon|image|title|placeholder|content/i.test(k));
-    res.push({ name: a.Name || '(unnamed)', type: String(a.$Type).split('$').pop(), rows: rows.slice(0, 40), visible });
-  }
-  return res;
-}
 
 const changeVal = (v) => (v === undefined ? '<span class="faint">—</span>' : esc(String(v).length > 4000 ? String(v).slice(0, 4000) + ' …' : String(v)) || '<span class="faint">(empty)</span>');
 const changeTable = (rows) => `<table class="vis-rows"><tr><th></th><th>Before</th><th>After</th></tr>${rows.map(([k, b, a]) => `<tr><td>${esc(k)}</td><td class="b">${changeVal(b)}</td><td class="a">${changeVal(a)}</td></tr>`).join('')}</table>`;
@@ -476,6 +448,7 @@ if (DATA.server?.ping) {
 // ---------------------------------------------------------------- start
 
 review.data = await api('/api/review');
+setLanguage(review.data.language);
 document.title = `${review.data.title || 'Model changes'} · MxReview`;
 if (review.data.docs.length === 1) review.open.add(0);
 renderReview();

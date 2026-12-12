@@ -1,5 +1,6 @@
 // The model at one side of a review (a commit, read from git without a checkout, or the working
 // tree): the .mpr's Unit table (the unit tree) and each mprcontents/**/<uuid>.mxunit (MPR v2 only).
+import { kindOfType, PROJECT_LABEL } from '../ui/kinds.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,17 +8,8 @@ import { decodeUnit, uuidFromLE } from './bson.mjs';
 
 export const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 
-// $Type → the kind the review UI (and mxcli DESCRIBE) speaks
-const KIND = {
-  'Microflows$Microflow': 'microflow', 'Microflows$Nanoflow': 'nanoflow', 'Microflows$Rule': 'rule',
-  'Forms$Page': 'page', 'Forms$Snippet': 'snippet', 'Forms$Layout': 'layout', 'Forms$BuildingBlock': 'buildingblock', 'Forms$PageTemplate': 'pagetemplate',
-  'DomainModels$DomainModel': 'domainmodel', 'Enumerations$Enumeration': 'enumeration', 'Constants$Constant': 'constant',
-  'Settings$ProjectSettings': 'settings', 'Navigation$NavigationDocument': 'navigation', 'Security$ProjectSecurity': 'projectsecurity',
-  'Security$ModuleSecurity': 'modulesecurity', 'Texts$SystemTextCollection': 'systemtexts',
-};
-export const kindOfType = (t) => KIND[t] || String(t || '?').split('$').pop().toLowerCase();
-// project-level units have no module and often no name
-const PROJECT_LABEL = { settings: 'Project settings', navigation: 'Navigation', projectsecurity: 'Project security', systemtexts: 'System texts' };
+// $Type → kind, and project-level documents' names: the kind table (ui/kinds.js)
+export { kindOfType };
 
 // Top-level string fields of a BSON document ($Type, Name, …) without decoding the rest: every
 // other value is skipped by its length, so no unit can make this throw on an unexpected type.

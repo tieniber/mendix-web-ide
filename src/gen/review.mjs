@@ -11,7 +11,8 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { git } from './git.mjs';
 import { commitSide, worktreeSide, changedFiles, WORKTREE } from './source.mjs';
-import { loadModel, findMpr, kindOfType } from './model.mjs';
+import { loadModel, findMpr } from './model.mjs';
+import { kindOfType, PREVIEW_KINDS, DESCRIBE } from '../ui/kinds.js';
 import { decodeUnit } from './bson.mjs';
 import { canon } from '../ui/canon.js';
 import { compileTheme, designProperties } from './theme.mjs';
@@ -22,15 +23,8 @@ const TEXT_LIMIT = 1e6;
 // A document is "converted" only when at least this many of its kind share its exact change pattern.
 const UPGRADE_PATTERN_MIN = 3;
 
-export const PREVIEW_KINDS = new Set(['page', 'snippet', 'layout', 'pagetemplate', 'buildingblock']);
-
-// kind → mxcli DESCRIBE keyword
-export const DESCRIBE = {
-  microflow: 'MICROFLOW', nanoflow: 'NANOFLOW', rule: 'RULE', page: 'PAGE', snippet: 'SNIPPET', layout: 'LAYOUT', enumeration: 'ENUMERATION', constant: 'CONSTANT',
-  javaaction: 'JAVA ACTION', javascriptaction: 'JAVASCRIPT ACTION', buildingblock: 'BUILDING BLOCK', importmapping: 'IMPORT MAPPING', exportmapping: 'EXPORT MAPPING',
-  jsonstructure: 'JSON STRUCTURE', publishedrestservice: 'PUBLISHED REST SERVICE', scheduledevent: 'SCHEDULED EVENT', regularexpression: 'REGULAR EXPRESSION',
-  workflow: 'WORKFLOW', navigation: true, settings: true, projectsecurity: true,
-};
+// which kinds get a preview, and their mxcli DESCRIBE keywords: the kind table
+export { PREVIEW_KINDS, DESCRIBE };
 
 // A commit id for a ref, or a clear error.
 export async function resolveCommit(repo, ref) {
@@ -54,6 +48,13 @@ export async function resolveSides(repo, o) {
     base = tipForBase ? (await git(repo, ['merge-base', baseTip, tipForBase]).catch(() => '')).trim() || baseTip : baseTip;
   }
   return { base, head: headSha };
+}
+
+// The app's default language (project settings), for the text shown from translations.
+async function defaultLanguage(model) {
+  const u = [...model.units.values()].find((x) => x.type === 'Settings$ProjectSettings');
+  const doc = u ? await model.doc(u) : null;
+  return (doc?.Settings || []).find((x) => x && typeof x === 'object' && x.DefaultLanguageCode)?.DefaultLanguageCode || null;
 }
 
 // The commits from base to head (newest first): id, author name, date, subject and message body.
@@ -167,13 +168,14 @@ export async function openReview(o) {
   else [title, at] = (await git(repo, ['show', '-s', '--format=%s%x09%cI', headSha])).trim().split('\t');
   const mxcliVersion = o.mxcli ? await run(o.mxcli, ['--version']).then((r) => r.stdout.trim().split('\n')[0] || null).catch(() => null) : null;
   if (o.mxcli && !mxcliVersion) log(`mxcli at ${o.mxcli} did not run: no MDL view`);
+  const language = await defaultLanguage(mH).catch(() => null);
   const commits = await commitLog(repo, baseSide.id, headSide.worktree ? 'HEAD' : headSha).catch(() => null);
   const review = {
     title: o.title || title, repo: o.repoName || path.basename(repo), baseRef: o.baseRef || o.base || 'HEAD', headRef: o.headRef || (headSide.worktree ? 'uncommitted changes' : o.head),
     hash: headSide.id, short: headSide.worktree ? 'uncommitted' : headSha.slice(0, 7), parent: baseSide.id, at, docs, files,
     resaved: resaved.map(({ qn, kind, module }) => ({ qn, kind, module })), converted,
     upgrade: upgraded ? { from: mB.version, to: mH.version } : null, generated: new Date().toISOString(),
-    mendix: mH.version, mxcli: mxcliVersion, worktree: headSide.worktree || undefined, commits,
+    mendix: mH.version, mxcli: mxcliVersion, worktree: headSide.worktree || undefined, commits, language: language || undefined,
   };
 
   // ---- answers, by URL

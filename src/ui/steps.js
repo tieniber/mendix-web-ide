@@ -2,16 +2,13 @@
 // labelled branches indented under the step, loops indent their body, and a branch that ends
 // (return, error) is shown as a branch while the flow carries on at the same level. Also: a
 // step-by-step diff of two versions of the same flow.
+import { textOf } from './text.js';
 
 const short = (qn) => String(qn || '').split('.').pop();
 const humanize = (t) => short(String(t).split('$').pop()).replace(/Action$/, '').replace(/([a-z])([A-Z])/g, '$1 $2');
 const one = (s, n = 90) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
 
-function textOf(t) {
-  if (!t || typeof t !== 'object') return typeof t === 'string' ? t : '';
-  if (t.$Type === 'Texts$Text') return t.Items?.[0]?.Text ?? '';
-  return '';
-}
+
 // "{1} archived" with its parameters filled in
 function template(tpl) {
   if (!tpl) return '';

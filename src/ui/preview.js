@@ -9,7 +9,9 @@
 // widget's own rendering (a few common ones are drawn in their usual shape, the rest as a labelled
 // box with their content slots inside).
 
-import { canon } from './canon.js';
+import { pageDiff } from './pagetree.js';
+import { PAGE_KINDS } from './kinds.js';
+import { textOf } from './text.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const DEVICES = { phone: [390, 844], tablet: [768, 1024], desktop: [1280, 800] };
@@ -24,10 +26,7 @@ export const deviceButtons = () => DEVICE_NAMES.map(([k, n]) => `<button data-de
 let assetsP = null;
 const assets = (api) => (assetsP ||= api('/api/preview-assets').catch(() => ({ props: {}, images: {}, cssText: '' })));
 
-function textOf(t) {
-  const items = t?.Items || [];
-  return (items.find((i) => i.LanguageCode === 'en_US') || items[0])?.Text || '';
-}
+
 const lastPart = (s) => String(s || '').split('.').pop();
 // a client template: literal text with {1}, {2} … replaced by [Attribute] the way Studio Pro shows them
 function template(ct) {
@@ -302,7 +301,7 @@ a[href="#"] { pointer-events: auto; }
 export async function previewHtml(doc, kind, { api, device = 'phone', rev = null, marks = null }) {
   const A = await assets(api);
   const deps = await loadDeps(doc, kind, api, rev);
-  const pageLike = kind === 'page' || kind === 'pagetemplate';
+  const pageLike = PAGE_KINDS.has(kind);
   const R = makeRenderer(A, deps, pageLike ? doc : null, marks);
   let body = '';
   let rootCls = '';
@@ -383,29 +382,11 @@ export function mountPreview(host, { getDoc, kind, api, onSelect, device = saved
 
 // ---------------------------------------------------------------- before / after
 
-// Which widgets a change added, changed or removed, matched by $ID and compared by content (field
-// order, nested $IDs and child widgets left out: see m/canon.js).
+// Which widgets a change added, changed or removed: the page diff every page view shares
+// (pagetree.js), as outlines by $ID and counts.
 export function widgetChanges(B, A) {
-  const widgets = (d) => {
-    const m = new Map();
-    const w = (o) => {
-      if (!o || typeof o !== 'object') return;
-      if (Array.isArray(o)) return o.forEach(w);
-      if (o.$ID && 'Name' in o && /^(Forms\$(?!Page$|Snippet$|Layout$)|CustomWidgets\$CustomWidget$)/.test(o.$Type || '')) m.set(o.$ID, o);
-      for (const k in o) if (k !== 'Type') w(o[k]);
-    };
-    w(d);
-    return m;
-  };
-  const wb = widgets(B), wa = widgets(A), all = new Set([...wb.keys(), ...wa.keys()]);
-  const skip = (k, v) => v && typeof v === 'object' && v.$ID && all.has(v.$ID);
-  const marks = { before: new Map(), after: new Map() }, counts = { added: 0, changed: 0, removed: 0 };
-  for (const [id, o] of wa) {
-    if (!wb.has(id)) { marks.after.set(id, 'new'); counts.added++; }
-    else if (canon(o, skip) !== canon(wb.get(id), skip)) { marks.after.set(id, 'chg'); marks.before.set(id, 'chg'); counts.changed++; }
-  }
-  for (const id of wb.keys()) if (!wa.has(id)) { marks.before.set(id, 'del'); counts.removed++; }
-  return { marks, counts };
+  const { marks, counts } = pageDiff(B, A);
+  return { marks, counts: { added: counts['+'], changed: counts['~'], removed: counts['-'] } };
 }
 
 function frameIn(box, device, onPick = null) {

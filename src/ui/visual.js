@@ -8,7 +8,7 @@
 import { renderMicroflow, renderDomainModel, attrType, textOf, entityKind, ENTITY_KINDS } from './diagrams.js';
 import { buildSteps, diffSteps, oneLine } from './steps.js';
 import { canon } from './canon.js';
-import { pageTree, mergeTree, propChanges } from './pagetree.js';
+import { pageDiff, propChanges } from './pagetree.js';
 import { savedDevice, saveDevice, deviceButtons } from './preview.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -386,16 +386,11 @@ function mockNode(n, mode, dev = 'desktop') {
 }
 
 export function pageVisual(B, A, onTap) {
-  const m = mergeTree(B ? pageTree(B) : null, A ? pageTree(A) : null);
+  // the same comparison as the Preview and its list of changes (pagetree.js pageDiff)
+  const { tree: m, counts, pageRows } = pageDiff(B, A);
   const byKey = new Map();
-  const counts = { '+': 0, '~': 0, '-': 0 };
-  const walk = (n, path) => {
-    byKey.set(n.key, n);
-    if (n.op && n.key !== 'root' && !(n.op !== '~' && path.some((p) => p.op === n.op))) counts[n.op]++;
-    n.kids.forEach((k) => walk(k, [...path, n]));
-  };
-  walk(m, []);
-  const pageRows = m.op === '~' ? propChanges(m.was, m) : [];
+  const index = (n) => { byKey.set(n.key, n); n.kids.forEach(index); };
+  index(m);
   const title = (doc) => textOf(doc?.Title) || '';
   let dev = savedDevice(), shown = null;
   const draw = (mode) => {
