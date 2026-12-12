@@ -10,6 +10,8 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - name: dist/ is up to date with src/ui
         run: npm run build && git diff --exit-code dist/
+      - name: A browser for the UI tests (test/ui.test.mjs)
+        run: npm i --no-save --no-audit --no-fund playwright && npx playwright install --with-deps chromium
       - run: npm test
       - name: The single executable builds and runs
         run: |

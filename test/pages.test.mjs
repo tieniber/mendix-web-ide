@@ -51,3 +51,24 @@ test('the kind table: types, views and keywords line up', () => {
   const badges = [...DOC_KINDS].filter(([k]) => KIND_RANK.includes(k)).map(([k]) => badgeOf(k)[0]);
   assert.equal(new Set(badges).size, badges.length, 'no two document kinds share a badge');
 });
+
+test('the preview marks the same widgets the page diff counts', async () => {
+  const { widgetChanges } = await import('../src/ui/preview.js');
+  const B = page([box('outer', [txt('a')])]);
+  const edited = txt('a'); edited.Content.Template.Items[0].Text = 'a!';
+  const A = page([box('outer', [edited, txt('b')])]);
+  const w = widgetChanges(B, A);
+  assert.deepEqual(w.counts, { added: 1, changed: 1, removed: 0 });
+  assert.deepEqual([...w.marks.after.values()].sort(), ['chg', 'new']);
+});
+
+test('the domain model is drawn with each card at the size entityBox gives', async () => {
+  const { renderDomainModel, entityBox } = await import('../src/ui/diagrams.js');
+  const e = (name, x, attrs) => ({ $ID: id(), $Type: 'DomainModels$Entity', Name: name, Location: `${x};0`, Attributes: attrs.map(([n, t, len]) => ({ $ID: id(), Name: n, NewType: { $Type: `DomainModels$${t}AttributeType`, Length: len } })) });
+  const dm = { Entities: [e('Customer', 0, [['Name', 'String', 200], ['Age', 'Integer']]), e('Order', 400, [])] };
+  const r = renderDomainModel(dm);
+  for (const t of ['Customer', 'Order', 'Name', 'String(200)', 'Age', 'Integer']) assert.ok(r.markup.includes(`>${t}<`), t);
+  const b = entityBox(dm.Entities[0]);
+  assert.ok(r.markup.includes(`width="${b.w}"`), 'the card has the width entityBox reports');
+  assert.ok(entityBox(dm.Entities[1]).h < b.h, 'fewer attributes, a shorter card');
+});

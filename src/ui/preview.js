@@ -11,18 +11,11 @@
 
 import { pageDiff } from './pagetree.js';
 import { previewDeps } from './deps.js';
+import { DEVICES, savedDevice, saveDevice, deviceButtons } from './prefs.js';
 import { PAGE_KINDS } from './kinds.js';
 import { textOf } from './text.js';
 import { esc, short } from './util.js';
 
-export const DEVICES = { phone: [390, 844], tablet: [768, 1024], desktop: [1280, 800] };
-// The switch, in Studio Pro's names for the profiles, Web first. The choice is kept in this
-// browser (its own key: a phone default stored by the web IDE does not carry over); Web by default.
-const DEVICE_NAMES = [['desktop', 'Web'], ['tablet', 'Tablet'], ['phone', 'Mobile']];
-const DEVICE_KEY = 'mxreview.pvDevice';
-export const savedDevice = () => { try { const d = localStorage.getItem(DEVICE_KEY); return DEVICES[d] ? d : 'desktop'; } catch { return 'desktop'; } };
-export const saveDevice = (d) => { try { localStorage.setItem(DEVICE_KEY, d); } catch { /* private mode */ } };
-export const deviceButtons = () => DEVICE_NAMES.map(([k, n]) => `<button data-dev="${k}" title="${n} profile">${n}</button>`).join('');
 
 let assetsP = null;
 const assets = (api) => (assetsP ||= api('/api/preview-assets').catch(() => ({ props: {}, images: {}, cssText: '' })));

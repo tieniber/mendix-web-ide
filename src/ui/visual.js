@@ -9,7 +9,7 @@ import { renderMicroflow, renderDomainModel, entityBox, attrType, textOf, entity
 import { buildSteps, diffSteps, oneLine } from './steps.js';
 import { canon } from './canon.js';
 import { pageDiff, propChanges } from './pagetree.js';
-import { savedDevice, saveDevice, deviceButtons } from './preview.js';
+import { savedDevice, saveDevice, deviceButtons } from './prefs.js';
 import { esc, OP_WORD } from './util.js';
 
 const clone = (x) => (x == null ? x : JSON.parse(JSON.stringify(x)));
