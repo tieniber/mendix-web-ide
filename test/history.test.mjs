@@ -93,6 +93,26 @@ test('uncommitted changes are the newest version; a re-save with no change to th
   } finally { fs.writeFileSync(file, before); }
 });
 
+test('mxreview serve: a program asks for a history or a review and gets its address', async () => {
+  const srv = await startServer({ repo, reviewOptions: { theme: false } });
+  try {
+    const ask = (what, body, headers = {}) => fetch(srv.url + 'open/' + what, { method: 'POST', body: JSON.stringify(body), headers }).then(async (r) => ({ status: r.status, body: r.headers.get('content-type')?.includes('json') ? await r.json() : await r.text() }));
+    const h = await ask('history', { doc: 'MyFirstModule.MyFirstLogic', at: 'feature' });
+    assert.match(h.body.url, /\/h\/[0-9a-f]+\/$/);
+    const page = await fetch(h.body.url);
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /Loading the history/);
+    assert.equal((await (await fetch(h.body.url + 'api/history')).json()).versions.length, 2);
+    const r = await ask('review', { base: 'main', head: 'feature' });
+    assert.match(r.body.url, /\/r\/[0-9a-f]+\/$/);
+    const bad = await ask('history', { doc: 'Nope.Nothing' });
+    assert.equal(bad.status, 400);
+    assert.match(bad.body.error, /no document Nope\.Nothing/);
+    // a web page cannot ask
+    assert.equal((await ask('history', { doc: 'MyFirstModule' }, { Origin: 'http://example.com' })).status, 403);
+  } finally { srv.close(); }
+});
+
 // ---- the page, in a browser
 let chromium = null;
 try { ({ chromium } = createRequire(import.meta.url)('playwright')); } catch { /* not installed */ }

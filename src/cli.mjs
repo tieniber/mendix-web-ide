@@ -19,6 +19,7 @@ const HELP = `MxReview ${VERSION}: see what changed in a Mendix app between two 
   mxreview --uncommitted          what changed since the last commit
   mxreview pick                   pick the two versions in the terminal
   mxreview history <document>     every version of one document, on a timeline
+  mxreview serve                  for Studio Pro: stay running, open reviews and histories on request
 
 Like a pull request, a review shows what <head> changed since it split from <base>.
 <base> and <head> are any branch, tag or commit id.
@@ -85,8 +86,9 @@ export async function main(argv) {
   if (o.noMxcli) g.mxcli = undefined;
   else if (!g.mxcli) { g.mxcli = onPath('mxcli'); if (g.mxcli) log(`using ${g.mxcli} for MDL text`); }
   if (!rest.includes('--out')) g.out = null;
-  const sub = words[0] === 'pick' || words[0] === 'history' ? words.shift() : null;
+  const sub = ['pick', 'history', 'serve'].includes(words[0]) ? words.shift() : null;
   if (sub === 'history') return showHistory(words.join(' '), g, o);
+  if (sub === 'serve') return serve(g, o);
   if (words.length > 2) throw new Error(`too many names: ${words.join(' ')} (mxreview <base> [<head>])`);
   if (words.length) { g.base ??= words[0]; if (words[1]) g.head ??= words[1]; }
 
@@ -144,6 +146,25 @@ async function showHistory(doc, g, o) {
   const url = await srv.openHistory({ doc, head: o.at, max: o.max || undefined }).catch((e) => { srv.close(); throw e; });
   console.log(`\nThe history of ${doc} is open at\n\n  ${url}\n\nIt stops when you close the page (or press Ctrl+C).`);
   if (o.open) openBrowser(url);
+}
+
+// mxreview serve: the local server for a program that drives it (the Studio Pro extension). It prints
+// one line of JSON with its address, then opens reviews and histories when asked:
+//   POST <url>open/history  { doc, at?, max? }          → { url } or { error }
+//   POST <url>open/review   { base?, head? }  (no head: the uncommitted changes) → { url } or { error }
+// It runs until its input closes (the program that started it ended) or it is stopped.
+async function serve(g, o) {
+  checkTools();
+  const where = path.resolve(g.repo || '.');
+  const repo = await repoRoot(where);
+  if (!repo) throw new Error(`${where} is not in a git repository: pass -C <the app's folder>`);
+  const { startServer } = await import('./server.mjs');
+  const srv = await startServer({ repo, reviewOptions: { mpr: g.mpr, mxcli: g.mxcli, theme: g.theme, showResaved: g.showResaved, maxMb: g.maxMb }, port: o.port, log, onClose: () => process.exit(0) });
+  for (const sig of ['SIGINT', 'SIGTERM']) process.once(sig, () => srv.close());
+  process.stdin.on('end', () => srv.close());
+  process.stdin.on('error', () => srv.close());
+  process.stdin.resume();
+  console.log(JSON.stringify({ mxreview: VERSION, url: srv.url, repo }));
 }
 
 // The default browser, on each OS.

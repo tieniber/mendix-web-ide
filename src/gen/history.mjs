@@ -34,7 +34,8 @@ export function findDocument(model, name) {
   };
   const hit = pick(exact) || pick(docs.filter((u) => u.qn.toLowerCase() === want.toLowerCase()));
   if (hit) return hit;
-  const near = docs.filter((u) => u.qn.toLowerCase().includes(want.toLowerCase().split('.').pop())).map((u) => u.qn).sort().slice(0, 8);
+  const part = want.toLowerCase().split('.').pop();
+  const near = part.length < 3 ? [] : docs.filter((u) => u.qn.toLowerCase().includes(part)).map((u) => u.qn).sort().slice(0, 8);
   throw new Error(`no document ${want} in the app${near.length ? `. Did you mean: ${near.join(', ')}` : ''}`);
 }
 

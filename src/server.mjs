@@ -51,6 +51,19 @@ export async function startServer(opts) {
     const q = (k) => u.searchParams.get(k);
 
     if (route === 'ping' && post) { state.lastPing = Date.now(); state.pinged = true; return send(res, 204, ''); }
+    // ---- asked by a program (the Studio Pro extension, through mxreview serve): open a review or a
+    // document's history, and answer its address
+    if (route.startsWith('open/') && post) {
+      const body = await readJson(req);
+      try {
+        if (route === 'open/history') return json(res, { url: await openHistoryUrl({ doc: body.doc, head: body.at || undefined, max: Number(body.max) || undefined }) });
+        if (route === 'open/review') {
+          const worktree = body.head === undefined || body.head === WORKTREE;
+          return json(res, { url: await openReviewUrl({ base: body.base || 'HEAD', ...(worktree ? { worktree: true } : { head: body.head }), baseRef: body.base || 'HEAD', headRef: worktree ? undefined : body.head }) });
+        }
+      } catch (e) { return json(res, { error: e.message }, 400); }
+      return send(res, 404, 'not found', 'text/plain');
+    }
     if (route === '') return send(res, 200, await pickerPage(), 'text/html');
 
     // ---- the picker
@@ -146,18 +159,23 @@ export async function startServer(opts) {
     opts.onClose?.();
   }
 
-  return {
-    url: origin + prefix, port, token, close,
-    // a review opened before the browser: its address
-    async open(spec) { const e = await addReview({ repo: state.repo, ...spec }); return `${origin}${prefix}r/${e.id}/`; },
-    // a document's history (spec: openHistory's options): its address
-    async openHistory(spec) {
-      const id = crypto.randomBytes(6).toString('hex');
-      state.histories.set(id, { id, h: await openHistory({ ...opts.reviewOptions, repo: state.repo, ...spec, log }) });
-      while (state.histories.size > KEEP_REVIEWS) { const [k, v] = state.histories.entries().next().value; v.h.close(); state.histories.delete(k); }
-      return `${origin}${prefix}h/${id}/`;
-    },
-  };
+  // a review (spec: openReview's options): its address
+  async function openReviewUrl(spec) {
+    if (!state.repo) throw new Error('no app chosen yet');
+    const e = await addReview({ repo: state.repo, ...spec });
+    return `${origin}${prefix}r/${e.id}/`;
+  }
+  // a document's history (spec: openHistory's options): its address
+  async function openHistoryUrl(spec) {
+    if (!state.repo) throw new Error('no app chosen yet');
+    if (!spec.doc) throw new Error('name the document');
+    const id = crypto.randomBytes(6).toString('hex');
+    state.histories.set(id, { id, h: await openHistory({ ...opts.reviewOptions, repo: state.repo, ...spec, log }) });
+    while (state.histories.size > KEEP_REVIEWS) { const [k, v] = state.histories.entries().next().value; v.h.close(); state.histories.delete(k); }
+    return `${origin}${prefix}h/${id}/`;
+  }
+
+  return { url: origin + prefix, port, token, close, open: openReviewUrl, openHistory: openHistoryUrl };
 }
 
 async function pickerPage() {
