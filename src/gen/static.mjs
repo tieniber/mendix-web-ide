@@ -152,9 +152,9 @@ function dataScript(api, compress) {
 }
 
 // The review page: CSS, where its data comes from (captured, or a local server), and the UI bundle.
-export async function reviewPage(title, dataTag) {
+export async function reviewPage(title, dataTag, { script = 'dist/ui.js', loading = 'Loading the review…' } = {}) {
   const css = (await asset('src/ui/review.css')) + '\n' + (await asset('src/ui/static.css'));
-  const js = await asset('dist/ui.js');
+  const js = await asset(script);
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -165,7 +165,7 @@ export async function reviewPage(title, dataTag) {
 <style>${css}</style>
 </head>
 <body>
-<div id="app" aria-live="polite"><div class="loading">Loading the review…</div></div>
+<div id="app" aria-live="polite"><div class="loading">${esc(loading)}</div></div>
 <div id="sheet" hidden></div>
 ${dataTag}
 <script type="module">${inlineScript(js)}</script>

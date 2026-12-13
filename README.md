@@ -80,6 +80,26 @@ knows, and only to requests for that host and port. It reads the repository and 
 it; Fetch only updates the remote-tracking branches. MxReview stops a minute after its last page
 closes, or with Ctrl+C.
 
+## A document's history
+
+```bash
+mxreview history Core.ACT_Order_Save   # every version of one document, on a timeline
+mxreview history Core                  # a module's name: its domain model
+mxreview history Core.Order_Edit --at release/2.1   # up to a branch, tag or commit
+```
+
+Every commit that changed the document is a stop on a **scrubber**, oldest to newest; your
+uncommitted changes, if any, are the last stop. Drag it, click a stop, use the arrow keys, or
+**Play** through them. Each stop shows the commit (message, author, date) and what it changed in
+the document, in the same views as a review: compared with the version before it, or with any
+version you pick under **Compared with**. The tab you choose stays as you move along.
+
+In MPR v2 each document is one file named by its id, so the history carries through renames and
+moves to another module. A document deleted since is found too, with its history up to the
+deletion. Commits that only re-saved it (the same content, stored differently) are hidden; a box
+shows them. `<document>` can also be the path of its `.mxunit` file or its id. `--max <n>` keeps
+the newest n versions (default 200).
+
 ## What it shows
 
 | Document | Views |

@@ -9,6 +9,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { openReview, WORKTREE } from './gen/review.mjs';
+import { openHistory } from './gen/history.mjs';
 import { staticReview, reviewPage } from './gen/static.mjs';
 import { asset, esc, inlineScript } from './gen/assets.mjs';
 import { repoRoot, repoState, listRefs, listCommits, previewComparison, fetchRemotes, recentRepos, rememberRepo, suggestedRepos } from './pick.mjs';
@@ -21,7 +22,7 @@ export async function startServer(opts) {
   const log = opts.log || (() => {});
   const token = crypto.randomBytes(16).toString('hex');
   const prefix = `/t/${token}/`;
-  const state = { repo: opts.repo || null, reviews: new Map(), lastPing: 0, pinged: false };
+  const state = { repo: opts.repo || null, reviews: new Map(), histories: new Map(), lastPing: 0, pinged: false };
   if (state.repo) rememberRepo(state.repo);
 
   const server = http.createServer((req, res) => handle(req, res).catch((e) => send(res, 500, e.message, 'text/plain')));
@@ -112,6 +113,20 @@ export async function startServer(opts) {
         return send(res, 204, '');
       }
     }
+    // ---- a document's history
+    const h = /^h\/([0-9a-f]+)\/(.*)$/.exec(route);
+    if (h) {
+      const entry = state.histories.get(h[1]);
+      if (!entry) return send(res, 404, 'This history is closed: run mxreview history again.', 'text/plain');
+      if (h[2] === '') {
+        const server = { ping: '../../ping' };
+        return send(res, 200, await reviewPage(`${entry.h.history.doc.qn} · history`, `<script type="application/json" id="mxr-server">${inlineScript(JSON.stringify(server))}</script>`, { script: 'dist/history.js', loading: 'Loading the history…' }), 'text/html');
+      }
+      if (h[2].startsWith('api/')) {
+        const v = await entry.h.answer('/' + h[2] + u.search);
+        return v === undefined ? send(res, 404, 'not in this history', 'text/plain') : json(res, v);
+      }
+    }
     return send(res, 404, 'not found', 'text/plain');
   }
 
@@ -125,6 +140,7 @@ export async function startServer(opts) {
   }
   function close() {
     for (const e of state.reviews.values()) e.r.close();
+    for (const e of state.histories.values()) e.h.close();
     server.close();
     server.closeAllConnections?.();
     opts.onClose?.();
@@ -134,6 +150,13 @@ export async function startServer(opts) {
     url: origin + prefix, port, token, close,
     // a review opened before the browser: its address
     async open(spec) { const e = await addReview({ repo: state.repo, ...spec }); return `${origin}${prefix}r/${e.id}/`; },
+    // a document's history (spec: openHistory's options): its address
+    async openHistory(spec) {
+      const id = crypto.randomBytes(6).toString('hex');
+      state.histories.set(id, { id, h: await openHistory({ ...opts.reviewOptions, repo: state.repo, ...spec, log }) });
+      while (state.histories.size > KEEP_REVIEWS) { const [k, v] = state.histories.entries().next().value; v.h.close(); state.histories.delete(k); }
+      return `${origin}${prefix}h/${id}/`;
+    },
   };
 }
 

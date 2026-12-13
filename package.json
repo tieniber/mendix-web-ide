@@ -11,7 +11,7 @@
     "mxreview": "bin/mxreview.mjs"
   },
   "scripts": {
-    "build": "esbuild src/ui/review.js --bundle --format=esm --minify --target=es2022 --outfile=dist/ui.js && esbuild src/ui/picker.js --bundle --format=esm --minify --target=es2022 --outfile=dist/picker.js",
+    "build": "esbuild src/ui/review.js --bundle --format=esm --minify --target=es2022 --outfile=dist/ui.js && esbuild src/ui/picker.js --bundle --format=esm --minify --target=es2022 --outfile=dist/picker.js && esbuild src/ui/history.js --bundle --format=esm --minify --target=es2022 --outfile=dist/history.js",
     "test": "node --test test/*.test.mjs"
   },
   "dependencies": {

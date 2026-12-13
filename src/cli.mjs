@@ -18,9 +18,14 @@ const HELP = `MxReview ${VERSION}: see what changed in a Mendix app between two 
   mxreview <base> --uncommitted   review base...the files on disk, committed or not
   mxreview --uncommitted          what changed since the last commit
   mxreview pick                   pick the two versions in the terminal
+  mxreview history <document>     every version of one document, on a timeline
 
 Like a pull request, a review shows what <head> changed since it split from <base>.
 <base> and <head> are any branch, tag or commit id.
+
+A document's history lists every commit that changed it, oldest to newest, with what each one
+changed; uncommitted changes are its newest version. <document> is a qualified name
+(Module.Document), a module's name for its domain model, or the path of its .mxunit file.
 
 Options:
   -C, --repo <folder>  the app's folder (default: the current folder)
@@ -35,6 +40,8 @@ Options:
   --max-mb <n>         with --out: the file's size limit (default 50)
   --no-theme           page previews without the app's theme
   --show-resaved       list documents that were only re-saved or converted by an upgrade
+  --at <ref>           history: up to this branch, tag or commit, without uncommitted changes
+  --max <n>            history: at most the newest n versions (default 200)
   -v, --version        -h, --help
 
 The local page is only reachable from this computer. MxReview reads the repository and changes
@@ -68,6 +75,8 @@ export async function main(argv) {
     else if (a === '--no-open') o.open = false;
     else if (a === '--port') o.port = Number(argv[++i]);
     else if (a === '--no-mxcli') o.noMxcli = true;
+    else if (a === '--at') o.at = argv[++i];
+    else if (a === '--max') o.max = Number(argv[++i]);
     else if (VALUE_FLAGS.has(a)) rest.push(a, argv[++i] ?? '');
     else if (a.startsWith('-')) rest.push(a);
     else words.push(a);
@@ -76,7 +85,8 @@ export async function main(argv) {
   if (o.noMxcli) g.mxcli = undefined;
   else if (!g.mxcli) { g.mxcli = onPath('mxcli'); if (g.mxcli) log(`using ${g.mxcli} for MDL text`); }
   if (!rest.includes('--out')) g.out = null;
-  const sub = words[0] === 'pick' ? words.shift() : null;
+  const sub = words[0] === 'pick' || words[0] === 'history' ? words.shift() : null;
+  if (sub === 'history') return showHistory(words.join(' '), g, o);
   if (words.length > 2) throw new Error(`too many names: ${words.join(' ')} (mxreview <base> [<head>])`);
   if (words.length) { g.base ??= words[0]; if (words[1]) g.head ??= words[1]; }
 
@@ -115,6 +125,24 @@ export async function main(argv) {
     url = await srv.open({ base: g.base, ...(g.worktree ? { worktree: true } : { head: g.head }), baseRef: g.base, headRef: g.worktree ? undefined : g.head });
   }
   console.log(`\nMxReview is open at\n\n  ${url}\n\nIt stops when you close the page (or press Ctrl+C).`);
+  if (o.open) openBrowser(url);
+}
+
+// mxreview history <document>: served on this machine, like a review.
+async function showHistory(doc, g, o) {
+  checkTools();
+  const where = path.resolve(g.repo || '.');
+  const repo = await repoRoot(where);
+  if (!repo) throw new Error(`${where} is not in a git repository: run mxreview in the app's folder, or pass -C <folder>`);
+  if (!doc) throw new Error('name the document: mxreview history <Module.Document>');
+  if (g.out) throw new Error('a history opens in the browser: --out is for reviews');
+  if (o.fetch) { log('fetching…'); await fetchRemotes(repo).catch((e) => log(`fetch failed: ${e.message}`)); }
+  const { startServer } = await import('./server.mjs');
+  const srv = await startServer({ repo, reviewOptions: { mpr: g.mpr, mxcli: g.mxcli, theme: g.theme }, port: o.port, log, exitWhenClosed: true, onClose: () => process.exit(0) });
+  for (const sig of ['SIGINT', 'SIGTERM']) process.once(sig, () => srv.close());
+  log(`reading the history of ${doc}…`);
+  const url = await srv.openHistory({ doc, head: o.at, max: o.max || undefined }).catch((e) => { srv.close(); throw e; });
+  console.log(`\nThe history of ${doc} is open at\n\n  ${url}\n\nIt stops when you close the page (or press Ctrl+C).`);
   if (o.open) openBrowser(url);
 }
 

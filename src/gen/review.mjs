@@ -5,21 +5,17 @@
 //
 // The review compares merge-base(base, head) with head, as a pull request does: what landed on the
 // base meanwhile is not part of the change. Nothing is checked out and nothing is written to the repo.
-import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
 import { git } from './git.mjs';
 import { commitSide, worktreeSide, changedFiles, WORKTREE } from './source.mjs';
 import { loadModel, findMpr } from './model.mjs';
 import { kindOfType, PREVIEW_KINDS, DESCRIBE } from '../ui/kinds.js';
 import { decodeUnit } from './bson.mjs';
 import { canon } from '../ui/canon.js';
-import { compileTheme, designProperties } from './theme.mjs';
+import { makeAnswers, mxcliVersion } from './answers.mjs';
 
 // containers, not documents
 const CONTAINER = /^Projects\$(Folder|Module|ModuleImpl|Project)/;
-const TEXT_LIMIT = 1e6;
 // A document is "converted" only when at least this many of its kind share its exact change pattern.
 const UPGRADE_PATTERN_MIN = 3;
 
@@ -166,8 +162,8 @@ export async function openReview(o) {
   let title, at;
   if (headSide.worktree) { title = 'Uncommitted changes'; at = new Date().toISOString(); }
   else [title, at] = (await git(repo, ['show', '-s', '--format=%s%x09%cI', headSha])).trim().split('\t');
-  const mxcliVersion = o.mxcli ? await run(o.mxcli, ['--version']).then((r) => r.stdout.trim().split('\n')[0] || null).catch(() => null) : null;
-  if (o.mxcli && !mxcliVersion) log(`mxcli at ${o.mxcli} did not run: no MDL view`);
+  const mxcliVer = await mxcliVersion(o.mxcli);
+  if (o.mxcli && !mxcliVer) log(`mxcli at ${o.mxcli} did not run: no MDL view`);
   const language = await defaultLanguage(mH).catch(() => null);
   const commits = await commitLog(repo, baseSide.id, headSide.worktree ? 'HEAD' : headSha).catch(() => null);
   const review = {
@@ -175,80 +171,19 @@ export async function openReview(o) {
     hash: headSide.id, short: headSide.worktree ? 'uncommitted' : headSha.slice(0, 7), parent: baseSide.id, at, docs, files,
     resaved: resaved.map(({ qn, kind, module }) => ({ qn, kind, module })), converted,
     upgrade: upgraded ? { from: mB.version, to: mH.version } : null, generated: new Date().toISOString(),
-    mendix: mH.version, mxcli: mxcliVersion, worktree: headSide.worktree || undefined, commits, language: language || undefined,
+    mendix: mH.version, mxcli: mxcliVer, worktree: headSide.worktree || undefined, commits, language: language || undefined,
   };
 
   // ---- answers, by URL
-  const appDir = path.posix.dirname(mprPath);
-  const unpacked = new Map();
-  const unpack = (rev) => {
-    if (!unpacked.has(rev)) unpacked.set(rev, (async () => {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mxreview-rev-'));
-      await side[rev].export([mprPath, mH.contents], dir);
-      return dir;
-    })());
-    return unpacked.get(rev);
-  };
-  const compute = async (url) => {
-    const u = new URL(url, 'http://x');
-    const q = (k) => u.searchParams.get(k);
-    switch (u.pathname) {
-      case '/api/review': return review;
-      case '/api/unitat': {
-        if (!side[q('side')]) return undefined;
-        return { doc: await docAt(q('side'), q('path')) };
-      }
-      case '/api/unit': {
-        const rev = q('rev') || headSide.id;
-        if (!model[rev]) return undefined;
-        const unit = model[rev].find(q('kind'), q('qn'));
-        if (!unit) return { $error: `${q('qn')} is not in the model` };
-        return { id: unit.id, rev, doc: await model[rev].doc(unit) };
-      }
-      case '/api/fileat': {
-        if (!side[q('side')]) return undefined;
-        const buf = await side[q('side')].read(q('path')).catch(() => null);
-        if (!buf) return { text: null };
-        if (buf.length > TEXT_LIMIT || buf.subarray(0, 8000).includes(0)) return { binary: true, size: buf.length };
-        // line endings as git stores them: a Windows checkout's CRLF is not a change on every line
-        return { text: buf.toString('utf8').replace(/\r\n/g, '\n') };
-      }
-      case '/api/describeat': {
-        const rev = q('side'), kind = q('kind'), qn = q('qn');
-        if (!review.mxcli || !side[rev] || !DESCRIBE[kind]) return undefined;
-        // project-level documents (DESCRIBE[kind] === true) have no DESCRIBE yet that reads well: text instead
-        if (DESCRIBE[kind] === true) return undefined;
-        const cmd = `DESCRIBE ${DESCRIBE[kind]} ${qn}`;
-        const dir = await unpack(rev);
-        const r = await run(o.mxcli, ['-q', '-p', path.join(dir, mprPath), '-c', cmd]).catch((e) => ({ code: 1, stdout: '', stderr: e.message }));
-        return { ok: r.code === 0 && !!r.stdout.trim(), text: r.code === 0 ? r.stdout : '' };
-      }
-      case '/api/preview-assets': {
-        let cssText = '';
-        if (o.theme !== false) {
-          const t1 = Date.now();
-          const res = await compileTheme(headSide, appDir).catch((e) => ({ css: '', error: e.message }));
-          cssText = res.css;
-          log(res.error ? `theme not compiled: ${res.error}` : `theme compiled (${Math.round(cssText.length / 1024)} KB) in ${Date.now() - t1} ms${res.warnings ? `, ${res.warnings}` : ''}`);
-          review.theme = res.error ? { error: res.error } : { ok: true, skipped: res.skipped || [] };
-        }
-        return { props: await designProperties(headSide, appDir), images: {}, cssText };
-      }
-      default: return undefined;
-    }
-  };
-  const answers = new Map();
-  const answer = (url) => {
-    if (!answers.has(url)) answers.set(url, compute(url).catch((e) => ({ $error: e.message })));
-    return answers.get(url);
-  };
+  const answers = makeAnswers({
+    sideOf: (rev) => side[rev], modelOf: (rev) => model[rev], current: headSide, mprPath, log,
+    mxcli: mxcliVer ? o.mxcli : null, theme: o.theme, onTheme: (t) => { review.theme = t; }, docAt,
+    extra: (p) => (p === '/api/review' ? review : undefined),
+  });
 
   return {
-    repo, review, docs, files, base: baseSide, head: headSide, models: model, mprPath, answer,
-    close() {
-      baseSide.close(); headSide.close();
-      for (const p of unpacked.values()) p.then((dir) => fs.rmSync(dir, { recursive: true, force: true })).catch(() => {});
-    },
+    repo, review, docs, files, base: baseSide, head: headSide, models: model, mprPath, answer: answers.answer,
+    close() { baseSide.close(); headSide.close(); answers.close(); },
   };
 }
 
@@ -265,13 +200,5 @@ function changedFields(a, b, at = '', out = []) {
   return out;
 }
 
-function run(cmd, args, { timeout = 120000 } = {}) {
-  return new Promise((resolve, reject) => {
-    execFile(cmd, args, { timeout, maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
-      if (err && err.code === 'ENOENT') return reject(err);
-      resolve({ code: err ? (err.code ?? 1) : 0, stdout: String(stdout), stderr: String(stderr) });
-    });
-  });
-}
 
 export { WORKTREE };

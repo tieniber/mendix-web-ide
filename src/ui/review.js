@@ -3,72 +3,20 @@
 // URLs the web IDE asks its server for, so the renderers are unchanged. In a review file they were
 // captured by the generator (src/gen/static.mjs) into the block #mxr-data and nothing is fetched;
 // opened from the mxreview command, a local server (src/server.mjs) answers them as they are asked.
-import { buildSteps, diffSteps, diffLines, domainText, foldSteps, FOLD_MIN } from './steps.js';
-import { flowVisual, domainVisual, pageVisual, enumVisual } from './visual.js';
-import { mountCompare } from './preview.js';
-import { pageDiff } from './pagetree.js';
 import { setLanguage } from './text.js';
-import { FLOW_KINDS, PREVIEW_KINDS, PICTURE_KINDS, viewOf, badgeOf } from './kinds.js';
-import { settingsVisual, navigationVisual, projectSecurityVisual, moduleSecurityVisual } from './config.js';
-import { patch } from './delta.js';
-import { stable } from './canon.js';
-import { esc, oneLine, plural } from './util.js';
+import { badgeOf } from './kinds.js';
+import { esc, plural } from './util.js';
 import { on, sweepActs, sheetOpen } from './act.js';
-import { detailSheet, stepRow, widgetSheet } from './sheets.js';
 import { docBadge, countBadge, budgetNote, commitsHtml, setAsideHtml } from './summary.js';
-import { foldPref, isSeen, setSeen } from './prefs.js';
+import { isSeen, setSeen, foldPref } from './prefs.js';
+import { loadData, makeApi } from './data.js';
+import { makeViews, defaultMode, viewFor } from './views.js';
 
 const DATA = await loadData();
+const api = makeApi(DATA);
 const $app = document.getElementById('app');
 
-const enc = encodeURIComponent;
 
-// ---------------------------------------------------------------- plumbing
-
-// The captured answers, as the generator wrote them: gzip + base64 by default, plain JSON with
-// --no-compress. Unpacked by the browser itself (DecompressionStream), nothing fetched from a server.
-async function loadData() {
-  const srv = document.getElementById('mxr-server');
-  if (srv) return { server: JSON.parse(srv.textContent) };
-  const el = document.getElementById('mxr-data');
-  if (el.dataset.encoding !== 'gzip+base64') return JSON.parse(el.textContent);
-  if (typeof DecompressionStream === 'undefined') {
-    document.getElementById('app').innerHTML = '<div class="empty">This browser cannot unpack the review (it needs DecompressionStream: Chrome or Edge 80+, Safari 16.4+, Firefox 113+).</div>';
-    throw new Error('no DecompressionStream');
-  }
-  const bin = await (await fetch('data:application/octet-stream;base64,' + el.textContent.trim())).blob();
-  return JSON.parse(await new Response(bin.stream().pipeThrough(new DecompressionStream('gzip'))).text());
-}
-
-// The captured answers. A URL the generator did not capture is "not in this review". An old-side
-// answer may be stored as a delta from its new side (src/ui/delta.js): rebuilt once, on first use.
-const rebuilt = new Map();
-function resolve(url) {
-  const v = DATA.api[url];
-  if (!v || !v['~of']) return v;
-  if (!rebuilt.has(url)) rebuilt.set(url, structuredClone(patch(resolve(v['~of']), v['~delta'] ?? undefined)));
-  return rebuilt.get(url);
-}
-const fetched = new Map();
-async function api(url) {
-  if (DATA.server) {
-    // relative to the review's own address (…/r/<id>/), which the server answers under api/…
-    if (!fetched.has(url)) fetched.set(url, fetch(url.slice(1)).then(async (r) => {
-      if (r.status === 404) throw new Error('not in this review');
-      if (!r.ok) throw new Error((await r.text()) || `the MxReview server answered ${r.status}`);
-      return r.json();
-    }).catch((e) => { fetched.delete(url); throw e.name === 'TypeError' ? new Error('MxReview is no longer running: start it again') : e; }));
-    const v = await fetched.get(url);
-    if (v && v.$error) throw new Error(v.$error);
-    return v;
-  }
-  if (!Object.prototype.hasOwnProperty.call(DATA.api, url)) throw new Error('not captured in this review');
-  const v = resolve(url);
-  if (v && v.$error) throw new Error(v.$error);
-  return v;
-}
-
-const FLOWS = FLOW_KINDS, PV = PREVIEW_KINDS, PICTURE = PICTURE_KINDS;
 const svg = (d, size = 20) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
 const I = { chev: 'M9 6l6 6-6 6', down: 'M6 9l6 6 6-6', up: 'M6 15l6-6 6 6' };
 
@@ -199,108 +147,9 @@ function docCardHtml(d, i) {
 // next to a Preview, Overview for the configuration documents) and Steps (flows) or Text. Flows
 // open on their steps, pages on the preview, the rest on the picture or text.
 
-const CONFIG = { settings: settingsVisual, navigation: navigationVisual, projectsecurity: projectSecurityVisual, modulesecurity: moduleSecurityVisual };
-// what each kind's picture tab draws (kinds.js `view`)
-const VISUAL = { flow: flowVisual, domain: domainVisual, enum: enumVisual, preview: pageVisual };
-const visualOf = (kind) => (viewOf(kind) === 'overview' ? CONFIG[kind] : VISUAL[viewOf(kind)]);
-const defaultMode = (d) => (d.file ? 'diff' : PV.has(d.kind) ? 'preview' : PICTURE.has(d.kind) ? 'picture' : 'diff');
+const views = makeViews({ api, mdl: () => !!review.data.mxcli });
 const modeOf = (d, i) => review.mode.get(i) || defaultMode(d);
-// the view a mode is drawn by; Steps has its own Before / Changes / After modes
-const viewFor = (d, mode) => (mode === 'preview' || mode === 'picture' ? mode : FLOWS.has(d.kind) && !d.file ? 'steps' : 'text');
-
-function tabsHtml(d, i, mode) {
-  if (!PICTURE.has(d.kind) || d.file) return '';
-  const tab = (m, label, sel = mode === m) => `<button role="tab" aria-selected="${sel}" ${on(() => setMode(d, i, m))}>${label}</button>`;
-  const picture = PV.has(d.kind) ? 'Structure' : viewOf(d.kind) === 'overview' ? 'Overview' : 'Picture';
-  return `<div class="seg seg-top" role="tablist" style="position:static">${PV.has(d.kind) ? tab('preview', 'Preview') : ''}${tab('picture', picture)}${tab('diff', FLOWS.has(d.kind) ? 'Steps' : 'Text', mode !== 'picture' && mode !== 'preview')}</div>`;
-}
 function setMode(d, i, m) { review.mode.set(i, m); review.diffs.delete(i); loadDiff(d, i); }
-
-async function unitAt(path, side) {
-  try { return (await api(`/api/unitat?path=${enc(path)}&side=${side}`)).doc; } catch { return null; }
-}
-// the commits each side of a document is read at: none for a side it does not exist on
-const sidesOf = (d) => ({ before: d.status === 'A' ? null : review.data.parent, after: d.status === 'D' ? null : review.data.hash });
-const unitsOf = (d) => { const { before, after } = sidesOf(d); return Promise.all([before ? unitAt(d.path, before) : null, after ? unitAt(d.path, after) : null]); };
-
-// any document as text: MDL from mxcli when it was captured, else its stored properties
-async function textAt(d, side) {
-  if (!side) return '';
-  if (d.kind !== 'domainmodel') {
-    try { const r = await api(`/api/describeat?side=${side}&kind=${enc(d.kind)}&qn=${enc(d.qn)}`); if (r.ok && r.text.trim()) return r.text; } catch { /* fall back */ }
-  }
-  const u = await unitAt(d.path, side);
-  if (!u) return '';
-  if (u.$Type === 'DomainModels$DomainModel') return domainText(u);
-  // the same stable form that decides what changed, so a re-save that only reorders fields shows none
-  return JSON.stringify(stable(u), null, 1);
-}
-
-// Each view draws a card's tab: { counts: { '+', '-', '~' }, html } and, for a live picture, el
-// (mounted where the html has its .vis-mount).
-const VIEWS = {
-  // the page drawn in the app's theme, before and after, changed widgets outlined
-  async preview(d, i) {
-    const [bu, au] = await unitsOf(d);
-    const { before, after } = sidesOf(d);
-    const el = document.createElement('div');
-    el.className = 'pv-host';
-    const { counts: k } = mountCompare(el, { before: bu, after: au, kind: d.kind, api, revBefore: before, revAfter: after, layout: 'toggle', onPick: (id, side, ids) => widgetSheet(side === 'before' ? bu : au, id, ids) });
-    // a changed widget may look the same (paging, a data source, an action): say what changed in it
-    const wl = bu && au ? pageDiff(bu, au).widgets : [];
-    if (wl.length) {
-      const list = document.createElement('div');
-      list.className = 'wchg';
-      list.innerHTML = `<div class="small muted" style="padding:8px 4px 4px">Inside the changed widgets${wl.every((w) => !w.visible) ? ' (none of it shows in the picture)' : ''}:</div>` + wl.map((w, j) => `<button class="wrow" data-j="${j}"><b>${esc(w.name)}</b> <span class="muted">${esc(w.type)}</span><span class="dt">${esc(w.rows.slice(0, 3).map(([kk, b, a]) => `${kk}: ${oneLine(String(b ?? '—'), 30)} → ${oneLine(String(a ?? '—'), 30)}`).join(' · '))}${w.rows.length > 3 ? ` · ${w.rows.length - 3} more` : ''}</span></button>`).join('');
-      list.addEventListener('click', (e) => { const b = e.target.closest('.wrow'); if (b) { const w = wl[+b.dataset.j]; detailSheet({ title: w.name, kind: w.type, op: '~', rows: w.rows }); } });
-      el.appendChild(list);
-    }
-    return { el, counts: k && { '+': k.added, '-': k.removed, '~': k.changed }, html: `<div class="vis-mount" data-i="${i}"></div>` };
-  },
-
-  // the document's own picture: a flow diagram, the domain model, a page's structure, an overview
-  async picture(d, i) {
-    const [bu, au] = await unitsOf(d);
-    const v = visualOf(d.kind)(bu, au, detailSheet);
-    return { el: v.el, counts: v.counts, html: `<div class="vis-mount" data-i="${i}"></div>` };
-  },
-
-  // a flow's steps in order, Before / Changes / After; in Changes, runs of unchanged steps fold away
-  // (a long flow with one change reads as that change)
-  async steps(d, i, mode) {
-    const [bu, au] = await unitsOf(d);
-    const ds = diffSteps(buildSteps(bu), buildSteps(au));
-    const counts = { '+': 0, '-': 0, '~': 0 };
-    for (const s of ds) if (s.op) counts[s.op]++;
-    const shown = mode === 'diff' ? ds : mode === 'before' ? ds.filter((s) => s.op !== '+').map((s) => (s.op === '~' ? { ...s.before, op: '' } : { ...s, op: '' })) : ds.filter((s) => s.op !== '-').map((s) => ({ ...s, op: '' }));
-    const tabs = [['before', 'Before'], ['diff', 'Changes'], ['after', 'After']].map(([m, label]) => `<button role="tab" aria-selected="${mode === m}" ${on(() => setMode(d, i, m))}>${label}</button>`).join('');
-    const changed = ds.some((s) => s.op);
-    const folding = mode === 'diff' && foldPref() && changed;
-    const rows = folding ? foldSteps(shown, review.unfolded.get(i) || new Set()) : shown;
-    const openFold = (key) => on(() => { if (!review.unfolded.has(i)) review.unfolded.set(i, new Set()); review.unfolded.get(i).add(key); review.diffs.delete(i); loadDiff(d, i); });
-    const foldSwitch = mode === 'diff' && changed && shown.length > FOLD_MIN
-      ? `<label class="foldsw small"><input type="checkbox" ${foldPref() ? 'checked' : ''} ${on(switchFolding)}> Collapse unchanged steps</label>` : '';
-    let html = `<div class="seg" role="tablist" style="position:static">${tabs}</div>${foldSwitch}<div class="steps">${rows.map((s) => (s.fold
-      ? `<button class="step-fold" style="padding-left:${14 + s.depth * 20}px" ${openFold(s.key)}>⋯ ${plural(s.n, 'unchanged step')}<span class="muted"> · show</span></button>`
-      : stepRow(s))).join('')}</div>`;
-    if (!changed) html += '<div class="loading">Only positions or layout changed: no step differs.</div>';
-    return { counts, html };
-  },
-
-  // the two versions as text, line by line: an other file, MDL, or the stored properties
-  async text(d) {
-    const { before, after } = sidesOf(d);
-    let a, b;
-    if (d.file) {
-      const [x, y] = await Promise.all([before ? api(`/api/fileat?path=${enc(d.path)}&side=${before}`) : { text: '' }, after ? api(`/api/fileat?path=${enc(d.path)}&side=${after}`) : { text: '' }]);
-      if (x.binary || y.binary) return { html: '<div class="loading">A binary file.</div>' };
-      a = x.text || ''; b = y.text || '';
-    } else [a, b] = await Promise.all([textAt(d, before), textAt(d, after)]);
-    const lines = diffLines(a, b);
-    const counts = { '+': lines.filter((l) => l.op === '+').length, '-': lines.filter((l) => l.op === '-').length };
-    return { counts, html: `<div class="ld">${lines.map((l) => `<div class="${{ '+': 'a', '-': 'd', fold: 'f', '': '' }[l.op] ?? ''}">${esc(l.text) || ' '}</div>`).join('')}</div>` };
-  },
-};
 
 // The folding switch holds for every flow: their Changes tabs are drawn again.
 function switchFolding() {
@@ -317,12 +166,16 @@ async function loadDiff(d, i) {
   if (d.notCaptured) r = { html: `<div class="empty">Not captured: this review stays under ${esc(review.data.budget?.maxMb ?? '?')} MB, and this one did not fit. Run MxReview with a larger <code>--max-mb</code> to include it.</div>` };
   else {
     loading.set(i, mode);
-    try { r = await VIEWS[viewFor(d, mode)](d, i, mode); } catch (e) { r = { html: `<div class="loading">Could not load the diff: ${esc(e.message)}</div>` }; }
+    r = await views.draw(d, {
+      key: i, mode, before: d.status === 'A' ? null : review.data.parent, after: d.status === 'D' ? null : review.data.hash,
+      unfolded: review.unfolded.get(i), setMode: (m) => setMode(d, i, m), switchFolding,
+      openFold: (key) => { if (!review.unfolded.has(i)) review.unfolded.set(i, new Set()); review.unfolded.get(i).add(key); review.diffs.delete(i); loadDiff(d, i); },
+    });
     loading.delete(i);
     if (modeOf(d, i) !== mode) return; // another tab was picked meanwhile
   }
   if (r.el) review.vis.set(i, r.el); else review.vis.delete(i);
-  review.diffs.set(i, { html: (d.notCaptured ? '' : tabsHtml(d, i, mode)) + r.html, count: countBadge(r.counts), mode });
+  review.diffs.set(i, { html: r.html, count: countBadge(r.counts), mode });
   renderCard(i);
 }
 
