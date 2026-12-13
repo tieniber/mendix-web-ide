@@ -2,6 +2,7 @@
 # platform's Node with MxReview packed in, scripts/build-exe.mjs), each checked by reviewing the
 # test app, then attached to a GitHub release when a v* tag is pushed. Run by hand, or when the
 # build itself changes on main, it only builds (the executables are the run's artifacts).
+# The release also carries the Studio Pro extension (studio-pro/), which runs the executable.
 name: Release
 on:
   push:
@@ -50,10 +51,23 @@ jobs:
           name: mxreview-${{ matrix.name }}
           path: mxreview-${{ matrix.name }}.*
           if-no-files-found: error
+  # The Studio Pro extension: one zip per Studio Pro API line (studio-pro/pack.sh).
+  extension:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with: { dotnet-version: '10.0.x' }
+      - run: studio-pro/pack.sh
+      - uses: actions/upload-artifact@v6
+        with:
+          name: mxreview-studio-pro
+          path: build/mxreview-studio-pro-*.zip
+          if-no-files-found: error
   # Publishes what built, even when a platform did not (GitHub sometimes finds no macOS arm64
   # runner in time). Re-running a failed build re-runs this job too, which adds its archive.
   release:
-    needs: build
+    needs: [build, extension]
     if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
     permissions:

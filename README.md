@@ -100,6 +100,14 @@ deletion. Commits that only re-saved it (the same content, stored differently) a
 shows them. `<document>` can also be the path of its `.mxunit` file or its id. `--max <n>` keeps
 the newest n versions (default 200).
 
+### In Studio Pro
+
+The Studio Pro extension puts **Show history (MxReview)** on a document's right-click menu, and
+**Review uncommitted changes** in the Extensions menu, each opening in a Studio Pro tab. It runs
+your `mxreview` (with `mxreview serve`, which a tool like this can use too: it prints a JSON line
+with its address and takes `POST open/history` and `open/review`). To install it, see
+[studio-pro/README.md](studio-pro/README.md).
+
 ## What it shows
 
 | Document | Views |
