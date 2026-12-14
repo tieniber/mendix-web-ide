@@ -105,6 +105,9 @@ test('mxreview serve: a program asks for a history or a review and gets its addr
     assert.equal((await (await fetch(h.body.url + 'api/history')).json()).versions.length, 2);
     const r = await ask('review', { base: 'main', head: 'feature' });
     assert.match(r.body.url, /\/r\/[0-9a-f]+\/$/);
+    // both sides the same commit (the merge base of feature and main is main): nothing changed
+    const same = await ask('review', { base: 'feature', head: 'main' });
+    assert.equal((await (await fetch(same.body.url + 'api/review')).json()).docs.length, 0);
     const bad = await ask('history', { doc: 'Nope.Nothing' });
     assert.equal(bad.status, 400);
     assert.match(bad.body.error, /no document Nope\.Nothing/);

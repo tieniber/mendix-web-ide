@@ -81,13 +81,14 @@ export async function openReview(o) {
   const side = { [baseSide.id]: baseSide, [headSide.id]: headSide };
   const mprPath = await findMpr(headSide, o.mpr).catch(async (e) => { if (o.mpr) throw e; return findMpr(baseSide).catch(() => { throw e; }); });
   // both models read at once; their units counted together
-  const count = { [baseSide.id]: [0, 0], [headSide.id]: [0, 0] };
-  const reading = (id) => (done, total) => {
-    count[id] = [done, total];
-    const [[d1, t1], [d2, t2]] = Object.values(count);
+  // (by position: both sides may be the same commit)
+  const count = [[0, 0], [0, 0]];
+  const reading = (i) => (done, total) => {
+    count[i] = [done, total];
+    const [[d1, t1], [d2, t2]] = count;
     progress({ step: 'model', done: d1 + d2, total: t1 && t2 ? t1 + t2 : 0 });
   };
-  const [mB, mH] = await Promise.all([loadModel(baseSide, mprPath, reading(baseSide.id)), loadModel(headSide, mprPath, reading(headSide.id))]);
+  const [mB, mH] = await Promise.all([loadModel(baseSide, mprPath, reading(0)), loadModel(headSide, mprPath, reading(1))]);
   const model = { [baseSide.id]: mB, [headSide.id]: mH };
   log(`read ${mB.units.size} + ${mH.units.size} units (Mendix ${mH.version || '?'}) in ${Date.now() - t0} ms`);
 

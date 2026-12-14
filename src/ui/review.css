@@ -221,6 +221,12 @@ text.t-v-del { fill: #d92d20 !important; text-decoration: line-through; }
 .mk.v-chg, .mk-pagechg.v-chg { outline: 2.5px solid #d97706; outline-offset: 1px; background-color: var(--chg-bg); }
 .mk.v-del { outline: 2px dashed #d92d20; outline-offset: 1px; background-color: var(--del-bg); opacity: .75; }
 .mk.v-del, .mk.v-del * { text-decoration: line-through; text-decoration-color: #d92d20; }
+/* Before: the old version as it was; what is about to go only outlined (not faded or struck through,
+   which reads as gone already: that is Changes) */
+.vis-stage[data-mode=before] .mk.v-del { background-color: transparent; opacity: 1; }
+.vis-stage[data-mode=before] :is(.mk.v-del, .mk.v-del *, .ev.v-del .ev-name, .ev.v-del .ev-cap) { text-decoration: none; color: inherit; }
+.vis-stage[data-mode=before] g.v-del { opacity: 1; }
+.vis-stage[data-mode=before] text.t-v-del { text-decoration: none; }
 .mk.has-chg { border-color: #f5c26b; }
 
 /* tap detail sheet */
