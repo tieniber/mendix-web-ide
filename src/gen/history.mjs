@@ -98,7 +98,11 @@ async function readHistory(o, opened) {
   // the document is looked up in the newest version: the files on disk (a document made since the
   // last commit has a history of one), else the head commit
   const reading = (done, total) => progress({ step: 'model', done, total });
-  let newest = await modelOf(withWorktree ? WORKTREE : headSha, reading).catch((e) => { if (withWorktree) return null; throw e; });
+  let newest = await modelOf(withWorktree ? WORKTREE : headSha, reading).catch((e) => {
+    if (!withWorktree) throw e;
+    log(`the app on disk could not be read (${e.message}): its history from the last commit`);
+    return null;
+  });
   if (!newest) newest = await modelOf(headSha, reading);
   let unit;
   try { unit = findDocument(newest, o.doc); } catch (e) {

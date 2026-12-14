@@ -179,3 +179,19 @@ test('the commits between the two versions are listed, newest first', async () =
     assert.equal(k.partial, undefined);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('the working tree reads at most 64 files at once (a large app ran out of file handles on Windows)', async () => {
+  const { worktreeSide } = await import('../src/gen/source.mjs');
+  const repo = clone('many');
+  const side = worktreeSide(repo);
+  const files = [...(await side.list(['mprcontents'])).values()];
+  const real = fs.promises.readFile;
+  let open = 0, most = 0;
+  fs.promises.readFile = async (...a) => { open++; most = Math.max(most, open); try { await new Promise((r) => setTimeout(r, 1)); return await real(...a); } finally { open--; } };
+  try {
+    // a model of thousands of units asks for every one at once
+    const all = await Promise.all(Array.from({ length: 200 }, (_, i) => (i % 2 ? side.readEntry(files[i % files.length]) : side.read('TestApp.mpr'))));
+    assert.ok(all.every((b) => b?.length > 0));
+  } finally { fs.promises.readFile = real; }
+  assert.ok(most > 1 && most <= 64, `at most 64 at once: ${most}`);
+});
