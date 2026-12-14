@@ -305,6 +305,17 @@ export async function previewHtml(doc, kind, { api, device = 'phone', rev = null
 <body><div class="pv-root profile-${esc(device)} role-user"><div class="mx-page ${esc(rootCls)}">${body}</div></div></body></html>`;
 }
 
+// The frame's height for its page: the whole page, so that it does not scroll inside the review's
+// own scrolling (two scrollbars, one in the other), and no taller than four screens (a page that
+// grows with its frame stops there, and scrolls inside). Measured at the device's own height.
+function pageHeight(iframe, h) {
+  const d = iframe.contentDocument?.documentElement;
+  if (!d) return h;
+  const full = Math.ceil(d.scrollHeight), cap = h * 4;
+  d.style.overflow = full <= cap ? 'hidden' : '';
+  return Math.min(cap, Math.max(h, full));
+}
+
 // The preview pane: device switch, a scaled iframe, click to select. onSelect(id) gets the $ID of
 // the widget clicked (the snippet call for anything inside a snippet; 'layout' for the layout's own).
 export function mountPreview(host, { getDoc, kind, api, onSelect, device = savedDevice() }) {
@@ -313,9 +324,9 @@ export function mountPreview(host, { getDoc, kind, api, onSelect, device = saved
       <span class="hint">Design view: the app's theme, placeholder data, every widget shown. Click a widget to select it; Cmd/Ctrl+click follows its link.</span></div>
     <div class="pv-stage"><div class="pv-frame"><iframe title="Page preview"></iframe></div></div></div>`;
   const stage = host.querySelector('.pv-stage'), frameBox = host.querySelector('.pv-frame'), iframe = host.querySelector('iframe');
-  let sel = null, cur = device;
+  let sel = null, cur = device, tall = null;
   const fit = () => {
-    const [w, h] = DEVICES[cur];
+    const [w, dh] = DEVICES[cur], h = tall || dh;
     const k = Math.min(1, (stage.clientWidth - 32) / w);
     iframe.style.width = w + 'px'; iframe.style.height = h + 'px';
     iframe.style.transform = `scale(${k})`;
@@ -332,8 +343,12 @@ export function mountPreview(host, { getDoc, kind, api, onSelect, device = saved
     fit();
     iframe.srcdoc = await previewHtml(getDoc(), kind, { api, device: cur });
   };
+  // on load from the device's height; later (images, fonts) only ever taller
+  const grow = (first) => { if (first) { tall = null; fit(); } tall = Math.max(tall || 0, pageHeight(iframe, DEVICES[cur][1])); fit(); };
   iframe.addEventListener('load', () => {
     const d = iframe.contentDocument;
+    grow(true);
+    setTimeout(() => grow(false), 400);
     let hov = null;
     d.addEventListener('mouseover', (e) => { const el = e.target.closest?.('[data-pv]'); if (hov) hov.classList.remove('pv-hover'); hov = el; el?.classList.add('pv-hover'); });
     d.addEventListener('click', (e) => {
@@ -368,8 +383,9 @@ export function widgetChanges(B, A) {
 function frameIn(box, device, onPick = null) {
   box.innerHTML = '<div class="pv-frame"><iframe title="Page preview"></iframe></div>';
   const frameBox = box.firstElementChild, iframe = box.querySelector('iframe');
+  let tall = null;
   const fit = () => {
-    const [w, h] = DEVICES[device()];
+    const [w, dh] = DEVICES[device()], h = tall || dh;
     const k = Math.min(1, Math.max(0.2, (box.clientWidth - 8) / w));
     iframe.style.width = w + 'px'; iframe.style.height = h + 'px';
     iframe.style.transform = `scale(${k})`;
@@ -392,8 +408,12 @@ function frameIn(box, device, onPick = null) {
     }
   };
   new ResizeObserver(() => { fit(); reveal(); }).observe(box);
+  // on load from the device's height; later (images, fonts) only ever taller
+  const grow = (first) => { if (first) { tall = null; fit(); } tall = Math.max(tall || 0, pageHeight(iframe, DEVICES[device()][1])); fit(); };
   iframe.addEventListener('load', () => {
     revealed = false;
+    grow(true);
+    setTimeout(() => grow(false), 400);
     iframe.contentDocument?.addEventListener('click', (e) => {
       e.preventDefault();
       const id = e.target.closest?.('[data-pv]')?.dataset.pv;
