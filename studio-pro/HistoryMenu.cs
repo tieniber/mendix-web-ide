@@ -8,7 +8,8 @@ using Mendix.StudioPro.ExtensionsAPI.UI.Services;
 
 namespace MxReview.StudioPro;
 
-/// <summary>"Show history" on a document in the App Explorer.</summary>
+/// <summary>"Show history" on a document in the App Explorer. Studio Pro offers it only on the documents
+/// its extensions API knows: not on JavaScript actions, whose history the Extensions menu opens.</summary>
 [Export(typeof(ContextMenuExtension<>))]
 [method: ImportingConstructor]
 public sealed class HistoryMenu(MxReviewServer server, IDockingWindowService docking, IMessageBoxService messages, ILogService log)
@@ -20,24 +21,41 @@ public sealed class HistoryMenu(MxReviewServer server, IDockingWindowService doc
     }
 }
 
-/// <summary>Extensions › MxReview: the history of the open document, and a review of the uncommitted changes.</summary>
+/// <summary>Extensions › MxReview: the history of the open document, a review of the uncommitted
+/// changes, and two versions of the app to compare.</summary>
 [Export(typeof(MenuExtension))]
-[method: ImportingConstructor]
-public sealed class MxReviewMenu(MxReviewServer server, IDockingWindowService docking, IMessageBoxService messages, ILogService log)
-    : MenuExtension
+public sealed class MxReviewMenu : MenuExtension
 {
-    bool subscribed;
+    readonly MxReviewServer server;
+    readonly IDockingWindowService docking;
+    readonly IMessageBoxService messages;
+    readonly ILogService log;
+    // the open document's name, as Studio Pro tells it even for a document its API does not know (a
+    // JavaScript action): its history is then looked up by that name
+    string? activeName;
+
+    [ImportingConstructor]
+    public MxReviewMenu(MxReviewServer server, IDockingWindowService docking, IMessageBoxService messages, ILogService log)
+    {
+        (this.server, this.docking, this.messages, this.log) = (server, docking, messages, log);
+        Subscribe<ExtensionUnloading>(server.Dispose);
+        Subscribe<ActiveDocumentChanged>(e => activeName = e.DocumentName);
+    }
 
     public override IEnumerable<MenuViewModel> GetMenus()
     {
-        if (!subscribed) { subscribed = true; Subscribe<ExtensionUnloading>(server.Dispose); }
         yield return new MenuViewModel("History of the open document", () =>
         {
             if (CurrentApp == null) return;
-            if (!docking.TryGetActiveEditor(CurrentApp, out var unit) || unit == null) { messages.ShowInformation("Open a document first: its history opens in a new tab."); return; }
-            Actions.ShowHistory(Actions.AppDir(CurrentApp), server, docking, messages, log, unit.Id.ToString(), (unit as IDocument)?.Name ?? "document", Actions.Theme(Configuration));
+            var theme = Actions.Theme(Configuration);
+            if (docking.TryGetActiveEditor(CurrentApp, out var unit) && unit != null)
+                Actions.ShowHistory(Actions.AppDir(CurrentApp), server, docking, messages, log, unit.Id.ToString(), (unit as IDocument)?.Name ?? "document", theme);
+            else if (!string.IsNullOrEmpty(activeName))
+                Actions.ShowHistory(Actions.AppDir(CurrentApp), server, docking, messages, log, activeName, activeName, theme);
+            else messages.ShowInformation("Open a document first: its history opens in a new tab.");
         });
         yield return new MenuViewModel("Review uncommitted changes", () => Actions.ReviewUncommitted(Actions.AppDir(CurrentApp), server, docking, messages, log, Actions.Theme(Configuration)));
+        yield return new MenuViewModel("Compare commits", () => Actions.CompareCommits(Actions.AppDir(CurrentApp), server, docking, messages, log, Actions.Theme(Configuration)));
     }
 }
 
@@ -48,26 +66,21 @@ static class Actions
     /// <summary>Studio Pro's light or dark mode, for MxReview's pages.</summary>
     public static string Theme(IConfiguration configuration) => configuration.Theme == ThemeSupport.Dark ? "dark" : "light";
 
-    public static async void ShowHistory(string? dir, MxReviewServer server, IDockingWindowService docking, IMessageBoxService messages, ILogService log, string unitId, string name, string theme)
-    {
-        if (dir == null) return;
-        try
-        {
-            var url = await server.OpenHistoryAsync(dir, unitId, theme);
-            docking.OpenTab(new MxReviewTab($"History: {name}", url));
-        }
-        catch (Exception e) { Report(messages, log, server, $"MxReview could not show the history of {name}", e); }
-    }
+    public static void ShowHistory(string? dir, MxReviewServer server, IDockingWindowService docking, IMessageBoxService messages, ILogService log, string doc, string name, string theme) =>
+        Open(dir, server, docking, messages, log, $"History: {name}", $"MxReview could not show the history of {name}", () => server.OpenHistoryAsync(dir!, doc, theme));
 
-    public static async void ReviewUncommitted(string? dir, MxReviewServer server, IDockingWindowService docking, IMessageBoxService messages, ILogService log, string theme)
+    public static void ReviewUncommitted(string? dir, MxReviewServer server, IDockingWindowService docking, IMessageBoxService messages, ILogService log, string theme) =>
+        Open(dir, server, docking, messages, log, "Uncommitted changes", "MxReview could not review the uncommitted changes", () => server.OpenUncommittedReviewAsync(dir!, theme));
+
+    public static void CompareCommits(string? dir, MxReviewServer server, IDockingWindowService docking, IMessageBoxService messages, ILogService log, string theme) =>
+        Open(dir, server, docking, messages, log, "Compare commits", "MxReview could not open", () => server.OpenPickerAsync(dir!, theme));
+
+    // the page's address comes at once (the server reads in the background, the page showing how far)
+    static async void Open(string? dir, MxReviewServer server, IDockingWindowService docking, IMessageBoxService messages, ILogService log, string title, string failed, Func<Task<string>> ask)
     {
         if (dir == null) return;
-        try
-        {
-            var url = await server.OpenUncommittedReviewAsync(dir, theme);
-            docking.OpenTab(new MxReviewTab("Uncommitted changes", url));
-        }
-        catch (Exception e) { Report(messages, log, server, "MxReview could not review the uncommitted changes", e); }
+        try { docking.OpenTab(new MxReviewTab(title, await ask())); }
+        catch (Exception e) { Report(messages, log, server, failed, e); }
     }
 
     static void Report(IMessageBoxService messages, ILogService log, MxReviewServer server, string what, Exception e)

@@ -12,9 +12,22 @@ var page = await new HttpClient().GetStringAsync(history);
 if (!page.Contains("Loading the history")) throw new Exception("not the history page");
 var again = await server.OpenHistoryAsync(app, doc);
 if (new Uri(again).Port != new Uri(history).Port) throw new Exception("a second mxreview was started");
+// the uncommitted changes open at once too: their page shows how far the reading has come
 var review = await server.OpenUncommittedReviewAsync(app, "dark");
 if (!review.EndsWith("/?theme=dark") || !(await new HttpClient().GetStringAsync(review)).Contains("mxr-theme")) throw new Exception("the theme is not passed on");
+var reviewAt = review[..review.IndexOf('?')];
+for (var i = 0; ; i++)
+{
+    var p = System.Text.Json.JsonDocument.Parse(await new HttpClient().GetStringAsync(reviewAt + "api/progress")).RootElement;
+    if (p.TryGetProperty("ready", out _)) break;
+    if (p.TryGetProperty("error", out var err) || i > 600) throw new Exception($"the review was not read: {p}");
+    await Task.Delay(200);
+}
 Console.WriteLine($"review: {review}");
+// Compare commits: the picker, on this app
+var picker = await server.OpenPickerAsync(app, "dark");
+if (!(await new HttpClient().GetStringAsync(picker)).Contains("pick two versions")) throw new Exception("not the picker");
+Console.WriteLine($"picker: {picker}");
 // a history opens at once: its page shows how far the reading has come, then any error
 var missing = await server.OpenHistoryAsync(app, "Nope.Nothing");
 for (var i = 0; ; i++)

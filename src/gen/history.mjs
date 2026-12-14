@@ -34,6 +34,12 @@ export function findDocument(model, name) {
   };
   const hit = pick(exact) || pick(docs.filter((u) => u.qn.toLowerCase() === want.toLowerCase()));
   if (hit) return hit;
+  // a name with no module (Studio Pro names the open document so): the one document of that name
+  if (!want.includes('.')) {
+    const named = docs.filter((u) => u.qn.split('.').pop() === want);
+    if (named.length === 1) return named[0];
+    if (named.length > 1) throw new Error(`more than one document is named ${want}: ${named.map((u) => u.qn).sort().slice(0, 8).join(', ')}`);
+  }
   const part = want.toLowerCase().split('.').pop();
   const near = part.length < 3 ? [] : docs.filter((u) => u.qn.toLowerCase().includes(part)).map((u) => u.qn).sort().slice(0, 8);
   throw new Error(`no document ${want} in the app${near.length ? `. Did you mean: ${near.join(', ')}` : ''}`);

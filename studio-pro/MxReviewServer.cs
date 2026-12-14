@@ -26,8 +26,12 @@ public sealed class MxReviewServer : IDisposable
     /// page's, instead of the computer's setting.</summary>
     public async Task<string> OpenHistoryAsync(string app, string doc, string? theme = null) => Themed(await AskAsync(app, "open/history", new Dictionary<string, object?> { ["doc"] = doc, ["background"] = true }).ConfigureAwait(false), theme);
 
-    /// <summary>The address of a review of the changes not committed yet.</summary>
-    public async Task<string> OpenUncommittedReviewAsync(string app, string? theme = null) => Themed(await AskAsync(app, "open/review", new Dictionary<string, object?> { ["base"] = "HEAD" }).ConfigureAwait(false), theme);
+    /// <summary>The address of a review of the changes not committed yet, answered at once: its page
+    /// shows how far the reading has come, and any error.</summary>
+    public async Task<string> OpenUncommittedReviewAsync(string app, string? theme = null) => Themed(await AskAsync(app, "open/review", new Dictionary<string, object?> { ["base"] = "HEAD", ["background"] = true }).ConfigureAwait(false), theme);
+
+    /// <summary>The address of the page that picks two versions of the app to compare.</summary>
+    public async Task<string> OpenPickerAsync(string app, string? theme = null) => Themed(await AskAsync(app, "open/picker", []).ConfigureAwait(false), theme);
 
     static string Themed(string url, string? theme) => theme == null ? url : $"{url}?theme={theme}";
 

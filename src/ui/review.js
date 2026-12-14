@@ -11,10 +11,18 @@ import { docBadge, countBadge, budgetNote, commitsHtml, setAsideHtml } from './s
 import { isSeen, setSeen, foldPref } from './prefs.js';
 import { loadData, makeApi } from './data.js';
 import { makeViews, defaultMode, viewFor } from './views.js';
+import { showProgress } from './progress.js';
 
 const DATA = await loadData();
 const api = makeApi(DATA);
 const $app = document.getElementById('app');
+// opened in the background (the Studio Pro extension): how far the reading has come, until it is read
+if (DATA.server?.progress) {
+  await showProgress($app, DATA.server.progress, {
+    title: 'Loading the review…', what: 'the changes',
+    steps: { start: ['Starting', [0, 3]], listing: ["Listing the model's files", [3, 40]], model: ['Reading the model', [40, 85]], changes: ['Finding what changed', [85, 88]], compare: ['Comparing the changed documents', [88, 100]] },
+  });
+}
 
 
 const svg = (d, size = 20) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;

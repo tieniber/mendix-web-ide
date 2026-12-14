@@ -10,12 +10,19 @@ import { docBadge, countBadge } from './summary.js';
 import { foldPref } from './prefs.js';
 import { loadData, makeApi } from './data.js';
 import { makeViews, defaultMode } from './views.js';
+import { showProgress } from './progress.js';
 
 const DATA = await loadData();
 const api = makeApi(DATA);
 const $app = document.getElementById('app');
 
-if (DATA.server?.progress) await showProgress(DATA.server.progress);
+// opened in the background (the Studio Pro extension): how far the reading has come, until it is read
+if (DATA.server?.progress) {
+  await showProgress($app, DATA.server.progress, {
+    title: 'Loading the history…', what: 'the history',
+    steps: { start: ['Starting', [0, 3]], listing: ["Listing the model's files", [3, 45]], model: ['Reading the model', [45, 90]], commits: ['Finding the commits that changed it', [90, 93]], versions: ['Reading each version', [93, 100]] },
+  });
+}
 const H = await api('/api/history');
 const views = makeViews({ api, mdl: () => !!H.mxcli });
 setLanguage(H.language);
@@ -203,33 +210,3 @@ if (DATA.server?.ping) {
 
 history.replaceState(null, '', '#' + encodeURIComponent(cur().rev));
 renderPage();
-
-// ---------------------------------------------------------------- while it is read
-// A history opened in the background (the Studio Pro extension): its page opens at once and shows
-// how far the server has come, until it is read (or the error that stopped it).
-async function showProgress(url) {
-  const steps = { start: 'Starting', listing: "Listing the model's files", model: 'Reading the model', commits: 'Finding the commits that changed it', versions: 'Reading each version' };
-  $app.innerHTML = `<div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div class="pg-l">Loading the history…</div><div class="pg-bar"><i></i></div><div class="pg-s small muted"></div></div>`;
-  const bar = $app.querySelector('.progress'), fill = bar.querySelector('i'), say = bar.querySelector('.pg-s');
-  // the whole, as spans of the steps; a step with no count (listing the files: seconds in a big
-  // working tree) creeps on toward its end
-  const span = { start: [0, 3], listing: [3, 45], model: [45, 90], commits: [90, 93], versions: [93, 100] };
-  let pct = 0;
-  for (;;) {
-    let p;
-    try { p = await (await fetch(url, { cache: 'no-store' })).json(); } catch { p = { error: 'MxReview is no longer running: start it again' }; }
-    if (p.ready) return;
-    if (p.error) {
-      $app.innerHTML = `<div class="empty">MxReview could not read the history: ${esc(p.error)}</div>`;
-      throw new Error(p.error);
-    }
-    const step = p.step === 'model' && !p.total ? 'listing' : p.step;
-    const [a, b] = span[step] || [0, 3];
-    const want = p.total ? a + (b - a) * Math.min(1, (p.done || 0) / p.total) : Math.max(a, pct + (b - pct) * 0.08);
-    pct = Math.max(pct, Math.min(b, want));
-    fill.style.width = pct.toFixed(1) + '%';
-    bar.setAttribute('aria-valuenow', String(Math.round(pct)));
-    say.textContent = (steps[step] || 'Working') + (p.total ? ` · ${p.done || 0} of ${p.total}` : '') + '…';
-    await new Promise((r) => setTimeout(r, 250));
-  }
-}
