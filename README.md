@@ -106,9 +106,10 @@ the newest n versions (default 200).
 ### In Studio Pro
 
 The Studio Pro extension puts **Show history (MxReview)** on a document's right-click menu, and
-**Review uncommitted changes** in the Extensions menu, each opening in a Studio Pro tab. It runs
-your `mxreview` (with `mxreview serve`, which a tool like this can use too: it prints a JSON line
-with its address and takes `POST open/history` and `open/review`). To install it, see
+**Review uncommitted changes** in the Extensions menu, each opening in a Studio Pro tab. It brings
+mxreview with it and runs it on the Node.js that comes with Studio Pro (10.24 or later), so there is
+nothing else to install (it runs `mxreview serve`, which a tool like this can use too: it prints a
+JSON line with its address and takes `POST open/history` and `open/review`). To install it, see
 [studio-pro/README.md](studio-pro/README.md).
 
 ## What it shows

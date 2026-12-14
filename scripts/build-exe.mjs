@@ -11,27 +11,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import * as esbuild from 'esbuild';
 import { ASSETS } from '../src/gen/assets.mjs';
+import { bundleScript } from './build-js.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const out = path.join(ROOT, 'build');
 const exe = path.join(out, process.platform === 'win32' ? 'mxreview.exe' : 'mxreview');
 const run = (cmd, args) => execFileSync(cmd, args, { stdio: 'inherit', cwd: ROOT });
 
-fs.rmSync(out, { recursive: true, force: true });
-fs.mkdirSync(out);
-for (const a of ASSETS) if (!fs.existsSync(path.join(ROOT, a))) throw new Error(`${a} is missing: run npm run build first`);
+// only this script's own files: build/ also holds the extension's (studio-pro/pack.sh)
+for (const f of [exe, 'mxreview.cjs', 'sea-prep.blob', 'sea-config.json']) fs.rmSync(path.resolve(out, f), { force: true });
+fs.mkdirSync(out, { recursive: true });
 
-// 1. one CommonJS script (a single executable runs CommonJS)
-await esbuild.build({
-  entryPoints: [path.join(ROOT, 'bin', 'mxreview.mjs')],
-  bundle: true, platform: 'node', format: 'cjs', target: 'node22', outfile: path.join(out, 'mxreview.cjs'),
-  // esbuild only bundles the UI when dist/ is missing; @parcel/watcher is sass's optional native watcher
-  external: ['esbuild', '@parcel/watcher'],
-  logOverride: { 'empty-import-meta': 'silent' },
-  minify: false, legalComments: 'inline',
-});
+// 1. one CommonJS script (scripts/build-js.mjs)
+await bundleScript(path.join(out, 'mxreview.cjs'));
 
 // 2. the preparation blob: the script and the assets
 const config = {

@@ -2,7 +2,8 @@
 # platform's Node with MxReview packed in, scripts/build-exe.mjs), each checked by reviewing the
 # test app, then attached to a GitHub release when a v* tag is pushed. Run by hand, or when the
 # build itself changes on main, it only builds (the executables are the run's artifacts).
-# The release also carries the Studio Pro extension (studio-pro/), which runs the executable.
+# The release also carries the Studio Pro extension (studio-pro/), which brings mxreview as a script
+# and runs it on Studio Pro's own Node.js.
 name: Release
 on:
   push:
@@ -56,8 +57,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: '22' }
       - uses: actions/setup-dotnet@v5
         with: { dotnet-version: '10.0.x' }
+      - run: npm ci --no-audit --no-fund
       - run: studio-pro/pack.sh
       - uses: actions/upload-artifact@v6
         with:

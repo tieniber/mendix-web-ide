@@ -1,9 +1,10 @@
 // dotnet run --project studio-pro/check -- <app folder> <document> : what the extension does on
 // "Show history" and "Review uncommitted changes", without Studio Pro. Exits 1 on any failure.
+// Without Studio Pro there is no Studio Pro Node: MXREVIEW_NODE names the node to run mxreview on.
 using MxReview.StudioPro;
 
 var (app, doc) = (args[0], args[1]);
-Console.WriteLine($"mxreview: {MxReviewLocator.Find() ?? "(not found)"}");
+Console.WriteLine($"mxreview: {MxReviewLocator.Find()?.ToString() ?? "(not found)"}");
 using var server = new MxReviewServer();
 var history = await server.OpenHistoryAsync(app, doc);
 Console.WriteLine($"history: {history}");

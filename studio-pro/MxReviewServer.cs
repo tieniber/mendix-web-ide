@@ -7,8 +7,8 @@ using System.Text.Json;
 namespace MxReview.StudioPro;
 
 /// <summary>
-/// The mxreview command, run as "mxreview serve" for the app open in Studio Pro: started on first use,
-/// kept while the app is open, asked for a review or a document's history, whose address it answers.
+/// The mxreview command (MxReviewLocator: the script the extension carries, on Studio Pro's Node), run
+/// as "mxreview serve" for the app open in Studio Pro: started on first use, kept while the app is open, asked for a review or a document's history, whose address it answers.
 /// It stops when its input closes: when Studio Pro unloads the extension, or ends.
 /// </summary>
 [Export(typeof(MxReviewServer))]
@@ -47,18 +47,16 @@ public sealed class MxReviewServer : IDisposable
         {
             if (process is { HasExited: false } && baseUrl != null && appDir == app) return baseUrl;
             Stop();
-            var exe = MxReviewLocator.Find() ?? throw new MxReviewNotFoundException();
+            var command = MxReviewLocator.Find() ?? throw new MxReviewNotFoundException();
             var start = new ProcessStartInfo
             {
+                FileName = command.FileName,
                 RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
                 UseShellExecute = false, CreateNoWindow = true, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
             };
-            // npm's mxreview on Windows is a .cmd: run by cmd.exe
-            if (OperatingSystem.IsWindows() && exe.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase)) { start.FileName = "cmd.exe"; start.ArgumentList.Add("/c"); start.ArgumentList.Add(exe); }
-            else start.FileName = exe;
-            foreach (var a in new[] { "serve", "-C", app }) start.ArgumentList.Add(a);
+            foreach (var a in command.Args.Concat(["serve", "-C", app])) start.ArgumentList.Add(a);
             lock (errors) errors.Clear();
-            var p = Process.Start(start) ?? throw new MxReviewException($"{exe} did not start");
+            var p = Process.Start(start) ?? throw new MxReviewException($"{command} did not start");
             p.ErrorDataReceived += (_, e) => { if (e.Data == null) return; lock (errors) { errors.AppendLine(e.Data); if (errors.Length > 8000) errors.Remove(0, errors.Length - 8000); } };
             p.BeginErrorReadLine();
             // its first line: { "mxreview": version, "url": address }
@@ -104,5 +102,6 @@ public sealed class MxReviewServer : IDisposable
 public class MxReviewException(string message) : Exception(message);
 
 public sealed class MxReviewNotFoundException() : MxReviewException(
-    "MxReview is not installed, or Studio Pro cannot find it. Download mxreview for your system from " +
-    "its releases page and put it on your PATH, or set the MXREVIEW_PATH environment variable to it, then restart Studio Pro.");
+    "MxReview cannot start: the extension runs its mxreview folder on the Node.js that comes with Studio Pro " +
+    "(Studio Pro 10.24 or later), and found one of them missing. Unzip the extension again, whole, or set the " +
+    "MXREVIEW_PATH environment variable to an mxreview executable, then restart Studio Pro.");

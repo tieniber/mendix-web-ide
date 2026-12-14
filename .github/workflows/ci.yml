@@ -32,9 +32,9 @@ jobs:
       - name: Build the extension zips
         run: studio-pro/pack.sh
       - name: Show history and review uncommitted changes, without Studio Pro
+        # the mxreview the zips carry (build/mxreview-js), on this node in place of Studio Pro's
         run: |
           git clone -q test/fixtures/testapp.bundle "$RUNNER_TEMP/app"
-          printf '#!/bin/sh\nexec node "%s/bin/mxreview.mjs" "$@"\n' "$GITHUB_WORKSPACE" > "$RUNNER_TEMP/mxreview" && chmod +x "$RUNNER_TEMP/mxreview"
-          MXREVIEW_PATH="$RUNNER_TEMP/mxreview" dotnet run --project studio-pro/check -- "$RUNNER_TEMP/app" MyFirstModule
+          MXREVIEW_NODE="$(command -v node)" dotnet run --project studio-pro/check -- "$RUNNER_TEMP/app" MyFirstModule
       - uses: actions/upload-artifact@v6
         with: { name: studio-pro-extension, path: build/mxreview-studio-pro-*.zip }
