@@ -182,3 +182,7 @@ runner free), re-run its failed job and its archive is added.
 
 `test/fixtures/testapp.bundle` is a git repository with a small Mendix 11 model and a `feature`
 branch, built by `test/fixtures/build-testapp.py` from the toolkit's captured fixture model.
+
+## License
+
+Apache License 2.0: see [LICENSE](LICENSE).
