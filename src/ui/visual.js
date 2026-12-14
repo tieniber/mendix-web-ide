@@ -11,6 +11,7 @@ import { canon } from './canon.js';
 import { pageDiff, propChanges } from './pagetree.js';
 import { savedDevice, saveDevice, deviceButtons } from './prefs.js';
 import { esc, OP_WORD } from './util.js';
+import { panZoom } from './panzoom.js';
 
 const clone = (x) => (x == null ? x : JSON.parse(JSON.stringify(x)));
 const pt = (s, d = [0, 0]) => (typeof s === 'string' && s.includes(';') ? s.split(';').map(Number) : d);
@@ -20,17 +21,20 @@ const GONE = 'gone-';
 
 // ---------------------------------------------------------------- shell: mode switch, zoom, legend
 
+// zoomable: true (a diagram: zoom buttons, and pan and pinch), 'gestures' (pan and pinch only)
 function shell({ modes, initial = 'changes', draw, counts, zoomable }) {
   const root = document.createElement('div');
   root.className = 'vis';
   root.innerHTML = `<div class="vis-bar"><div class="seg vis-seg" role="tablist"${modes.length < 2 ? ' hidden' : ''}>${['before', 'changes', 'after'].filter((m) => modes.includes(m)).map((m) => `<button role="tab" data-m="${m}">${m[0].toUpperCase() + m.slice(1)}</button>`).join('')}</div>
-    ${zoomable ? '<span class="vis-zoom"><button data-z="-" aria-label="Zoom out">−</button><button data-z="fit" aria-label="Fit">Fit</button><button data-z="+" aria-label="Zoom in">+</button></span>' : ''}</div>
+    ${zoomable === true ? '<span class="vis-zoom"><button data-z="-" aria-label="Zoom out">−</button><button data-z="fit" aria-label="Fit">Fit</button><button data-z="+" aria-label="Zoom in">+</button></span>' : ''}</div>
     <div class="vis-key">${counts}</div><div class="vis-stage"></div>`;
   const stage = root.querySelector('.vis-stage');
   let mode = initial, scale = null, sized = null;
+  // a diagram at its size times the scale; anything else (a page's structure) zoomed whole
   const apply = () => {
+    if (!sized) { if (stage.firstElementChild) stage.firstElementChild.style.zoom = scale === 1 ? '' : scale; return; }
     const svg = stage.querySelector('svg');
-    if (!svg || !sized) return;
+    if (!svg) return;
     svg.setAttribute('width', Math.round(sized.w * scale));
     svg.setAttribute('height', Math.round(sized.h * scale));
   };
@@ -41,8 +45,8 @@ function shell({ modes, initial = 'changes', draw, counts, zoomable }) {
     const r = draw(m);
     stage.replaceChildren(r.el);
     sized = r.size || null;
-    if (zoomable && sized) {
-      if (scale == null) scale = Math.max(fitScale(), Math.min(1, 0.55)); // readable; pan for the rest
+    if (zoomable) {
+      if (scale == null) scale = sized ? Math.max(fitScale(), Math.min(1, 0.55)) : 1; // readable; pan for the rest
       apply();
     }
     {
@@ -62,15 +66,10 @@ function shell({ modes, initial = 'changes', draw, counts, zoomable }) {
     scale = z === 'fit' ? fitScale() : Math.max(0.2, Math.min(2.5, scale * (z === '+' ? 1.25 : 0.8)));
     apply();
   });
-  // pinch to zoom
+  // drag to pan, pinch to zoom (panzoom.js)
   if (zoomable) {
-    const pts = new Map(); let d0 = 0, s0 = 1;
-    const dist = () => { const [a, b] = [...pts.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
-    stage.addEventListener('pointerdown', (e) => { pts.set(e.pointerId, e); if (pts.size === 2) { d0 = dist(); s0 = scale; } });
-    stage.addEventListener('pointermove', (e) => { if (!pts.has(e.pointerId)) return; pts.set(e.pointerId, e); if (pts.size === 2 && d0) { scale = Math.max(0.2, Math.min(2.5, s0 * dist() / d0)); apply(); } });
-    const up = (e) => { pts.delete(e.pointerId); if (pts.size < 2) d0 = 0; };
-    stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
-    stage.style.touchAction = 'pan-x pan-y';
+    stage.classList.add('pz');
+    panZoom(stage, { get: () => scale ?? 1, set: (s) => { scale = s; apply(); }, target: () => stage.querySelector('svg') || stage.firstElementChild });
   }
   queueMicrotask(() => show(mode));
   return root;
@@ -405,7 +404,7 @@ export function pageVisual(B, A, onTap) {
     return { el };
   };
   const root = shell({
-    modes: [B && 'before', B && A && 'changes', A && 'after'].filter(Boolean), initial: B && A ? 'changes' : A ? 'after' : 'before', zoomable: false,
+    modes: [B && 'before', B && A && 'changes', A && 'after'].filter(Boolean), initial: B && A ? 'changes' : A ? 'after' : 'before', zoomable: 'gestures',
     counts: countLine(counts) + (pageRows.length ? ' <span class="k-chg">page settings changed</span>' : ''), draw,
   });
   // Web / Tablet / Mobile, shared with the preview's switch
@@ -417,8 +416,9 @@ export function pageVisual(B, A, onTap) {
     const d = e.target.closest('[data-dev]')?.dataset.dev;
     if (!d || d === dev) return;
     dev = d; saveDevice(d); mark();
-    const stage = root.querySelector('.vis-stage');
-    stage.replaceChildren(draw(shown).el);
+    const stage = root.querySelector('.vis-stage'), el = draw(shown).el;
+    el.style.zoom = stage.firstElementChild?.style.zoom || ''; // as zoomed
+    stage.replaceChildren(el);
   });
   tapper(root, (key) => {
     const n = byKey.get(key);

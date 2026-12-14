@@ -15,6 +15,7 @@ import { DEVICES, savedDevice, saveDevice, deviceButtons } from './prefs.js';
 import { PAGE_KINDS } from './kinds.js';
 import { textOf } from './text.js';
 import { esc, short } from './util.js';
+import { panZoom } from './panzoom.js';
 
 
 let assetsP = null;
@@ -380,13 +381,14 @@ export function widgetChanges(B, A) {
   return { marks, counts: { added: counts['+'], changed: counts['~'], removed: counts['-'] } };
 }
 
-function frameIn(box, device, onPick = null) {
+// avail(): the width a frame has at zoom 1; zoom(): the zoom on top (panzoom.js); onLoad(iframe, frame)
+function frameIn(box, device, onPick = null, { avail = () => box.clientWidth, zoom = () => 1, onLoad = null } = {}) {
   box.innerHTML = '<div class="pv-frame"><iframe title="Page preview"></iframe></div>';
   const frameBox = box.firstElementChild, iframe = box.querySelector('iframe');
   let tall = null;
   const fit = () => {
     const [w, dh] = DEVICES[device()], h = tall || dh;
-    const k = Math.min(1, Math.max(0.2, (box.clientWidth - 8) / w));
+    const k = Math.min(1, Math.max(0.2, (avail() - 8) / w)) * zoom();
     iframe.style.width = w + 'px'; iframe.style.height = h + 'px';
     iframe.style.transform = `scale(${k})`;
     frameBox.style.width = w * k + 'px'; frameBox.style.height = h * k + 'px';
@@ -419,6 +421,7 @@ function frameIn(box, device, onPick = null) {
       const id = e.target.closest?.('[data-pv]')?.dataset.pv;
       if (onPick && id && id !== 'layout') onPick(id, new Set([...iframe.contentDocument.querySelectorAll('[data-pv]')].map((x) => x.dataset.pv)));
     }, true);
+    onLoad?.(iframe, frameBox);
     reveal();
   });
   return { iframe, fit };
@@ -440,7 +443,7 @@ const CMP_CSS = `
 .pv-cmp .pv-key .k-new { border-color: #16a34a; } .pv-cmp .pv-key .k-chg { border-color: #d97706; } .pv-cmp .pv-key .k-del { border-color: #dc2626; border-style: dashed; }
 .pv-cmp .hint { color: #6b7280; flex-basis: 100%; }
 .pv-cmp .pv-sides { display: flex; gap: 12px; flex: 1; min-height: 0; overflow: auto; padding: 8px; background: #f2f4f7; }
-.pv-cmp .pv-col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.pv-cmp .pv-col { flex: 1; min-width: min-content; display: flex; flex-direction: column; gap: 6px; }
 .pv-cmp .pv-t { font-weight: 600; font-size: 12px; color: #475467; }
 .pv-cmp .pv-box { min-width: 0; }
 .pv-cmp .pv-frame { margin: 0 auto; box-shadow: 0 4px 18px rgba(16, 24, 40, .18); border-radius: 6px; overflow: hidden; background: #fff; }
@@ -458,7 +461,15 @@ export function mountCompare(host, { before, after, kind, api, revBefore = null,
       ${layout === 'toggle' && before && after ? '<span class="pv-seg pv-side"><button data-side="before">Before</button><button data-side="after">After</button></span>' : ''}
       <span class="pv-key"><i class="k-new"></i>added <i class="k-chg"></i>changed <i class="k-del"></i>removed</span><span class="hint">${esc(sum)}. Placeholder data; every widget shown.</span></div>
     <div class="pv-sides">${layout === 'side' ? '<div class="pv-col"><div class="pv-t">Before</div><div class="pv-box" data-s="before"></div></div><div class="pv-col"><div class="pv-t">After</div><div class="pv-box" data-s="after"></div></div>' : '<div class="pv-col"><div class="pv-box" data-s="one"></div></div>'}</div></div>`;
-  const frames = [...host.querySelectorAll('.pv-box')].map((b) => ({ s: b.dataset.s, ...frameIn(b, () => cur, onPick && ((id, ids) => onPick(id, b.dataset.s === 'one' ? which : b.dataset.s, ids))) }));
+  // drag to pan, pinch to zoom (panzoom.js): both sides alike, on top of their fit
+  const sides = host.querySelector('.pv-sides');
+  let zoom = 1;
+  const avail = () => {
+    const cs = getComputedStyle(sides), n = host.querySelectorAll('.pv-box').length;
+    return (sides.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - (n - 1) * (parseFloat(cs.columnGap) || 0)) / n;
+  };
+  const pz = panZoom(sides, { get: () => zoom, set: (z) => { zoom = z; for (const f of frames) f.fit(); }, target: (el) => el || sides.querySelector('.pv-frame'), min: 0.5, max: 4 });
+  const frames = [...host.querySelectorAll('.pv-box')].map((b) => ({ s: b.dataset.s, ...frameIn(b, () => cur, onPick && ((id, ids) => onPick(id, b.dataset.s === 'one' ? which : b.dataset.s, ids)), { avail, zoom: () => zoom, onLoad: (iframe, frame) => pz.frame(iframe, frame) }) }));
   const draw = async () => {
     host.querySelectorAll('[data-dev]').forEach((b) => b.classList.toggle('on', b.dataset.dev === cur));
     host.querySelectorAll('[data-side]').forEach((b) => b.classList.toggle('on', b.dataset.side === which));
