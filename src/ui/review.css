@@ -120,6 +120,11 @@ pre.mdl { margin: 0; padding: 12px 14px; font: 12px/1.5 var(--mono); white-space
 .doc .tools { display: flex; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line2); }
 .plus { color: #067647; } .minus { color: #b42318; } .tilde { color: #b54708; }
 .loading { padding: 16px; color: var(--muted); font-size: 14px; }
+.progress { max-width: 420px; margin: 18vh auto 0; padding: 0 24px; }
+.progress .pg-l { font-size: 14px; margin-bottom: 8px; }
+.progress .pg-bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.progress .pg-bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .25s ease-out; }
+.progress .pg-s { margin-top: 8px; min-height: 1.4em; }
 
 /* tabs */
 #tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; display: flex; background: #fff; border-top: 1px solid var(--line); padding: 4px 4px calc(4px + var(--safe-b)); }

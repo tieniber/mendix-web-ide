@@ -150,7 +150,8 @@ async function showHistory(doc, g, o) {
 
 // mxreview serve: the local server for a program that drives it (the Studio Pro extension). It prints
 // one line of JSON with its address, then opens reviews and histories when asked:
-//   POST <url>open/history  { doc, at?, max? }          → { url } or { error }
+//   POST <url>open/history  { doc, at?, max?, background? } → { url } or { error } (background: the
+//                           address at once, its page showing the progress and any error)
 //   POST <url>open/review   { base?, head? }  (no head: the uncommitted changes) → { url } or { error }
 // It runs until its input closes (the program that started it ended) or it is stopped.
 async function serve(g, o) {

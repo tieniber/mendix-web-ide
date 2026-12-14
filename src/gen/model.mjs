@@ -59,7 +59,10 @@ export async function mendixVersion(side, mprPath) {
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 }
 
-export async function loadModel(side, mprPath) {
+// progress (optional): called as the units are read, with how many are done and how many there are
+// (first with none of either, while the files are listed)
+export async function loadModel(side, mprPath, progress) {
+  progress?.(0, 0);
   const dir = path.posix.dirname(mprPath);
   const contents = (dir === '.' ? '' : dir + '/') + 'mprcontents';
   // the Unit table: written to a temp file, since node:sqlite opens files only
@@ -90,9 +93,13 @@ export async function loadModel(side, mprPath) {
     const p = `${contents}/${id.slice(0, 2)}/${id.slice(2, 4)}/${id}.mxunit`;
     units.set(id, { id, container: r.ContainerID ? uuidFromLE(Buffer.from(r.ContainerID)) : null, containment: r.ContainmentName, path: p, entry: blobs.get(p) || null });
   }
+  const total = [...units.values()].filter((u) => u.entry).length;
+  let done = 0;
+  if (total) progress?.(0, total);
   await Promise.all([...units.values()].map(async (u) => {
     if (!u.entry) return;
     const b = await side.readEntry(u.entry);
+    if (++done % 50 === 0 || done === total) progress?.(done, total);
     try { Object.assign(u, topStrings(b)); } catch { u.$Type = '?'; }
     u.type = u.$Type; delete u.$Type;
     u.name = u.Name ?? null; delete u.Name;

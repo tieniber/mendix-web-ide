@@ -13,8 +13,15 @@ var again = await server.OpenHistoryAsync(app, doc);
 if (new Uri(again).Port != new Uri(history).Port) throw new Exception("a second mxreview was started");
 var review = await server.OpenUncommittedReviewAsync(app);
 Console.WriteLine($"review: {review}");
-try { await server.OpenHistoryAsync(app, "Nope.Nothing"); throw new Exception("no error for a missing document"); }
-catch (MxReviewException e) when (e.Message.Contains("no document")) { Console.WriteLine($"missing: {e.Message}"); }
+// a history opens at once: its page shows how far the reading has come, then any error
+var missing = await server.OpenHistoryAsync(app, "Nope.Nothing");
+for (var i = 0; ; i++)
+{
+    var p = System.Text.Json.JsonDocument.Parse(await new HttpClient().GetStringAsync(missing + "api/progress")).RootElement;
+    if (p.TryGetProperty("error", out var err) && err.GetString()!.Contains("no document")) { Console.WriteLine($"missing: {err.GetString()}"); break; }
+    if (p.TryGetProperty("ready", out _) || i > 600) throw new Exception("no error for a missing document");
+    await Task.Delay(200);
+}
 server.Dispose();
 try { await new HttpClient().GetStringAsync(history); throw new Exception("mxreview still running"); }
 catch (HttpRequestException) { Console.WriteLine("stopped: ok"); }

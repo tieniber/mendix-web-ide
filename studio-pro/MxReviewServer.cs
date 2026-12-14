@@ -21,8 +21,9 @@ public sealed class MxReviewServer : IDisposable
     Process? process;
     string? baseUrl, appDir;
 
-    /// <summary>The address of a document's history (doc: its unit id or qualified name).</summary>
-    public Task<string> OpenHistoryAsync(string app, string doc) => AskAsync(app, "open/history", new Dictionary<string, object?> { ["doc"] = doc });
+    /// <summary>The address of a document's history (doc: its unit id or qualified name), answered at
+    /// once: its page shows how far the reading has come, and any error.</summary>
+    public Task<string> OpenHistoryAsync(string app, string doc) => AskAsync(app, "open/history", new Dictionary<string, object?> { ["doc"] = doc, ["background"] = true });
 
     /// <summary>The address of a review of the changes not committed yet.</summary>
     public Task<string> OpenUncommittedReviewAsync(string app) => AskAsync(app, "open/review", new Dictionary<string, object?> { ["base"] = "HEAD" });

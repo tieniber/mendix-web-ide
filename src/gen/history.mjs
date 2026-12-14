@@ -60,7 +60,10 @@ async function findDeleted(repo, head, contents, name, reader, modelBefore) {
 }
 
 // o: { repo, doc (a name findDocument knows), head (default HEAD), worktree (default true: uncommitted
-//      changes are the newest version), mpr, mxcli, theme, max, log }
+//      changes are the newest version), mpr, mxcli, theme, max, log, progress }
+// progress (optional): called with { step, done, total } as the history is read, step being
+//   'model' (the units of the newest version read; no total yet while its files are listed),
+//   'commits' or 'versions' (each one read)
 export async function openHistory(o) {
   const opened = [];
   try { return await readHistory(o, opened); } catch (e) { for (const c of opened) c(); throw e; }
@@ -68,6 +71,7 @@ export async function openHistory(o) {
 
 async function readHistory(o, opened) {
   const log = o.log || (() => {});
+  const progress = o.progress || (() => {});
   const repo = path.resolve(o.repo || '.');
   const t0 = Date.now();
   const headSha = await resolveCommit(repo, o.head || 'HEAD');
@@ -80,15 +84,16 @@ async function readHistory(o, opened) {
   };
   const headSide = sideOf(headSha);
   const mprPath = await findMpr(headSide, o.mpr);
-  const modelOf = (rev) => {
-    if (!models.has(rev)) models.set(rev, loadModel(sideOf(rev), mprPath));
+  const modelOf = (rev, onUnits) => {
+    if (!models.has(rev)) models.set(rev, loadModel(sideOf(rev), mprPath, onUnits));
     return models.get(rev);
   };
   const withWorktree = o.worktree !== false && !o.head;
   // the document is looked up in the newest version: the files on disk (a document made since the
   // last commit has a history of one), else the head commit
-  let newest = await modelOf(withWorktree ? WORKTREE : headSha).catch((e) => { if (withWorktree) return null; throw e; });
-  if (!newest) newest = await modelOf(headSha);
+  const reading = (done, total) => progress({ step: 'model', done, total });
+  let newest = await modelOf(withWorktree ? WORKTREE : headSha, reading).catch((e) => { if (withWorktree) return null; throw e; });
+  if (!newest) newest = await modelOf(headSha, reading);
   let unit;
   try { unit = findDocument(newest, o.doc); } catch (e) {
     unit = await findDeleted(repo, headSha, newest.contents, o.doc, reader, async (sha) => modelOf((await git(repo, ['rev-parse', `${sha}^`])).trim()));
@@ -97,6 +102,7 @@ async function readHistory(o, opened) {
   }
 
   // ---- the commits that changed its file, newest first, with what each did to it
+  progress({ step: 'commits' });
   const max = o.max || HISTORY_MAX;
   const out = await git(repo, ['log', `--max-count=${max + 1}`, '--format=%x1e%H%x1f%an%x1f%aI%x1f%P%x1f%s%x1f%b%x1f', '--raw', '--no-abbrev', '--no-renames', headSha, '--', unit.path]);
   let list = out.split('\x1e').filter((r) => r.trim()).map((r) => {
@@ -118,7 +124,8 @@ async function readHistory(o, opened) {
 
   // ---- each version's name (a rename shows) and whether it changed the content at all
   let prev = null;
-  for (const v of list) {
+  for (const [i, v] of list.entries()) {
+    progress({ step: 'versions', done: i, total: list.length });
     if (!v.blob) { v.deleted = true; prev = null; continue; }
     const buf = v.worktree ? await sideOf(WORKTREE).read(unit.path) : await reader.read(v.blob);
     try { v.name = topStrings(buf).Name ?? null; } catch { /* unreadable */ }

@@ -108,6 +108,24 @@ test('mxreview serve: a program asks for a history or a review and gets its addr
     const bad = await ask('history', { doc: 'Nope.Nothing' });
     assert.equal(bad.status, 400);
     assert.match(bad.body.error, /no document Nope\.Nothing/);
+    // in the background: the address at once, its progress, then the history (or the error)
+    const progressOf = async (url) => {
+      for (;;) {
+        const p = await (await fetch(url + 'api/progress')).json();
+        if (p.ready || p.error) return p;
+        assert.ok(['start', 'model', 'commits', 'versions'].includes(p.step), `a known step: ${p.step}`);
+        await new Promise((r) => setTimeout(r, 20));
+      }
+    };
+    const bg = await ask('history', { doc: 'MyFirstModule.MyFirstLogic', at: 'feature', background: true });
+    assert.match(bg.body.url, /\/h\/[0-9a-f]+\/$/);
+    assert.match(await (await fetch(bg.body.url)).text(), /"progress":"api\/progress"/, 'the page is told to show the progress');
+    assert.deepEqual(await progressOf(bg.body.url), { ready: true });
+    assert.equal((await (await fetch(bg.body.url + 'api/history')).json()).versions.length, 2);
+    const bgBad = await ask('history', { doc: 'Nope.Nothing', background: true });
+    assert.equal(bgBad.status, 200);
+    assert.match((await progressOf(bgBad.body.url)).error, /no document Nope\.Nothing/);
+    assert.equal((await fetch(bgBad.body.url + 'api/history')).status, 400);
     // a web page cannot ask
     assert.equal((await ask('history', { doc: 'MyFirstModule' }, { Origin: 'http://example.com' })).status, 403);
   } finally { srv.close(); }

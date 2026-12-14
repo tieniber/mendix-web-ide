@@ -56,7 +56,7 @@ export async function startServer(opts) {
     if (route.startsWith('open/') && post) {
       const body = await readJson(req);
       try {
-        if (route === 'open/history') return json(res, { url: await openHistoryUrl({ doc: body.doc, head: body.at || undefined, max: Number(body.max) || undefined }) });
+        if (route === 'open/history') return json(res, { url: await openHistoryUrl({ doc: body.doc, head: body.at || undefined, max: Number(body.max) || undefined }, { background: body.background === true }) });
         if (route === 'open/review') {
           const worktree = body.head === undefined || body.head === WORKTREE;
           return json(res, { url: await openReviewUrl({ base: body.base || 'HEAD', ...(worktree ? { worktree: true } : { head: body.head }), baseRef: body.base || 'HEAD', headRef: worktree ? undefined : body.head }) });
@@ -132,10 +132,13 @@ export async function startServer(opts) {
       const entry = state.histories.get(h[1]);
       if (!entry) return send(res, 404, 'This history is closed: run mxreview history again.', 'text/plain');
       if (h[2] === '') {
-        const server = { ping: '../../ping' };
-        return send(res, 200, await reviewPage(`${entry.h.history.doc.qn} · history`, `<script type="application/json" id="mxr-server">${inlineScript(JSON.stringify(server))}</script>`, { script: 'dist/history.js', loading: 'Loading the history…' }), 'text/html');
+        const server = { ping: '../../ping', progress: entry.h ? null : 'api/progress' };
+        return send(res, 200, await reviewPage(`${entry.h?.history.doc.qn || entry.doc} · history`, `<script type="application/json" id="mxr-server">${inlineScript(JSON.stringify(server))}</script>`, { script: 'dist/history.js', loading: 'Loading the history…' }), 'text/html');
       }
+      // how far the reading of a history opened in the background has come
+      if (h[2] === 'api/progress') return json(res, entry.h ? { ready: true } : entry.error ? { error: entry.error } : { ...entry.progress });
       if (h[2].startsWith('api/')) {
+        if (!entry.h) { try { await entry.pending; } catch (e) { return send(res, 400, e.message, 'text/plain'); } }
         const v = await entry.h.answer('/' + h[2] + u.search);
         return v === undefined ? send(res, 404, 'not in this history', 'text/plain') : json(res, v);
       }
@@ -153,7 +156,7 @@ export async function startServer(opts) {
   }
   function close() {
     for (const e of state.reviews.values()) e.r.close();
-    for (const e of state.histories.values()) e.h.close();
+    for (const e of state.histories.values()) e.h?.close();
     server.close();
     server.closeAllConnections?.();
     opts.onClose?.();
@@ -165,13 +168,20 @@ export async function startServer(opts) {
     const e = await addReview({ repo: state.repo, ...spec });
     return `${origin}${prefix}r/${e.id}/`;
   }
-  // a document's history (spec: openHistory's options): its address
-  async function openHistoryUrl(spec) {
+  // a document's history (spec: openHistory's options): its address, once it is read; with
+  // background, at once, its page showing how far the reading has come (and any error)
+  async function openHistoryUrl(spec, { background = false } = {}) {
     if (!state.repo) throw new Error('no app chosen yet');
     if (!spec.doc) throw new Error('name the document');
     const id = crypto.randomBytes(6).toString('hex');
-    state.histories.set(id, { id, h: await openHistory({ ...opts.reviewOptions, repo: state.repo, ...spec, log }) });
-    while (state.histories.size > KEEP_REVIEWS) { const [k, v] = state.histories.entries().next().value; v.h.close(); state.histories.delete(k); }
+    const entry = { id, doc: spec.doc, h: null, progress: { step: 'start' }, error: null };
+    state.histories.set(id, entry);
+    entry.pending = openHistory({ ...opts.reviewOptions, repo: state.repo, ...spec, log, progress: (p) => { entry.progress = p; } }).then(
+      (h) => { if (state.histories.get(id) === entry) entry.h = h; else h.close(); return h; },
+      (e) => { entry.error = e.message; throw e; });
+    if (background) entry.pending.catch(() => { /* shown on its page */ });
+    else await entry.pending.catch((e) => { state.histories.delete(id); throw e; });
+    while (state.histories.size > KEEP_REVIEWS) { const [k, v] = state.histories.entries().next().value; v.h?.close(); state.histories.delete(k); }
     return `${origin}${prefix}h/${id}/`;
   }
 
