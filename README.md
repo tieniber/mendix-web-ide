@@ -173,7 +173,7 @@ To release a version: set `version` in `package.json` (the only place it is kept
 --version` reads it), push that to `main`, then tag the commit and push the tag:
 
 ```bash
-git tag -a v0.5.0 -m "MxReview 0.5.0" && git push origin v0.5.0
+git tag -a v0.6.0 -m "MxReview 0.6.0" && git push origin v0.6.0
 ```
 
 The release appears with the platforms that built; if one did not (GitHub sometimes has no macOS
