@@ -7,7 +7,8 @@ cd "$(dirname "$0")"
 out="${1:-../build}"
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
-dotnet build MxReview.StudioPro.csproj -c Release -v q -nologo
+version=$(node -p "require('../package.json').version")
+dotnet build MxReview.StudioPro.csproj -c Release -v q -nologo -p:Version="$version"
 for pair in "net8.0 10.18-11.6" "net10.0 11.7"; do
   set -- $pair
   stage="$(mktemp -d)"
