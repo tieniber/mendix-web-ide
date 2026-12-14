@@ -36,9 +36,22 @@ export function commitSide(repo, sha, reader = new BlobReader(repo)) {
   };
 }
 
+// At most n at a time: reading a model asks for every unit file at once, and a large app has tens of
+// thousands (on Windows, all of them open at once ran out of file handles: EMFILE).
+export function limiter(n) {
+  let running = 0;
+  const waiting = [];
+  const next = () => { if (running < n && waiting.length) { running++; waiting.shift()(); } };
+  return (job) => new Promise((resolve, reject) => {
+    waiting.push(() => job().then(resolve, reject).finally(() => { running--; next(); }));
+    next();
+  });
+}
+
 // The files on disk. Lists what git would: tracked files that still exist, and untracked files
 // that are not ignored (a document Studio Pro just created is an untracked .mxunit).
 export function worktreeSide(repo) {
+  const limit = limiter(64);
   const abs = (p) => {
     const f = path.resolve(repo, p);
     if (f !== repo && !f.startsWith(repo + path.sep)) throw new Error(`${p} is outside the repository`);
@@ -59,8 +72,8 @@ export function worktreeSide(repo) {
       }
       return m;
     },
-    async read(p) { try { return await fs.promises.readFile(abs(p)); } catch { return null; } },
-    readEntry: (e) => fs.promises.readFile(e.file),
+    async read(p) { try { return await limit(() => fs.promises.readFile(abs(p))); } catch { return null; } },
+    readEntry: (e) => limit(() => fs.promises.readFile(e.file)),
     async blobId(p) { return (await git(repo, ['hash-object', '--', p]).catch(() => '')).trim() || null; },
     async export(pathspecs, dir) {
       const files = await this.list(pathspecs);

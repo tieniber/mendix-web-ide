@@ -8,37 +8,39 @@ A Studio Pro extension that opens MxReview in a Studio Pro tab:
   the editor.
 - **Extensions ▸ MxReview ▸ Review uncommitted changes**: your changes since the last commit.
 
-The extension is small (about 25 KB). It runs the `mxreview` command you already have
-(`mxreview serve`, one per app, stopped with Studio Pro) and shows its pages. It needs an app
-in Git with MPR v2, that is Studio Pro 10.18 or later. The tabs are light or dark as Studio Pro is.
+The extension brings mxreview with it (`MxReview/mxreview/`, about 1 MB zipped) and runs it on the
+Node.js that comes with Studio Pro, in `<install>/modeler/tools/node/<platform>/`: there is nothing
+else to install. It runs `mxreview serve`, one per app, stopped with Studio Pro, and shows its
+pages. It needs Studio Pro 10.24 or later (the first with Node.js 22, which mxreview needs; 10.18 to
+10.23 have Node.js 20), an app in Git with MPR v2, and git on the `PATH`. The tabs are light or dark
+as Studio Pro is.
 
 ## Install
 
-1. Install `mxreview` (see the main README) so that it is on your `PATH`, or set the
-   `MXREVIEW_PATH` environment variable to the executable. Otherwise the extension also looks in
-   the usual places: `%LOCALAPPDATA%\Programs\mxreview` on Windows; `/opt/homebrew/bin`,
-   `/usr/local/bin`, `~/.local/bin`, `~/bin` and `~/mxreview` on macOS and Linux.
-2. From the release, take the zip for your Studio Pro:
-   - `mxreview-studio-pro-10.18-11.6.zip` for Studio Pro 10.18 to 11.6
+1. From the release, take the zip for your Studio Pro:
+   - `mxreview-studio-pro-10.24-11.6.zip` for Studio Pro 10.24 to 11.6
    - `mxreview-studio-pro-11.7.zip` for Studio Pro 11.7 and later
-3. Unzip it into the app's `extensions` folder, so that you have
-   `<app>/extensions/MxReview/MxReview.StudioPro.dll` and `manifest.json`.
-4. Start Studio Pro with `--enable-extension-development` (extensions that are not from the
+2. Unzip it into the app's `extensions` folder, so that you have
+   `<app>/extensions/MxReview/MxReview.StudioPro.dll`, `manifest.json` and the `mxreview` folder.
+3. Start Studio Pro with `--enable-extension-development` (extensions that are not from the
    Marketplace load only then), and open the app.
 
-If `mxreview` is not found or fails, the extension says so in a message box, with what mxreview
-printed.
+To use another mxreview instead, set the `MXREVIEW_PATH` environment variable to it (an executable
+from the release, say). If the extension has no `mxreview` folder or Studio Pro no Node.js, it uses
+an `mxreview` on your `PATH` or in the usual install folders. If mxreview cannot start or fails, the
+extension says so in a message box, with what mxreview printed.
 
 ## Build
 
 ```bash
-studio-pro/pack.sh        # both zips, into build/ (needs the .NET 10 SDK)
+studio-pro/pack.sh        # both zips, into build/ (needs npm ci done, and the .NET 10 SDK)
 ```
 
-`check/` does what the menu items do, without Studio Pro, against an app folder:
+`check/` does what the menu items do, without Studio Pro, against an app folder. It runs the
+mxreview that pack.sh built (`build/mxreview-js`) on the node `MXREVIEW_NODE` names:
 
 ```bash
-MXREVIEW_PATH=/path/to/mxreview dotnet run --project studio-pro/check -- <app folder> <document>
+MXREVIEW_NODE="$(command -v node)" dotnet run --project studio-pro/check -- <app folder> <document>
 ```
 
 CI runs it on the test app (needs the .NET 8 runtime too).

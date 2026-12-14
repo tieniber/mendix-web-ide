@@ -105,6 +105,9 @@ test('mxreview serve: a program asks for a history or a review and gets its addr
     assert.equal((await (await fetch(h.body.url + 'api/history')).json()).versions.length, 2);
     const r = await ask('review', { base: 'main', head: 'feature' });
     assert.match(r.body.url, /\/r\/[0-9a-f]+\/$/);
+    // both sides the same commit (the merge base of feature and main is main): nothing changed
+    const same = await ask('review', { base: 'feature', head: 'main' });
+    assert.equal((await (await fetch(same.body.url + 'api/review')).json()).docs.length, 0);
     const bad = await ask('history', { doc: 'Nope.Nothing' });
     assert.equal(bad.status, 400);
     assert.match(bad.body.error, /no document Nope\.Nothing/);
@@ -113,7 +116,7 @@ test('mxreview serve: a program asks for a history or a review and gets its addr
       for (;;) {
         const p = await (await fetch(url + 'api/progress')).json();
         if (p.ready || p.error) return p;
-        assert.ok(['start', 'model', 'commits', 'versions'].includes(p.step), `a known step: ${p.step}`);
+        assert.ok(['start', 'model', 'commits', 'versions', 'changes', 'compare'].includes(p.step), `a known step: ${p.step}`);
         await new Promise((r) => setTimeout(r, 20));
       }
     };
@@ -126,6 +129,21 @@ test('mxreview serve: a program asks for a history or a review and gets its addr
     assert.equal(bgBad.status, 200);
     assert.match((await progressOf(bgBad.body.url)).error, /no document Nope\.Nothing/);
     assert.equal((await fetch(bgBad.body.url + 'api/history')).status, 400);
+    // by its name alone, as Studio Pro names the open document (a JavaScript action)
+    const named = await ask('history', { doc: 'MyFirstLogic', at: 'feature' });
+    assert.equal((await (await fetch(named.body.url + 'api/history')).json()).doc.qn, 'MyFirstModule.MyFirstLogic');
+    // the uncommitted changes, in the background: the address at once, its progress, then the review
+    const rbg = await ask('review', { base: 'HEAD', background: true });
+    assert.match(rbg.body.url, /\/r\/[0-9a-f]+\/$/);
+    assert.match(await (await fetch(rbg.body.url)).text(), /"progress":"api\/progress"/, 'the page is told to show the progress');
+    assert.deepEqual(await progressOf(rbg.body.url), { ready: true });
+    assert.equal((await (await fetch(rbg.body.url + 'api/review')).json()).worktree, true);
+    assert.doesNotMatch(await (await fetch(rbg.body.url)).text(), /"progress":"api\/progress"/, 'once read, no progress');
+    const rbgBad = await ask('review', { base: 'nope', background: true });
+    assert.ok((await progressOf(rbgBad.body.url)).error);
+    assert.equal((await fetch(rbgBad.body.url + 'api/review')).status, 400);
+    // the picker, on this app
+    assert.equal((await ask('picker', {})).body.url, srv.url);
     // a web page cannot ask
     assert.equal((await ask('history', { doc: 'MyFirstModule' }, { Origin: 'http://example.com' })).status, 403);
   } finally { srv.close(); }

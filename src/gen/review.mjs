@@ -67,8 +67,12 @@ export async function commitLog(repo, base, head) {
   return { list: list.slice(0, COMMIT_MAX), more: list.length > COMMIT_MAX || undefined, partial: shallow || undefined };
 }
 
+// o.progress (optional): called with { step, done, total } as the review is read, step being 'model'
+// (the units of both versions read; no total yet while their files are listed), 'changes', then
+// 'compare' (each changed document compared, for re-saves)
 export async function openReview(o) {
   const log = o.log || (() => {});
+  const progress = o.progress || (() => {});
   const repo = path.resolve(o.repo || '.');
   const t0 = Date.now();
   const { base: baseSha, head: headSha } = await resolveSides(repo, o);
@@ -76,11 +80,20 @@ export async function openReview(o) {
   const headSide = o.worktree ? worktreeSide(repo) : commitSide(repo, headSha);
   const side = { [baseSide.id]: baseSide, [headSide.id]: headSide };
   const mprPath = await findMpr(headSide, o.mpr).catch(async (e) => { if (o.mpr) throw e; return findMpr(baseSide).catch(() => { throw e; }); });
-  const [mB, mH] = await Promise.all([loadModel(baseSide, mprPath), loadModel(headSide, mprPath)]);
+  // both models read at once; their units counted together
+  // (by position: both sides may be the same commit)
+  const count = [[0, 0], [0, 0]];
+  const reading = (i) => (done, total) => {
+    count[i] = [done, total];
+    const [[d1, t1], [d2, t2]] = count;
+    progress({ step: 'model', done: d1 + d2, total: t1 && t2 ? t1 + t2 : 0 });
+  };
+  const [mB, mH] = await Promise.all([loadModel(baseSide, mprPath, reading(0)), loadModel(headSide, mprPath, reading(1))]);
   const model = { [baseSide.id]: mB, [headSide.id]: mH };
   log(`read ${mB.units.size} + ${mH.units.size} units (Mendix ${mH.version || '?'}) in ${Date.now() - t0} ms`);
 
   // ---- what changed
+  progress({ step: 'changes' });
   const docs = [], files = [];
   for (const c of await changedFiles(repo, baseSide, headSide)) {
     const { path: rel, status: st, blob } = c;
@@ -121,6 +134,7 @@ export async function openReview(o) {
   if (!o.showResaved) {
     for (let i = docs.length - 1; i >= 0; i--) {
       const d = docs[i];
+      progress({ step: 'compare', done: docs.length - 1 - i, total: docs.length });
       if (d.status !== 'M') continue;
       const same = await Promise.all([docAt(baseSide.id, d.path), docAt(headSide.id, d.path)]).then(([a, b]) => canon(a) === canon(b)).catch(() => false);
       if (same) { resaved.unshift(d); docs.splice(i, 1); decoded.delete(`${baseSide.id}:${d.path}`); decoded.delete(`${headSide.id}:${d.path}`); }

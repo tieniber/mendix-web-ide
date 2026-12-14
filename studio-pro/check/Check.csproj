@@ -10,5 +10,7 @@
   <ItemGroup>
     <Compile Include="../MxReviewServer.cs;../MxReviewLocator.cs" />
     <PackageReference Include="System.ComponentModel.Composition" Version="8.0.0" />
+    <!-- mxreview as the extension carries it (studio-pro/pack.sh, or node scripts/build-js.mjs), beside the program -->
+    <None Include="../../build/mxreview-js/**" LinkBase="mxreview" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

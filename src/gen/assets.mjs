@@ -1,4 +1,4 @@
-// The UI files the pages embed: read from the source tree, or from the executable itself when
+// The UI files the pages embed: read from the source tree (or beside the bundled script), or from the executable itself when
 // MxReview runs as a single executable (scripts/build-exe.mjs packs them in as SEA assets).
 import fs from 'node:fs';
 import path from 'node:path';
@@ -7,8 +7,11 @@ import { esc } from '../ui/util.js';
 
 const sea = process.getBuiltinModule?.('node:sea');
 const inSea = !!sea?.isSea?.();
-// import.meta.url is not there in the bundled executable, where nothing is read from disk
-const ROOT = inSea ? null : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+// import.meta.url is not there once bundled (scripts/build-js.mjs): in the single executable nothing
+// is read from disk; the bundled script, as the Studio Pro extension carries it, has the files beside it
+const ROOT = inSea ? null
+  : typeof import.meta.url === 'string' ? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
+  : __dirname; // eslint-disable-line no-undef -- CommonJS, in the bundle
 
 export const ASSETS = ['src/ui/review.css', 'src/ui/static.css', 'src/ui/picker.css', 'src/ui/dark.css', 'src/ui/theme.js', 'dist/ui.js', 'dist/picker.js', 'dist/history.js'];
 

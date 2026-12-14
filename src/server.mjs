@@ -31,12 +31,18 @@ export async function startServer(opts) {
   const origin = `http://127.0.0.1:${port}`;
   const hosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
 
-  // A review: opened once (the working tree: again on Refresh), kept while it may be looked at.
-  async function addReview(spec) {
+  // A review: opened once (the working tree: again on Refresh), kept while it may be looked at. With
+  // background, answered at once: its page shows how far the reading has come (and any error).
+  async function addReview(spec, { background = false } = {}) {
     const id = crypto.randomBytes(6).toString('hex');
-    const entry = { id, spec, r: await openReview({ ...opts.reviewOptions, ...spec, log }) };
+    const entry = { id, spec, r: null, progress: { step: 'start' }, error: null };
     state.reviews.set(id, entry);
-    while (state.reviews.size > KEEP_REVIEWS) { const [k, v] = state.reviews.entries().next().value; v.r.close(); state.reviews.delete(k); }
+    entry.pending = openReview({ ...opts.reviewOptions, ...spec, log, progress: (p) => { entry.progress = p; } }).then(
+      (r) => { if (state.reviews.get(id) === entry) entry.r = r; else r.close(); return r; },
+      (e) => { entry.error = e.message; throw e; });
+    if (background) entry.pending.catch(() => { /* shown on its page */ });
+    else await entry.pending.catch((e) => { state.reviews.delete(id); throw e; });
+    while (state.reviews.size > KEEP_REVIEWS) { const [k, v] = state.reviews.entries().next().value; v.r?.close(); state.reviews.delete(k); }
     return entry;
   }
 
@@ -59,8 +65,10 @@ export async function startServer(opts) {
         if (route === 'open/history') return json(res, { url: await openHistoryUrl({ doc: body.doc, head: body.at || undefined, max: Number(body.max) || undefined }, { background: body.background === true }) });
         if (route === 'open/review') {
           const worktree = body.head === undefined || body.head === WORKTREE;
-          return json(res, { url: await openReviewUrl({ base: body.base || 'HEAD', ...(worktree ? { worktree: true } : { head: body.head }), baseRef: body.base || 'HEAD', headRef: worktree ? undefined : body.head }) });
+          return json(res, { url: await openReviewUrl({ base: body.base || 'HEAD', ...(worktree ? { worktree: true } : { head: body.head }), baseRef: body.base || 'HEAD', headRef: worktree ? undefined : body.head }, { background: body.background === true }) });
         }
+        // the picker, on the app mxreview serve was started for
+        if (route === 'open/picker') { if (!state.repo) throw new Error('no app chosen yet'); return json(res, { url: origin + prefix }); }
       } catch (e) { return json(res, { error: e.message }, 400); }
       return send(res, 404, 'not found', 'text/plain');
     }
@@ -105,9 +113,13 @@ export async function startServer(opts) {
       if (!entry) return send(res, 404, 'This review is closed: pick the versions again.', 'text/plain');
       const rest = m[2];
       if (rest === '') {
-        const server = { back: '../../', save: 'save', ping: '../../ping', refresh: entry.r.head.worktree ? 'refresh' : null };
-        return send(res, 200, await reviewPage(entry.r.review.title, `<script type="application/json" id="mxr-server">${inlineScript(JSON.stringify(server))}</script>`), 'text/html');
+        const server = { back: '../../', save: 'save', ping: '../../ping', refresh: entry.spec.worktree ? 'refresh' : null, progress: entry.r ? null : 'api/progress' };
+        const title = entry.r?.review.title || (entry.spec.worktree ? 'Uncommitted changes' : 'Review');
+        return send(res, 200, await reviewPage(title, `<script type="application/json" id="mxr-server">${inlineScript(JSON.stringify(server))}</script>`), 'text/html');
       }
+      // how far the reading of a review opened in the background has come
+      if (rest === 'api/progress') return json(res, entry.r ? { ready: true } : entry.error ? { error: entry.error } : { ...entry.progress });
+      if (!entry.r) { try { await entry.pending; } catch (e) { return send(res, 400, e.message, 'text/plain'); } }
       if (rest.startsWith('api/')) {
         const v = await entry.r.answer('/' + rest + u.search);
         return v === undefined ? send(res, 404, 'not in this review', 'text/plain') : json(res, v);
@@ -155,17 +167,17 @@ export async function startServer(opts) {
     t.unref();
   }
   function close() {
-    for (const e of state.reviews.values()) e.r.close();
+    for (const e of state.reviews.values()) e.r?.close();
     for (const e of state.histories.values()) e.h?.close();
     server.close();
     server.closeAllConnections?.();
     opts.onClose?.();
   }
 
-  // a review (spec: openReview's options): its address
-  async function openReviewUrl(spec) {
+  // a review (spec: openReview's options): its address; with background, at once (as for a history)
+  async function openReviewUrl(spec, { background = false } = {}) {
     if (!state.repo) throw new Error('no app chosen yet');
-    const e = await addReview({ repo: state.repo, ...spec });
+    const e = await addReview({ repo: state.repo, ...spec }, { background });
     return `${origin}${prefix}r/${e.id}/`;
   }
   // a document's history (spec: openHistory's options): its address, once it is read; with

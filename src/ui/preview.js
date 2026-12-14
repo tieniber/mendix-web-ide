@@ -15,6 +15,7 @@ import { DEVICES, savedDevice, saveDevice, deviceButtons } from './prefs.js';
 import { PAGE_KINDS } from './kinds.js';
 import { textOf } from './text.js';
 import { esc, short } from './util.js';
+import { panZoom } from './panzoom.js';
 
 
 let assetsP = null;
@@ -380,13 +381,31 @@ export function widgetChanges(B, A) {
   return { marks, counts: { added: counts['+'], changed: counts['~'], removed: counts['-'] } };
 }
 
-function frameIn(box, device, onPick = null) {
-  box.innerHTML = '<div class="pv-frame"><iframe title="Page preview"></iframe></div>';
-  const frameBox = box.firstElementChild, iframe = box.querySelector('iframe');
+// avail(): the width a frame has at zoom 1; zoom(): the zoom on top (panzoom.js); onLoad(iframe, frame)
+function frameIn(box, device, onPick = null, { avail = () => box.clientWidth, zoom = () => 1, onLoad = null } = {}) {
+  box.innerHTML = '<div class="pv-frame"><iframe title="Page preview"></iframe></div><div class="pv-wait" role="status" hidden><i></i><span>Drawing the page…</span></div>';
+  const frameBox = box.firstElementChild, iframe = box.querySelector('iframe'), wait = box.querySelector('.pv-wait');
   let tall = null;
+  // a large page takes a while: its theme and snippets read, then laid out in the frame. The message
+  // shows from the start until the frame has loaded what it was given (the latest, when redrawn).
+  let drawing = 0, given = 0;
+  const show = async (html) => {
+    const n = ++drawing;
+    wait.hidden = false;
+    wait.querySelector('span').textContent = 'Drawing the page…';
+    let text;
+    try { text = await html; } catch (e) {
+      if (n === drawing) { wait.querySelector('span').textContent = `Could not draw the page: ${e.message}`; wait.classList.add('err'); }
+      return;
+    }
+    if (n !== drawing) return; // drawn again since (another device, the other side)
+    wait.classList.remove('err');
+    given = n;
+    iframe.srcdoc = text;
+  };
   const fit = () => {
     const [w, dh] = DEVICES[device()], h = tall || dh;
-    const k = Math.min(1, Math.max(0.2, (box.clientWidth - 8) / w));
+    const k = Math.min(1, Math.max(0.2, (avail() - 8) / w)) * zoom();
     iframe.style.width = w + 'px'; iframe.style.height = h + 'px';
     iframe.style.transform = `scale(${k})`;
     frameBox.style.width = w * k + 'px'; frameBox.style.height = h * k + 'px';
@@ -411,6 +430,7 @@ function frameIn(box, device, onPick = null) {
   // on load from the device's height; later (images, fonts) only ever taller
   const grow = (first) => { if (first) { tall = null; fit(); } tall = Math.max(tall || 0, pageHeight(iframe, DEVICES[device()][1])); fit(); };
   iframe.addEventListener('load', () => {
+    if (given === drawing && given) wait.hidden = true;
     revealed = false;
     grow(true);
     setTimeout(() => grow(false), 400);
@@ -419,9 +439,10 @@ function frameIn(box, device, onPick = null) {
       const id = e.target.closest?.('[data-pv]')?.dataset.pv;
       if (onPick && id && id !== 'layout') onPick(id, new Set([...iframe.contentDocument.querySelectorAll('[data-pv]')].map((x) => x.dataset.pv)));
     }, true);
+    onLoad?.(iframe, frameBox);
     reveal();
   });
-  return { iframe, fit };
+  return { iframe, fit, show };
 }
 
 // Before and after as previews with the changes outlined: side by side ('side', the desktop) or
@@ -440,9 +461,16 @@ const CMP_CSS = `
 .pv-cmp .pv-key .k-new { border-color: #16a34a; } .pv-cmp .pv-key .k-chg { border-color: #d97706; } .pv-cmp .pv-key .k-del { border-color: #dc2626; border-style: dashed; }
 .pv-cmp .hint { color: #6b7280; flex-basis: 100%; }
 .pv-cmp .pv-sides { display: flex; gap: 12px; flex: 1; min-height: 0; overflow: auto; padding: 8px; background: #f2f4f7; }
-.pv-cmp .pv-col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.pv-cmp .pv-col { flex: 1; min-width: min-content; display: flex; flex-direction: column; gap: 6px; }
 .pv-cmp .pv-t { font-weight: 600; font-size: 12px; color: #475467; }
-.pv-cmp .pv-box { min-width: 0; }
+.pv-cmp .pv-box { min-width: 0; position: relative; }
+.pv-cmp .pv-wait { position: absolute; top: 24px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 999px; background: rgba(16, 24, 40, .82); color: #fff; font: 13px system-ui, sans-serif; box-shadow: 0 4px 14px rgba(16, 24, 40, .25); pointer-events: none; white-space: nowrap; }
+.pv-cmp .pv-wait[hidden] { display: none; }
+.pv-cmp .pv-wait i { width: 14px; height: 14px; border: 2px solid rgba(255, 255, 255, .35); border-top-color: #fff; border-radius: 50%; animation: pv-spin .8s linear infinite; }
+.pv-cmp .pv-wait.err { background: #b42318; white-space: normal; max-width: 90%; }
+.pv-cmp .pv-wait.err i { display: none; }
+@keyframes pv-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .pv-cmp .pv-wait i { animation-duration: 2.4s; } }
 .pv-cmp .pv-frame { margin: 0 auto; box-shadow: 0 4px 18px rgba(16, 24, 40, .18); border-radius: 6px; overflow: hidden; background: #fff; }
 .pv-cmp .pv-frame iframe { border: 0; display: block; transform-origin: 0 0; background: #fff; }
 .pv-cmp-toggle .pv-sides { padding: 6px; }
@@ -458,7 +486,15 @@ export function mountCompare(host, { before, after, kind, api, revBefore = null,
       ${layout === 'toggle' && before && after ? '<span class="pv-seg pv-side"><button data-side="before">Before</button><button data-side="after">After</button></span>' : ''}
       <span class="pv-key"><i class="k-new"></i>added <i class="k-chg"></i>changed <i class="k-del"></i>removed</span><span class="hint">${esc(sum)}. Placeholder data; every widget shown.</span></div>
     <div class="pv-sides">${layout === 'side' ? '<div class="pv-col"><div class="pv-t">Before</div><div class="pv-box" data-s="before"></div></div><div class="pv-col"><div class="pv-t">After</div><div class="pv-box" data-s="after"></div></div>' : '<div class="pv-col"><div class="pv-box" data-s="one"></div></div>'}</div></div>`;
-  const frames = [...host.querySelectorAll('.pv-box')].map((b) => ({ s: b.dataset.s, ...frameIn(b, () => cur, onPick && ((id, ids) => onPick(id, b.dataset.s === 'one' ? which : b.dataset.s, ids))) }));
+  // drag to pan, pinch to zoom (panzoom.js): both sides alike, on top of their fit
+  const sides = host.querySelector('.pv-sides');
+  let zoom = 1;
+  const avail = () => {
+    const cs = getComputedStyle(sides), n = host.querySelectorAll('.pv-box').length;
+    return (sides.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - (n - 1) * (parseFloat(cs.columnGap) || 0)) / n;
+  };
+  const pz = panZoom(sides, { get: () => zoom, set: (z) => { zoom = z; for (const f of frames) f.fit(); }, target: (el) => el || sides.querySelector('.pv-frame'), min: 0.5, max: 4 });
+  const frames = [...host.querySelectorAll('.pv-box')].map((b) => ({ s: b.dataset.s, ...frameIn(b, () => cur, onPick && ((id, ids) => onPick(id, b.dataset.s === 'one' ? which : b.dataset.s, ids)), { avail, zoom: () => zoom, onLoad: (iframe, frame) => pz.frame(iframe, frame) }) }));
   const draw = async () => {
     host.querySelectorAll('[data-dev]').forEach((b) => b.classList.toggle('on', b.dataset.dev === cur));
     host.querySelectorAll('[data-side]').forEach((b) => b.classList.toggle('on', b.dataset.side === which));
@@ -466,8 +502,8 @@ export function mountCompare(host, { before, after, kind, api, revBefore = null,
       const side = f.s === 'one' ? which : f.s;
       const doc = side === 'before' ? before : after;
       f.fit();
-      if (!doc) { f.iframe.srcdoc = `<p style="font:13px system-ui;color:#6b7280;padding:16px">${side === 'before' ? 'Did not exist before.' : 'Deleted.'}</p>`; continue; }
-      f.iframe.srcdoc = await previewHtml(doc, kind, { api, device: cur, rev: side === 'before' ? revBefore : revAfter, marks: marks[side] });
+      if (!doc) { f.show(`<p style="font:13px system-ui;color:#6b7280;padding:16px">${side === 'before' ? 'Did not exist before.' : 'Deleted.'}</p>`); continue; }
+      await f.show(previewHtml(doc, kind, { api, device: cur, rev: side === 'before' ? revBefore : revAfter, marks: marks[side] }));
     }
   };
   host.querySelector('.pv-dev').addEventListener('click', (e) => { if (e.target.dataset.dev) { cur = e.target.dataset.dev; saveDevice(cur); draw(); } });
