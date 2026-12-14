@@ -174,7 +174,7 @@ To release a version: set `version` in `package.json` (the only place it is kept
 --version` reads it), push that to `main`, then tag the commit and push the tag:
 
 ```bash
-git tag -a v0.6.0 -m "MxReview 0.6.0" && git push origin v0.6.0
+git tag -a v0.7.0 -m "MxReview 0.7.0" && git push origin v0.7.0
 ```
 
 The release appears with the platforms that built; if one did not (GitHub sometimes has no macOS
@@ -182,3 +182,7 @@ runner free), re-run its failed job and its archive is added.
 
 `test/fixtures/testapp.bundle` is a git repository with a small Mendix 11 model and a `feature`
 branch, built by `test/fixtures/build-testapp.py` from the toolkit's captured fixture model.
+
+## License
+
+Apache License 2.0: see [LICENSE](LICENSE).
