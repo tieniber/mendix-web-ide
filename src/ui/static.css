@@ -31,7 +31,7 @@ details.setaside > summary { font-weight: 600; }
 .find { display: flex; align-items: center; gap: 10px; margin: 10px 12px 2px; }
 .find span { white-space: nowrap; }
 .doc[hidden], .sec[hidden] { display: none !important; }
-.find input { flex: 1; min-width: 0; height: 38px; padding: 0 12px; border: 1px solid var(--line, #e5e7eb); border-radius: 10px; font: inherit; font-size: 14px; background: #fff; }
+.find input { flex: 1; min-width: 0; height: 38px; padding: 0 12px; border: 1px solid var(--line, #e5e7eb); border-radius: 10px; font: inherit; font-size: 14px; background: var(--card); }
 .find input:focus { outline: 2px solid #2563eb33; border-color: #2563eb; }
 
 /* the commits in the comparison */
@@ -51,13 +51,13 @@ ol.cm code { font-size: 12px; color: var(--muted, #667085); }
 /* ---- a document's history: the scrubber */
 .hs { display: flex; flex-direction: column; gap: 6px; }
 .hs-nav { display: flex; align-items: center; gap: 8px; }
-.hs-nav .hbtn { min-width: 36px; height: 32px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink2); font-size: 15px; padding: 0 10px; }
+.hs-nav .hbtn { min-width: 36px; height: 32px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink2); font-size: 15px; padding: 0 10px; }
 .hs-nav .hbtn:disabled { opacity: .4; }
 .hs-nav #play { margin-left: auto; font-size: 13px; }
 .hs-track { position: relative; height: 34px; margin: 0 10px; }
 .hs-line { position: absolute; left: 0; right: 0; top: 16px; height: 2px; background: var(--line); border-radius: 1px; }
 .hs-track input[type=range] { position: absolute; left: -10px; right: -10px; width: calc(100% + 20px); top: 6px; height: 22px; margin: 0; opacity: 0; cursor: pointer; z-index: 1; }
-.hs-dot { position: absolute; top: 10px; width: 14px; height: 14px; margin-left: -7px; padding: 0; border-radius: 50%; border: 2px solid var(--accent); background: #fff; z-index: 2; cursor: pointer; }
+.hs-dot { position: absolute; top: 10px; width: 14px; height: 14px; margin-left: -7px; padding: 0; border-radius: 50%; border: 2px solid var(--accent); background: var(--card); z-index: 2; cursor: pointer; }
 .hs-dot.same { border-color: #98a2b3; }
 .hs-dot.resaved { border-style: dashed; border-color: #98a2b3; }
 .hs-dot.deleted { border-color: #dc2626; }
@@ -68,7 +68,7 @@ ol.cm code { font-size: 12px; color: var(--muted, #667085); }
 .hs-commit { border-top: 1px solid var(--line2); padding-top: 8px; display: flex; flex-direction: column; gap: 4px; }
 .hs-commit .cm-b { margin: 2px 0; white-space: pre-wrap; font-size: 13px; color: var(--ink2); }
 .hs-cmp { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 2px; }
-.hs-cmp select { max-width: 100%; height: 30px; border: 1px solid var(--line); border-radius: 8px; background: #fff; font-size: 13px; }
+.hs-cmp select { max-width: 100%; height: 30px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); font-size: 13px; }
 .hs-cmp .cnt { font-size: 13px; }
 .hs-re { margin-left: 8px; white-space: nowrap; }
 .hs-doc { width: calc(100% - 24px); margin: 0 12px 16px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }

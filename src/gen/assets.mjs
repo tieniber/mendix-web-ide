@@ -10,7 +10,7 @@ const inSea = !!sea?.isSea?.();
 // import.meta.url is not there in the bundled executable, where nothing is read from disk
 const ROOT = inSea ? null : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
-export const ASSETS = ['src/ui/review.css', 'src/ui/static.css', 'src/ui/picker.css', 'dist/ui.js', 'dist/picker.js', 'dist/history.js'];
+export const ASSETS = ['src/ui/review.css', 'src/ui/static.css', 'src/ui/picker.css', 'src/ui/dark.css', 'src/ui/theme.js', 'dist/ui.js', 'dist/picker.js', 'dist/history.js'];
 
 const cache = new Map();
 export async function asset(name) {
@@ -34,6 +34,9 @@ async function bundleNow(name) {
   const r = await esbuild.build({ entryPoints: [path.join(ROOT, entry)], bundle: true, format: 'esm', write: false, minify: true, target: 'es2022' });
   return r.outputFiles[0].text;
 }
+
+// light or dark: the script first, in the head, so the page never flashes the other one
+export const themeHead = async () => `<script>${inlineScript(await asset('src/ui/theme.js'))}</script>`;
 
 export const inlineScript = (js) => js.replace(/<\/script/gi, '<\\/script');
 export { esc };

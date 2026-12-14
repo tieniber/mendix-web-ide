@@ -10,7 +10,7 @@ A Studio Pro extension that opens MxReview in a Studio Pro tab:
 
 The extension is small (about 25 KB). It runs the `mxreview` command you already have
 (`mxreview serve`, one per app, stopped with Studio Pro) and shows its pages. It needs an app
-in Git with MPR v2, that is Studio Pro 10.18 or later.
+in Git with MPR v2, that is Studio Pro 10.18 or later. The tabs are light or dark as Studio Pro is.
 
 ## Install
 

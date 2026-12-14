@@ -11,7 +11,8 @@ var page = await new HttpClient().GetStringAsync(history);
 if (!page.Contains("Loading the history")) throw new Exception("not the history page");
 var again = await server.OpenHistoryAsync(app, doc);
 if (new Uri(again).Port != new Uri(history).Port) throw new Exception("a second mxreview was started");
-var review = await server.OpenUncommittedReviewAsync(app);
+var review = await server.OpenUncommittedReviewAsync(app, "dark");
+if (!review.EndsWith("/?theme=dark") || !(await new HttpClient().GetStringAsync(review)).Contains("mxr-theme")) throw new Exception("the theme is not passed on");
 Console.WriteLine($"review: {review}");
 // a history opens at once: its page shows how far the reading has come, then any error
 var missing = await server.OpenHistoryAsync(app, "Nope.Nothing");

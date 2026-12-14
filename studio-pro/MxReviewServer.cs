@@ -22,11 +22,14 @@ public sealed class MxReviewServer : IDisposable
     string? baseUrl, appDir;
 
     /// <summary>The address of a document's history (doc: its unit id or qualified name), answered at
-    /// once: its page shows how far the reading has come, and any error.</summary>
-    public Task<string> OpenHistoryAsync(string app, string doc) => AskAsync(app, "open/history", new Dictionary<string, object?> { ["doc"] = doc, ["background"] = true });
+    /// once: its page shows how far the reading has come, and any error. theme ("light" or "dark"): the
+    /// page's, instead of the computer's setting.</summary>
+    public async Task<string> OpenHistoryAsync(string app, string doc, string? theme = null) => Themed(await AskAsync(app, "open/history", new Dictionary<string, object?> { ["doc"] = doc, ["background"] = true }).ConfigureAwait(false), theme);
 
     /// <summary>The address of a review of the changes not committed yet.</summary>
-    public Task<string> OpenUncommittedReviewAsync(string app) => AskAsync(app, "open/review", new Dictionary<string, object?> { ["base"] = "HEAD" });
+    public async Task<string> OpenUncommittedReviewAsync(string app, string? theme = null) => Themed(await AskAsync(app, "open/review", new Dictionary<string, object?> { ["base"] = "HEAD" }).ConfigureAwait(false), theme);
+
+    static string Themed(string url, string? theme) => theme == null ? url : $"{url}?theme={theme}";
 
     async Task<string> AskAsync(string app, string what, Dictionary<string, object?> body)
     {

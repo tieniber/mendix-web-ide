@@ -62,6 +62,9 @@ mxreview pick                # pick in the terminal instead
 
 Double-clicked, the executable opens the picker, which asks for the app's folder first.
 
+Every page, the saved file included, is light or dark as your computer is set; `?theme=light` or
+`?theme=dark` on the address picks one. Page previews keep the app's own theme.
+
 With no versions named, MxReview opens a **version picker** in the browser: the app's branches
 (local and remote, newest first), tags, and the commits of each, with a filter that also takes a
 pasted commit id. On the right, **Uncommitted changes** is the app as Studio Pro last saved it:

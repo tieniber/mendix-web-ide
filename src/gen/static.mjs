@@ -4,7 +4,7 @@ import zlib from 'node:zlib';
 import { delta, patch } from '../ui/delta.js';
 import { PREVIEW_KINDS, DESCRIBE, KIND_RANK } from '../ui/kinds.js';
 import { previewDeps } from '../ui/deps.js';
-import { asset, esc, inlineScript } from './assets.mjs';
+import { asset, esc, inlineScript, themeHead } from './assets.mjs';
 
 const enc = encodeURIComponent;
 const mb = (n) => (n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`);
@@ -153,7 +153,7 @@ function dataScript(api, compress) {
 
 // The review page: CSS, where its data comes from (captured, or a local server), and the UI bundle.
 export async function reviewPage(title, dataTag, { script = 'dist/ui.js', loading = 'Loading the review…' } = {}) {
-  const css = (await asset('src/ui/review.css')) + '\n' + (await asset('src/ui/static.css'));
+  const css = (await asset('src/ui/review.css')) + '\n' + (await asset('src/ui/static.css')) + '\n' + (await asset('src/ui/dark.css'));
   const js = await asset(script);
   return `<!doctype html>
 <html lang="en">
@@ -163,6 +163,7 @@ export async function reviewPage(title, dataTag, { script = 'dist/ui.js', loadin
 <meta name="generator" content="MxReview">
 <title>${esc(title)} · MxReview</title>
 <style>${css}</style>
+${await themeHead()}
 </head>
 <body>
 <div id="app" aria-live="polite"><div class="loading">${esc(loading)}</div></div>

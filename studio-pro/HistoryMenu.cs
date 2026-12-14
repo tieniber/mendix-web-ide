@@ -1,4 +1,5 @@
 using System.ComponentModel.Composition;
+using Mendix.StudioPro.ExtensionsAPI;
 using Mendix.StudioPro.ExtensionsAPI.Model.Projects;
 using Mendix.StudioPro.ExtensionsAPI.Services;
 using Mendix.StudioPro.ExtensionsAPI.UI.Events;
@@ -15,7 +16,7 @@ public sealed class HistoryMenu(MxReviewServer server, IDockingWindowService doc
 {
     public override IEnumerable<MenuViewModel> GetContextMenus(IDocument document)
     {
-        yield return new MenuViewModel("Show history (MxReview)", () => Actions.ShowHistory(Actions.AppDir(CurrentApp), server, docking, messages, log, document.Id.ToString(), document.Name));
+        yield return new MenuViewModel("Show history (MxReview)", () => Actions.ShowHistory(Actions.AppDir(CurrentApp), server, docking, messages, log, document.Id.ToString(), document.Name, Actions.Theme(Configuration)));
     }
 }
 
@@ -34,9 +35,9 @@ public sealed class MxReviewMenu(MxReviewServer server, IDockingWindowService do
         {
             if (CurrentApp == null) return;
             if (!docking.TryGetActiveEditor(CurrentApp, out var unit) || unit == null) { messages.ShowInformation("Open a document first: its history opens in a new tab."); return; }
-            Actions.ShowHistory(Actions.AppDir(CurrentApp), server, docking, messages, log, unit.Id.ToString(), (unit as IDocument)?.Name ?? "document");
+            Actions.ShowHistory(Actions.AppDir(CurrentApp), server, docking, messages, log, unit.Id.ToString(), (unit as IDocument)?.Name ?? "document", Actions.Theme(Configuration));
         });
-        yield return new MenuViewModel("Review uncommitted changes", () => Actions.ReviewUncommitted(Actions.AppDir(CurrentApp), server, docking, messages, log));
+        yield return new MenuViewModel("Review uncommitted changes", () => Actions.ReviewUncommitted(Actions.AppDir(CurrentApp), server, docking, messages, log, Actions.Theme(Configuration)));
     }
 }
 
@@ -44,23 +45,26 @@ static class Actions
 {
     public static string? AppDir(Mendix.StudioPro.ExtensionsAPI.Model.IModel? app) => (app?.Root as IProject)?.DirectoryPath;
 
-    public static async void ShowHistory(string? dir, MxReviewServer server, IDockingWindowService docking, IMessageBoxService messages, ILogService log, string unitId, string name)
+    /// <summary>Studio Pro's light or dark mode, for MxReview's pages.</summary>
+    public static string Theme(IConfiguration configuration) => configuration.Theme == ThemeSupport.Dark ? "dark" : "light";
+
+    public static async void ShowHistory(string? dir, MxReviewServer server, IDockingWindowService docking, IMessageBoxService messages, ILogService log, string unitId, string name, string theme)
     {
         if (dir == null) return;
         try
         {
-            var url = await server.OpenHistoryAsync(dir, unitId);
+            var url = await server.OpenHistoryAsync(dir, unitId, theme);
             docking.OpenTab(new MxReviewTab($"History: {name}", url));
         }
         catch (Exception e) { Report(messages, log, server, $"MxReview could not show the history of {name}", e); }
     }
 
-    public static async void ReviewUncommitted(string? dir, MxReviewServer server, IDockingWindowService docking, IMessageBoxService messages, ILogService log)
+    public static async void ReviewUncommitted(string? dir, MxReviewServer server, IDockingWindowService docking, IMessageBoxService messages, ILogService log, string theme)
     {
         if (dir == null) return;
         try
         {
-            var url = await server.OpenUncommittedReviewAsync(dir);
+            var url = await server.OpenUncommittedReviewAsync(dir, theme);
             docking.OpenTab(new MxReviewTab("Uncommitted changes", url));
         }
         catch (Exception e) { Report(messages, log, server, "MxReview could not review the uncommitted changes", e); }

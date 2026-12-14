@@ -11,7 +11,7 @@ import path from 'node:path';
 import { openReview, WORKTREE } from './gen/review.mjs';
 import { openHistory } from './gen/history.mjs';
 import { staticReview, reviewPage } from './gen/static.mjs';
-import { asset, esc, inlineScript } from './gen/assets.mjs';
+import { asset, esc, inlineScript, themeHead } from './gen/assets.mjs';
 import { repoRoot, repoState, listRefs, listCommits, previewComparison, fetchRemotes, recentRepos, rememberRepo, suggestedRepos } from './pick.mjs';
 
 const KEEP_REVIEWS = 4;
@@ -195,7 +195,9 @@ async function pickerPage() {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MxReview · pick two versions</title>
-<style>${await asset('src/ui/picker.css')}</style>
+<style>${await asset('src/ui/picker.css')}
+${await asset('src/ui/dark.css')}</style>
+${await themeHead()}
 </head>
 <body>
 <div id="app"><div class="loading">Loading…</div></div>
