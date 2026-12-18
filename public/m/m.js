@@ -112,7 +112,7 @@ const anchorHref = (a) => (a?.doc?.qn && a.doc.type !== 'project' ? `#/doc/${enc
 async function refresh() {
   if (!state.paired) return;
   try {
-    const [flags, agent] = await Promise.all([api('/api/flags'), api('/api/agent')]);
+    const flags = await api('/api/flags'); const agent = { running: false };
     // tell the user when the agent asks or finishes while they are looking elsewhere
     if (state.seen) {
       for (const f of flags) {
@@ -160,7 +160,6 @@ const TABS = [
   ['changes', 'Changes', 'M8 4v16M16 4v16M4 8h8M12 16h8'],
   ['recent', 'Recent', 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2'],
   ['browse', 'Browse', 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4'],
-  ['runs', 'Runs', 'M4 5h16v14H4zM8 10l3 2-3 2M13 15h3'],
 ];
 function renderTabs() {
   const cur = parseHash().parts[0] || 'inbox';
@@ -201,7 +200,6 @@ async function route(soft = false) {
     else if (r === 'doc' && a && b) await viewDoc(a, b, q.el, my);
     else if (r === 'changes') await viewChanges(my);
     else if (r === 'browse') await viewBrowse(q.q || '', my);
-    else if (r === 'runs') viewRuns();
     else if (r === 'recent') await viewRecent(my);
     else if (r === 'app') await viewApp(my); // no tab any more; kept so old links still open
     else viewInbox();
@@ -244,7 +242,7 @@ function flagCard(f) {
     <span class="ttl">${esc(f.note)}</span>
     <span class="where">${esc(anchorText(f.anchor))}</span>
     ${f.status === 'needs-info' && lastAgent ? `<span class="q">Agent: ${esc(oneLine(lastAgent.text, 160))}</span>` : ''}
-    ${stalled(f) ? `<span class="q">Marked in progress ${esc(ago(f.updated || f.created))}, and no agent run from the IDE is on it.</span>` : ''}
+    ${stalled(f) ? `<span class="q">Marked in progress ${esc(ago(f.updated || f.created))}, and nothing has been written since.</span>` : ''}
     ${notClosed(f) ? `<span class="q">Fix committed ${esc(ago(f.commit.at))} (${esc(f.commit.hash)}), but the agent never closed the flag.</span>` : ''}
     ${toReview(f) && f.commit ? `<span class="q">${esc(oneLine(f.resolution?.summary || f.commit.subject, 140))}</span>` : ''}
   </span><span class="chev">${svg(I.chev, 18)}</span></a>`;
@@ -266,13 +264,11 @@ function viewInbox() {
   const asks = groups[0][1].length;
   const newBtn = `<button class="ib" aria-label="New flag" ${on(() => newFlagSheet())}>${svg('M12 5v14M5 12h14', 22)}</button>`;
   let h = header('Inbox', `${state.project} · ${plural(F.filter((f) => !['done', 'wontfix'].includes(f.status)).length, 'open flag')}`, { right: newBtn });
-  if (state.agent.running) h += `<a class="banner info" href="#/runs">${svg('M12 3v4M12 17v4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M3 12h4M17 12h4', 18)}<span>The agent is working on ${state.agent.ids?.length ? state.agent.ids.length + ' flag' + (state.agent.ids.length > 1 ? 's' : '') : 'the open flags'}. See the run.</span></a>`;
   const stuck = groups[2][1];
   if (stuck.length) h += `<div class="banner warn">${svg('M12 8v5M12 16v.5M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z', 18)}<span>${stuck.length} flag${stuck.length > 1 ? 's have a' : ' has its'} fix committed but still say${stuck.length > 1 ? '' : 's'} in progress. Open ${stuck.length > 1 ? 'one' : 'it'} to close it.</span></div>`;
   if (asks) h += `<div class="banner warn">${svg('M12 8v5M12 16v.5M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z', 18)}<span>The agent has a question on ${asks} flag${asks > 1 ? 's' : ''}.</span></div>`;
   for (const [label, list] of groups) if (list.length) h += `<div class="sec">${label}</div>` + byDay(list.slice().sort((a, b) => (b.updated || b.created).localeCompare(a.updated || a.created)));
   if (!groups.some(([, l]) => l.length)) h += `<div class="empty">Nothing waiting. Flag something from the Browse tab, from a review, or from the desktop IDE.</div>`;
-  if (open.length && !state.agent.running) h += `<div class="pad"><button class="btn primary block" ${on(() => sendToAgent(open.map((f) => f.id)))}>Send ${open.length} open flag${open.length > 1 ? 's' : ''} to the agent</button></div>`;
   if (closed.length) {
     h += `<div class="sec">Closed <button ${on(() => { showClosed = !showClosed; route(true); })}>${showClosed ? 'Hide' : `Show ${closed.length}`}</button></div>`;
     if (showClosed) h += byDay(closed.slice(0, 30), true);
@@ -321,11 +317,6 @@ function newFlagSheet() {
         closeSheet(); await refresh(); toast('Flag raised.'); location.hash = `#/flag/${fl.id}`;
       } catch (e) { toast(e.message); }
     })}>Raise flag</button>`);
-}
-
-async function sendToAgent(ids) {
-  try { state.agent = await api('/api/agent', { ids }); toast(`Sent ${ids.length} flag${ids.length > 1 ? 's' : ''} to the agent.`); refresh(); location.hash = '#/runs'; }
-  catch (e) { toast(e.message); }
 }
 
 // ---------------------------------------------------------------- flag detail
@@ -423,8 +414,8 @@ function renderFlag(f) {
   }
   // stalled: the file says in progress, nothing is running
   if (!fixed && stalled(f)) {
-    h += `<div class="banner warn" style="flex-direction:column;align-items:stretch;gap:8px"><span>This flag was marked in progress ${esc(ago(f.updated || f.created))} and nothing has happened since. No agent run from the IDE is working on it; a terminal session may have claimed it and stopped.</span>
-      <div class="row" style="display:flex;gap:8px"><button class="btn" ${on(async () => { await api(`/api/flags/${f.id}`, { status: 'open' }); await refresh(); route(true); toast('Back in the queue as open.'); })}>Put back to open</button><button class="btn primary" ${state.agent.running ? 'disabled' : ''} ${on(() => sendToAgent([f.id]))}>Send to agent</button></div></div>`;
+    h += `<div class="banner warn" style="flex-direction:column;align-items:stretch;gap:8px"><span>This flag was marked in progress ${esc(ago(f.updated || f.created))} and nothing has happened since. A session may have claimed it and stopped.</span>
+      <div class="row" style="display:flex;gap:8px"><button class="btn" ${on(async () => { await api(`/api/flags/${f.id}`, { status: 'open' }); await refresh(); route(true); toast('Back in the queue as open.'); })}>Put back to open</button></div></div>`;
     h += pendingHtml(f);
   }
   // 5. the conversation: open while the flag is being worked, folded once there is a fix
@@ -434,7 +425,7 @@ function renderFlag(f) {
     <div class="row">
       <button class="btn" ${on(async () => { const t = document.getElementById('reply').value.trim(); if (!t) return; await api(`/api/flags/${f.id}`, { reply: t }); document.getElementById('reply').value = ''; await refresh(); route(true); toast('Reply added.'); })}>Reply</button>
       ${['done', 'wontfix'].includes(f.status) ? (verdict ? '' : `<button class="btn" ${on(async () => { await api(`/api/flags/${f.id}`, { status: 'open' }); await refresh(); route(true); toast('Reopened.'); })}>Reopen</button>`)
-        : `<button class="btn primary" ${working || state.agent.running ? 'disabled' : ''} ${on(async () => { const t = document.getElementById('reply').value.trim(); if (t) await api(`/api/flags/${f.id}`, { reply: t }); sendToAgent([f.id]); })}>${working ? 'Agent is on it' : state.agent.running ? 'Agent busy' : 'Send to agent'}</button>`}
+        : ''}
     </div></div>`;
   const n = (f.thread || []).length;
   if (fixed) {
@@ -738,12 +729,7 @@ function notQuite(f) {
       const t = document.getElementById('nq').value.trim(); if (!t) return;
       await api(`/api/flags/${f.id}`, { reply: `Not quite (after ${f.commit?.hash || 'the change'}): ${t}`, status: 'open' });
       closeSheet(); await refresh(); toast('Sent back: the flag is open again.'); location.hash = `#/flag/${f.id}`;
-    })}>Reopen the flag</button>
-    <button class="btn block" ${on(async () => {
-      const t = document.getElementById('nq').value.trim(); if (!t) return;
-      await api(`/api/flags/${f.id}`, { reply: `Not quite (after ${f.commit?.hash || 'the change'}): ${t}`, status: 'open' });
-      closeSheet(); await refresh(); sendToAgent([f.id]);
-    })}>Reopen and send to the agent now</button>`);
+    })}>Reopen the flag</button>`);
 }
 
 // ---------------------------------------------------------------- steps
@@ -1107,41 +1093,6 @@ async function viewChanges(my) {
   }
   if (!list.length) h += '<div class="empty">No commits touched the model yet.</div>';
   $app.innerHTML = h;
-}
-
-// ---------------------------------------------------------------- runs
-
-function viewRuns() {
-  const a = state.agent;
-  let h = header('Runs', a.running ? 'the agent is working' : a.startedAt ? `last run ${ago(a.startedAt)}` : 'no run yet');
-  if (!a.startedAt) h += '<div class="empty">No run since the IDE started. Send flags to the agent from the Inbox; its run shows here, live.</div>';
-  else {
-    h += `<div class="pad"><div class="mono">${esc(a.prompt)}</div><div class="small muted">${a.running ? 'Running since' : 'Ran'} ${esc(ago(a.startedAt))}${a.cost != null ? ` · $${Number(a.cost).toFixed(2)}` : ''}${a.sessionId ? ` · session ${esc(a.sessionId.slice(0, 8))}` : ''}</div>
-      ${a.running ? '<div class="small muted" style="margin-top:6px">To stop it, use the desktop IDE.</div>' : ''}</div>`;
-    if (a.result && !a.running) h += `<div class="pad"><div class="msg agent">${esc(a.result)}</div></div>`;
-    h += `<div class="log">${(a.log || []).slice(-150).map((l) => `<div class="${esc(l.kind)}">${esc(l.text)}</div>`).join('')}</div>`;
-  }
-  const open = state.flags.filter((f) => f.status === 'open');
-  if (!a.running && open.length) h += `<div class="pad"><button class="btn primary block" ${on(() => sendToAgent(open.map((f) => f.id)))}>Send ${plural(open.length, 'open flag')} to the agent</button></div>`;
-  h += '<div id="runhist"></div>';
-  $app.innerHTML = h;
-  if (a.running) window.scrollTo(0, document.body.scrollHeight);
-  fillRunHistory(a);
-}
-
-// earlier runs (kept by the server across restarts), each one opening to its log
-let runOpen = null;
-async function fillRunHistory(cur) {
-  const list = (await api('/api/agent/runs').catch(() => [])).filter((r) => r.startedAt !== cur.startedAt);
-  const slot = document.getElementById('runhist');
-  if (!slot || !list.length) return;
-  slot.innerHTML = '<div class="sec">Earlier runs</div>' + list.map((r, i) => {
-    const flags = (r.ids || []).map((id) => state.flags.find((f) => f.id === id)).filter(Boolean);
-    const isOpen = runOpen === r.startedAt;
-    return `<div class="doc"><button class="h" aria-expanded="${isOpen}" data-run="${i}"><span class="b"><b>${esc(dayOf(r.startedAt))}, ${esc(new Date(r.startedAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }))}</b><small>${esc(r.prompt)}${r.cost != null ? ` · $${Number(r.cost).toFixed(2)}` : ''}${r.exit ? ` · exit ${r.exit}` : ''}</small></span><span class="chev">${svg(isOpen ? I.up : I.down, 18)}</span></button>
-      ${isOpen ? `<div class="body">${flags.map((f) => flagCard(f)).join('')}${r.result ? `<div class="pad"><div class="msg agent">${esc(r.result)}</div></div>` : ''}<div class="log">${(r.log || []).map((l) => `<div class="${esc(l.kind)}">${esc(l.text)}</div>`).join('')}</div>${r.sessionId ? `<div class="pad small muted">Resume in a terminal: <span class="mono">claude --resume ${esc(r.sessionId)}</span></div>` : ''}</div>` : `<div class="pad small muted" style="padding-top:0">${esc(oneLine(r.result || '', 140))}</div>`}</div>`;
-  }).join('');
-  slot.querySelectorAll('[data-run]').forEach((b) => b.addEventListener('click', () => { const r = list[+b.dataset.run]; runOpen = runOpen === r.startedAt ? null : r.startedAt; fillRunHistory(cur); }));
 }
 
 // ---------------------------------------------------------------- the running app

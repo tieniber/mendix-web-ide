@@ -24,13 +24,13 @@
 // kind:   bug | change | question
 //
 // CLI (run it in the project folder, or pass --project <App.mpr>; flags live in its docs/flags/):
-//   node <toolkit>/web-ide/flags.mjs list [--all]          open work (everything with --all)
-//   node <toolkit>/web-ide/flags.mjs show <id>             the full flag, readable
-//   node <toolkit>/web-ide/flags.mjs start <id>            status → in-progress
-//   node <toolkit>/web-ide/flags.mjs ask <id> <question>   agent question; status → needs-info
-//   node <toolkit>/web-ide/flags.mjs reply <id> <text>     agent note on the thread, status unchanged
-//   node <toolkit>/web-ide/flags.mjs done <id> <summary>   status → done, with a one-line summary
-//   node <toolkit>/web-ide/flags.mjs wontfix <id> <reason> status → wontfix
+//   node <web-ide>/flags.mjs list [--all]          open work (everything with --all)
+//   node <web-ide>/flags.mjs show <id>             the full flag, readable
+//   node <web-ide>/flags.mjs start <id>            status → in-progress
+//   node <web-ide>/flags.mjs ask <id> <question>   agent question; status → needs-info
+//   node <web-ide>/flags.mjs reply <id> <text>     agent note on the thread, status unchanged
+//   node <web-ide>/flags.mjs done <id> <summary>   status → done, with a one-line summary
+//   node <web-ide>/flags.mjs wontfix <id> <reason> status → wontfix
 // The commit that resolves a flag carries a `Flag: <id>` trailer; the IDE finds it by that.
 
 import fs from 'node:fs';
@@ -189,7 +189,8 @@ function show(f) {
 
 // ---------- CLI ----------
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// run directly (node flags.mjs …) or through bin/mendix-web-ide-flags.mjs, which sets the marker
+if (globalThis.__MXIDE_FLAGS_CLI || (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url))) {
   const argv = process.argv.slice(2);
   const pi = argv.indexOf('--project');
   if (pi >= 0) argv.splice(pi, 2); // project.mjs has already read it
@@ -214,7 +215,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       case 'done': need('a one-line summary'); agentSays(id, text, 'done', true); console.log(`${id} done`); break;
       case 'wontfix': need('a reason'); agentSays(id, text, 'wontfix', true); console.log(`${id} wontfix`); break;
       default:
-        console.error('usage: flags.mjs list [--all] | show <id> | start <id> | ask <id> <q> | reply <id> <t> | done <id> <summary> | wontfix <id> <reason>');
+        console.error('usage: mendix-web-ide-flags list [--all] | show <id> | start <id> | ask <id> <q> | reply <id> <t> | done <id> <summary> | wontfix <id> <reason>');
         process.exit(2);
     }
   } catch (e) {

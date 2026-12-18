@@ -1,0 +1,28 @@
+{
+  "name": "mendix-web-ide",
+  "version": "0.1.0",
+  "description": "A read-only web IDE for Mendix projects: browse, search and diff the model in a browser, on a phone, or in a Claude Code side panel.",
+  "type": "module",
+  "bin": {
+    "mendix-web-ide": "bin/mendix-web-ide.mjs",
+    "mendix-web-ide-flags": "bin/mendix-web-ide-flags.mjs"
+  },
+  "engines": {
+    "node": ">=22.5"
+  },
+  "files": [
+    "bin/",
+    "public/",
+    "server.mjs",
+    "project.mjs",
+    "flags.mjs",
+    "capture.mjs",
+    "bson.mjs",
+    "skills/",
+    ".claude-plugin/"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tieniber/mendix-web-ide.git"
+  }
+}

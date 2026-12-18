@@ -160,12 +160,6 @@ dialog.ask menu { display: flex; justify-content: flex-end; gap: 8px; margin: 0;
 /* microflow activity editing */
 .el.dropped { opacity: .45; }
 .view { position: relative; }
-.palette { position: absolute; left: 8px; top: 8px; z-index: 2; display: flex; flex-direction: column; gap: 2px; width: 148px; padding: 6px; background: rgba(255,255,255,.96); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 2px 8px rgba(0,0,0,.06); max-height: calc(100% - 16px); overflow: auto; }
-.palette .ph { font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; padding: 2px 4px 4px; }
-.palette button { text-align: left; border: 1px solid transparent; background: none; padding: 3px 6px; font-size: 12px; cursor: grab; }
-.palette button:hover { border-color: var(--line); background: #f6f8fb; }
-.palette .note { font-size: 11px; color: var(--muted); padding: 4px; }
-.palette.off button { opacity: .45; cursor: not-allowed; }
 g.drop-target path.shape { stroke: #16a34a !important; stroke-width: 3 !important; }
 dialog.stmt { width: 560px; }
 dialog.stmt textarea { font: 12.5px/1.5 var(--mono); width: 100%; min-height: 110px; padding: 8px; border: 1px solid var(--line); border-radius: 4px; resize: vertical; }
@@ -174,14 +168,13 @@ dialog.stmt .where { font-size: 12px; color: var(--muted); margin: -6px 0 10px; 
 dialog.stmt .res { font-size: 12px; margin: 6px 0 10px; min-height: 16px; white-space: pre-wrap; }
 dialog.stmt .res.bad { color: var(--err); } dialog.stmt .res.good { color: var(--ok); }
 .stmt-pre { font: 11.5px/1.45 var(--mono); background: #f6f7f9; border: 1px solid var(--line); border-radius: 4px; padding: 6px; white-space: pre-wrap; margin: 4px 0 8px; }
-.canvas.with-palette svg { margin-left: 160px; }
 dialog.stmt textarea.small { min-height: 64px; font: 12px/1.45 var(--mono); padding: 6px; border: 1px solid var(--line); border-radius: 4px; resize: vertical; }
 dialog.stmt input.mono { font-family: var(--mono); }
 dialog.stmt .grid label:has(textarea) { grid-column: 1 / -1; }
 
 /* page editing */
 .pagecanvas { position: relative; height: 100%; }
-.pagecanvas .pview { position: absolute; inset: 0 0 0 164px; }
+.pagecanvas .pview { position: absolute; inset: 0; }
 .structure.editable .w[draggable=true] { cursor: grab; }
 .w.drop-before { box-shadow: 0 -3px 0 0 #16a34a; }
 .w.drop-after { box-shadow: 0 3px 0 0 #16a34a; }
@@ -372,9 +365,6 @@ table.props-d tr td:first-child { background: none !important; }
 .day-view .cmp-body[data-v=mdl].on { display: block; overflow: auto; }
 
 /* agent runs, notifications */
-.agentbox details { border-bottom: 1px solid var(--line); padding: 4px 10px; background: #f5f8ff; }
-.agentbox summary { cursor: pointer; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.agentbox summary button { margin: 0 0 0 auto; padding: 1px 10px; }
 .alog { max-height: 180px; overflow: auto; font: 12px/1.4 var(--mono); padding: 4px 0; }
 .al { white-space: pre-wrap; padding: 1px 0; }
 .al.tool { color: var(--muted); }
@@ -522,3 +512,5 @@ button.ok { background: #039855; border-color: #039855; color: #fff; }
 .cmp-body[data-v=steps].on { display: block; overflow: auto; }
 .steps-view .plus { color: #067647; font-weight: 600; } .steps-view .minus { color: #b42318; font-weight: 600; } .steps-view .tilde { color: #b54708; font-weight: 600; }
 .st-row .st-chg { grid-column: 2; grid-area: auto; color: #b54708; }
+
+.brand .ro { font-size: 11px; font-weight: 500; color: #475467; background: #f2f4f7; border: 1px solid #d0d5dd; border-radius: 10px; padding: 1px 8px; margin-left: 6px; }

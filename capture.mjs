@@ -18,7 +18,7 @@ import os from 'node:os';
 function loadPlaywright() {
   const home = os.homedir();
   // the server runs this with the project folder as cwd, so a project's own tests/e2e Playwright is found
-  const tries = [process.env.PW_DIR, '/tmp/mxtk/pw', path.resolve(process.cwd(), 'tests', 'e2e')].filter(Boolean);
+  const tries = [process.env.PW_DIR, path.resolve(process.cwd(), 'tests', 'e2e')].filter(Boolean);
   try { for (const d of fs.readdirSync(path.join(home, 'Projects'))) tries.push(path.join(home, 'Projects', d)); } catch { /* none */ }
   for (const dir of tries) {
     try { return createRequire(path.join(dir, 'noop.js'))('playwright'); } catch { /* next */ }

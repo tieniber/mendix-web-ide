@@ -1,14 +1,10 @@
-import { renderMicroflow, renderDomainModel, renderPage, takesChildren, activityOutputs } from './diagrams.js';
+import { renderMicroflow, renderDomainModel, renderPage, activityOutputs } from './diagrams.js';
 import { mountPreview, mountCompare } from './preview.js';
 import { canon } from './m/canon.js';
 import { buildSteps, diffSteps, KINDS as STEP_KINDS, oneLine } from './m/steps.js';
-import { parsePageMdl, declaredWidgets, pushSet, describePageOp, pageAlterMdl, applyPageOps, widgetNames, contains, unquote, q as quote } from './pages.js';
+import { parsePageMdl, unquote } from './pages.js';
 import { createEditor } from './editor.js';
-import { isLit, unq, quote as qlit, stmtForm, splitWidget, widgetText, widgetEdit, norm } from './forms.js';
-import {
-  applyOps, pushOp, describeOp, domainModelMdl, microflowMdl, tempId, ATTR_TYPES, IDENT,
-  parseHandles, handleMap, microflowAlterMdl, allFlows,
-} from './edits.js';
+import { parseHandles, handleMap } from './handles.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -19,30 +15,9 @@ const api = async (url, body) => {
   if (!r.ok) throw new Error(j.error || r.statusText);
   return j;
 };
-const SNAP = 10;
-const snap = (v) => Math.round(v / SNAP) * SNAP;
 
 // ------------------------------------------------------------ small form dialog
 
-function ask(title, fields, okLabel = 'OK') {
-  return new Promise((resolve) => {
-    const dlg = document.createElement('dialog');
-    dlg.className = 'ask';
-    dlg.innerHTML = `<form method="dialog"><h3>${esc(title)}</h3>${fields.map((f) => `<label>${esc(f.label)}${
-      f.options
-        ? `<select name="${f.name}">${f.options.map((o) => `<option${o === f.value ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>`
-        : `<input name="${f.name}" value="${esc(f.value ?? '')}" ${f.pattern ? `pattern="${f.pattern}"` : ''} ${f.required ? 'required' : ''} autocomplete="off">`
-    }</label>`).join('')}<p class="hint">${esc(fields.hint || '')}</p><menu><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="primary">${esc(okLabel)}</button></menu></form>`;
-    document.body.appendChild(dlg);
-    dlg.addEventListener('close', () => {
-      const ok = dlg.returnValue === 'ok';
-      const v = Object.fromEntries(new FormData(dlg.querySelector('form')));
-      dlg.remove();
-      resolve(ok ? v : null);
-    });
-    dlg.showModal();
-  });
-}
 
 // ------------------------------------------------------------ explorer
 
@@ -165,14 +140,12 @@ const diagramKind = (n) => (n.type === 'entity' || n.type === 'association' ? 'd
 const editKind = (n) => (n.type === 'microflow' || n.type === 'nanoflow' ? 'mf' : diagramKind(n) === 'domainmodel' ? 'dm' : n.type === 'page' || n.type === 'snippet' ? 'pg' : null);
 const moduleOf = (d) => (d.node.qualifiedName || d.node.label).split('.')[0];
 
-function markDirty(d) { d.tab.classList.toggle('dirty', d.dirty || d.ops.length > 0); }
-
 const viewsOf = (n) => [...(PREVIEWABLE.has(n.type) ? ['preview'] : []), ...(DIAGRAM.has(n.type) ? ['diagram'] : []), ...(FLOWS.has(n.type) ? ['steps'] : []), 'mdl', 'json'];
 async function openDoc(n, view = null) {
   const key = n.type + ':' + (n.qualifiedName || n.label);
   if (docs.has(key)) return activate(key);
   const ek = editKind(n);
-  const d = { key, node: n, ek, view: view && viewsOf(n).includes(view) ? view : viewsOf(n)[0], editor: null, dirty: false, ops: [], loaded: {}, sel: null, mode: null };
+  const d = { key, node: n, ek, view: view && viewsOf(n).includes(view) ? view : viewsOf(n)[0], editor: null, loaded: {}, sel: null, mode: null };
   docs.set(key, d);
 
   d.tab = document.createElement('div');
@@ -181,10 +154,7 @@ async function openDoc(n, view = null) {
   d.tab.addEventListener('click', (e) => (e.target.classList.contains('x') ? closeDoc(key) : activate(key)));
   $('#tabs').appendChild(d.tab);
 
-  const tools = ek === 'dm'
-    ? `<span class="tools"><button data-a="add-entity" title="Then click the canvas where it should go">+ Entity</button><button data-a="connect" title="Drag from one entity to another (or hold Alt while dragging)">Connect</button></span>`
-    : ek === 'mf' ? '<span class="tools hint">Drag objects to move them</span>'
-    : ek === 'pg' ? '<span class="tools hint">Drag widgets to move them; drag from the toolbox to add</span>' : '';
+  const tools = '';
   d.el = document.createElement('div');
   d.el.className = 'doc';
   d.el.innerHTML = `<div class="doc-bar">
@@ -199,8 +169,6 @@ async function openDoc(n, view = null) {
   d.el.querySelector('[data-a=reload]').addEventListener('click', () => reloadDoc(d));
   d.el.querySelector('[data-a=flag]').addEventListener('click', () => flagSelected(d));
   d.el.querySelector('[data-a=inapp]')?.addEventListener('click', () => openInApp(d));
-  d.el.querySelector('[data-a=add-entity]')?.addEventListener('click', () => setMode(d, d.mode === 'add-entity' ? null : 'add-entity'));
-  d.el.querySelector('[data-a=connect]')?.addEventListener('click', () => setMode(d, d.mode === 'connect' ? null : 'connect'));
   $('#docs').appendChild(d.el);
   activate(key);
   showView(d, d.view);
@@ -238,7 +206,7 @@ function stepRowHtml(st, { sel = null, pins = null } = {}) {
 
 async function mountSteps(d, host) {
   const u = await getUnit(d);
-  const doc = d.ops.length ? applyOps(u.doc, d.ops) : u.doc;
+  const doc = u.doc;
   if (!d.objects) d.objects = objectsOf(doc);
   const pins = new Map();
   for (const f of flags.filter((f) => flagOnDoc(f, d) && LIVE.has(f.status))) {
@@ -261,14 +229,6 @@ async function mountSteps(d, host) {
   });
 }
 
-function setMode(d, mode) {
-  d.mode = mode;
-  d.el.querySelector('[data-a=add-entity]')?.classList.toggle('on', mode === 'add-entity');
-  d.el.querySelector('[data-a=connect]')?.classList.toggle('on', mode === 'connect');
-  d.canvas?.classList.toggle('placing', mode === 'add-entity');
-  d.canvas?.classList.toggle('connecting', mode === 'connect');
-}
-
 function scrollOf(d) {
   const el = d.ek === 'pg' ? d.pview?.querySelector('.structure') : d.canvas;
   return el ? [el.scrollLeft, el.scrollTop] : null;
@@ -279,15 +239,12 @@ function restoreScroll(d, sc) {
 }
 
 async function reloadDoc(d, { force = false } = {}) {
-  if (!force && (d.dirty || d.ops.length) && !confirm('Discard unsaved edits in this tab?')) return;
   const sc = scrollOf(d);
-  d.unit = null; d.loaded = {}; d.ops = []; d.dirty = false; d.editor = null; d.canvas = null; d.preview = null; d.objects = null;
-  markDirty(d);
+  d.unit = null; d.loaded = {}; d.editor = null; d.canvas = null; d.preview = null; d.objects = null;
   d.el.querySelector('.stale')?.remove();
   d.el.querySelectorAll('.view').forEach((v) => (v.innerHTML = ''));
   await showView(d, d.view);
   restoreScroll(d, sc);
-  if (d.key === active) renderChanges();
 }
 
 async function getUnit(d) {
@@ -321,28 +278,24 @@ async function showView(d, v) {
       if (d.key === active && d.ek && !(n.type === 'entity')) select(d, d.sel || null);
     } else if (v === 'preview') {
       const u = await getUnit(d);
-      // what the preview shows is the document with any pending edits applied
-      const current = () => (d.ek === 'pg' ? applyPageOps(u.doc, d.ops) : u.doc);
+      const current = () => u.doc;
       if (!d.objects) d.objects = renderPage(current(), () => {}, { editable: false }).objects;
       d.preview = mountPreview(host, { getDoc: current, kind: n.type, api, onSelect: (id, ev) => { if ((ev?.metaKey || ev?.ctrlKey) && id) { const o = d.objects?.get(id); const t = o && targetsOf(d, o)[0]; if (t) return openAt(t.node, t.via.split('.').length === 3 ? t.via : null); } select(d, id); } });
       d.preview.select(d.sel || null);
       if (d.key === active) linksInProps(d);
     } else if (v === 'mdl') {
       const r = await api(`/api/describe?kind=${n.type === 'domainmodel' ? '' : n.type}&qn=${encodeURIComponent(n.qualifiedName || '')}`);
-      d.editor = createEditor(n.type === 'domainmodel' ? '-- A domain model has no single MDL document; open an entity or association, or edit on the diagram.\n' : r.text, () => {
-        if (!d.dirty) { d.dirty = true; markDirty(d); }
-      });
+      d.editor = createEditor(n.type === 'domainmodel' ? '-- A domain model has no single MDL document; open an entity or association.\n' : r.text, null, { readOnly: true });
       host.replaceChildren(d.editor.el);
     } else if (v === 'steps') {
       await mountSteps(d, host);
-      d.loaded.steps = false; // always rebuild: it reflects pending edits and new flags
+      d.loaded.steps = false; // always rebuild: it reflects new flags
     } else if (v === 'json') {
       const u = await getUnit(d);
       const pre = document.createElement('pre');
       pre.style.cssText = 'margin:0;padding:10px;overflow:auto;height:100%;font:12px/1.45 var(--mono)';
-      pre.textContent = JSON.stringify(d.ops.length ? (d.ek === 'pg' ? applyPageOps : applyOps)(u.doc, d.ops) : u.doc, null, 2);
+      pre.textContent = JSON.stringify(u.doc, null, 2);
       host.replaceChildren(pre);
-      d.loaded.json = false; // always rebuild: it reflects pending edits
     }
   } catch (e) {
     d.loaded[v] = false;
@@ -355,7 +308,6 @@ function activate(key) {
   active = key;
   for (const [k, d] of docs) { d.tab.classList.toggle('active', k === key); d.el.classList.toggle('active', k === key); }
   $('.empty', $('#docs')).style.display = docs.size ? 'none' : '';
-  renderChanges();
   renderFlags();
   renderProblems();
   saveTabs();
@@ -365,13 +317,12 @@ function activate(key) {
 
 function closeDoc(key) {
   const d = docs.get(key);
-  if ((d.dirty || d.ops.length) && !confirm(`Discard unsaved edits to ${d.node.label}?`)) return;
   d.tab.remove(); d.el.remove(); docs.delete(key);
   openFlagLast = null;
   activate(docs.size ? [...docs.keys()].pop() : null);
 }
 
-// ------------------------------------------------------------ editable diagrams
+// ------------------------------------------------------------ diagrams
 
 function mountDiagram(d, host) {
   const c = document.createElement('div');
@@ -380,14 +331,13 @@ function mountDiagram(d, host) {
   d.canvas = c;
   host.replaceChildren(c);
   c.addEventListener('pointerdown', (e) => onPointerDown(d, e));
-  setMode(d, d.mode);
   renderDiagram(d);
-  if (d.ek === 'mf') mountPalette(d, host);
+  if (d.ek === 'mf' && !d.handles) loadHandles(d).catch(() => {});
 }
 
-function renderDiagram(d, preview = null) {
+function renderDiagram(d) {
   if (d.ek === 'pg') return renderPageView(d);
-  const doc = applyOps(d.unit.doc, preview ? [...d.ops, preview] : d.ops);
+  const doc = d.unit.doc;
   d.finalDoc = doc;
   const r = d.ek === 'mf' ? renderMicroflow(doc, activityOutputs(doc, projectTypes)) : renderDomainModel(doc);
   const c = d.canvas;
@@ -397,12 +347,11 @@ function renderDiagram(d, preview = null) {
     <defs>
       <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#5b6675"/></marker>
       <marker id="arrErr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#d92d20"/></marker>
-    </defs>${r.markup}<line class="rubber" x1="0" y1="0" x2="0" y2="0" visibility="hidden"/></svg>${r.empty ? `<div class="canvas-note">${esc(r.empty)}</div>` : ''}`;
+    </defs>${r.markup}</svg>${r.empty ? `<div class="canvas-note">${esc(r.empty)}</div>` : ''}`;
   c.scrollLeft = sl; c.scrollTop = st;
   d.offset = r.offset;
   d.objects = r.objects;
   if (d.sel) c.querySelector(`[data-id="${CSS.escape(d.sel)}"]`)?.classList.add('sel');
-  if (d.ops.length && preview === null) d.tab.classList.add('dirty');
   drawPins(d);
 }
 
@@ -441,208 +390,30 @@ function selectPanel(d, id) {
   showProps(o);
 }
 
-let drag = null;
 
 function onPointerDown(d, e) {
   if (e.button !== 0) return;
   const g = e.target.closest('[data-id]');
-  if (d.mode === 'add-entity') { e.preventDefault(); return addEntityAt(d, modelPoint(d, e)); }
-  if (!g) { select(d, null); return; }
-  const kind = g.dataset.drag;
-  if (!kind) { select(d, g.dataset.id); return; }
-  e.preventDefault();
-  d.canvas.focus({ preventScroll: true });
-  const connect = kind === 'entity' && (d.mode === 'connect' || e.altKey);
-  drag = { d, id: g.dataset.id, kind, sx: e.clientX, sy: e.clientY, moved: false, connect, start: modelPoint(d, e), raf: 0, last: null };
-  window.addEventListener('pointermove', onPointerMove);
-  window.addEventListener('pointerup', onPointerUp, { once: true });
+  select(d, g ? g.dataset.id : null);
 }
 
-function moveOp(d, id, kind, dx, dy) {
-  if (kind === 'entity') {
-    const ent = d.finalDoc.Entities.find((x) => x.$ID === id) || {};
-    return { k: 'entity.move', id, name: ent.Name, dx, dy };
-  }
-  const o = d.objects.get(id) || {};
-  const words = (t) => String(t || '').split('$').pop().replace(/Action$/, '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
-  const a = o.Action || {};
-  const target = String(a.MicroflowCall?.Microflow || a.NanoflowCall?.Nanoflow || a.FormSettings?.Form || a.JavaAction || a.JavaScriptAction || a.RetrieveSource?.Entity || '').split('.').pop();
-  const v = a.OutputVariableName || a.VariableName || a.ChangeVariableName || a.CommitVariableName || '';
-  const what = o.Action ? `${words(a.$Type)}${target ? ' ' + target : v ? ' $' + v : ''}` : words(o.$Type);
-  const label = what + (o.Caption && !o.Action ? ` "${o.Caption.slice(0, 30)}"` : o.Name ? ` ${o.Name}` : '');
-  return { k: 'mf.move', id, label, dx, dy };
-}
 
-function onPointerMove(e) {
-  const s = drag;
-  if (!s) return;
-  const dx = e.clientX - s.sx, dy = e.clientY - s.sy;
-  if (!s.moved && Math.hypot(dx, dy) < 4) return;
-  s.moved = true;
-  if (s.connect) {
-    const line = s.d.canvas.querySelector('.rubber');
-    const [mx, my] = modelPoint(s.d, e);
-    const [x0, y0] = [s.start[0] + s.d.offset[0], s.start[1] + s.d.offset[1]];
-    line.setAttribute('x1', x0); line.setAttribute('y1', y0);
-    line.setAttribute('x2', mx + s.d.offset[0]); line.setAttribute('y2', my + s.d.offset[1]);
-    line.setAttribute('visibility', 'visible');
-    return;
-  }
-  s.last = [snap(dx), snap(dy)];
-  if (!s.raf) s.raf = requestAnimationFrame(() => { s.raf = 0; renderDiagram(s.d, moveOp(s.d, s.id, s.kind, ...s.last)); });
-}
 
-async function onPointerUp(e) {
-  window.removeEventListener('pointermove', onPointerMove);
-  const s = drag;
-  drag = null;
-  if (!s) return;
-  if (s.raf) cancelAnimationFrame(s.raf);
-  const d = s.d;
-  if (!s.moved) { select(d, s.id); return; }
-  if (s.connect) {
-    d.canvas.querySelector('.rubber')?.setAttribute('visibility', 'hidden');
-    const target = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-drag="entity"]');
-    if (target && target.dataset.id !== s.id) await connectEntities(d, s.id, target.dataset.id);
-    return;
-  }
-  const [dx, dy] = s.last || [0, 0];
-  if (dx || dy) pushOp(d.ops, moveOp(d, s.id, s.kind, dx, dy));
-  afterEdit(d);
-}
 
-function afterEdit(d) {
-  renderDiagram(d);
-  markDirty(d);
-  renderChanges();
-  if (d.sel) select(d, d.objects.has(d.sel) ? d.sel : null);
-}
 
-const entityNames = (d) => new Set((d.finalDoc.Entities || []).map((e) => e.Name.toLowerCase()));
 
-async function addEntityAt(d, [x, y]) {
-  setMode(d, null);
-  const v = await ask('New entity', [
-    { name: 'name', label: 'Name', required: true, pattern: IDENT.source.slice(1, -1) },
-    { name: 'persistence', label: 'Persistence', options: ['persistent', 'non-persistent'], value: 'persistent' },
-  ], 'Add');
-  if (!v) return;
-  if (entityNames(d).has(v.name.toLowerCase())) return alert(`An entity named ${v.name} already exists in ${moduleOf(d)}.`);
-  const id = tempId();
-  d.ops.push({ k: 'entity.add', id, name: v.name, persistent: v.persistence === 'persistent', x: snap(x), y: snap(y) });
-  d.sel = id;
-  afterEdit(d);
-}
 
-async function connectEntities(d, fromId, toId) {
-  const ents = d.finalDoc.Entities;
-  const a = ents.find((e) => e.$ID === fromId), b = ents.find((e) => e.$ID === toId);
-  const v = await ask(`Association ${a.Name} → ${b.Name}`, Object.assign([
-    { name: 'name', label: 'Name', value: `${a.Name}_${b.Name}`, required: true, pattern: IDENT.source.slice(1, -1) },
-    { name: 'type', label: 'Type', options: ['Reference', 'ReferenceSet'], value: 'Reference' },
-  ], { hint: `Reference: many ${a.Name} objects point to one ${b.Name}. ReferenceSet: many-to-many.` }), 'Add');
-  if (!v) return;
-  const taken = new Set([...(d.finalDoc.Associations || []), ...(d.finalDoc.CrossAssociations || [])].map((x) => x.Name.toLowerCase()));
-  if (taken.has(v.name.toLowerCase())) return alert(`An association named ${v.name} already exists.`);
-  // anchor on the facing sides
-  const [ax, ay] = pt(a.Location), [bx, by] = pt(b.Location);
-  const horiz = Math.abs(bx - ax) >= Math.abs(by - ay);
-  const fromAnchor = horiz ? (bx > ax ? '100;50' : '0;50') : (by > ay ? '50;100' : '50;0');
-  const toAnchor = horiz ? (bx > ax ? '0;50' : '100;50') : (by > ay ? '50;0' : '50;100');
-  const id = tempId();
-  d.ops.push({ k: 'assoc.add', id, name: v.name, from: a.Name, to: b.Name, fromId, toId, type: v.type, fromAnchor, toAnchor });
-  d.sel = id;
-  afterEdit(d);
-}
 
 // removing a pending "add" also removes every later edit that depends on it
-function dropPending(d, id) {
-  const deps = new Set([id]);
-  d.ops = d.ops.filter((op) => {
-    if (op.id === id) return false;
-    if (deps.has(op.entityId) || deps.has(op.fromId) || deps.has(op.toId) || [...deps].some((x) => String(op.flowId || '').startsWith(x + '-'))) { if (op.id) deps.add(op.id); return false; }
-    return true;
-  });
-}
 
-function deleteSelected(d) {
-  const o = d.sel && d.objects.get(d.sel);
-  if (!o || d.ek !== 'dm') return;
-  if (o.$Type === 'DomainModels$EntityImpl') {
-    if (String(o.$ID).startsWith('new-')) dropPending(d, o.$ID);
-    else {
-      if (!confirm(`Delete entity ${o.Name}?\n\nThis drops its database table and every row in it when the app next starts, and breaks anything that still refers to it (the gate will report those).`)) return;
-      d.ops.push({ k: 'entity.drop', id: o.$ID, name: o.Name });
-    }
-  } else if (o.$Type === 'DomainModels$Association' || o.$Type === 'DomainModels$CrossAssociation') {
-    if (String(o.$ID).startsWith('new-')) dropPending(d, o.$ID);
-    else {
-      if (!confirm(`Delete association ${o.Name}?`)) return;
-      d.ops.push({ k: 'assoc.drop', id: o.$ID, name: o.Name });
-    }
-  } else return;
-  d.sel = null;
-  afterEdit(d);
-}
 
-document.addEventListener('keydown', (e) => {
-  if (!['Delete', 'Backspace'].includes(e.key)) return;
-  if (e.target.closest('input, textarea, select, dialog')) return;
-  const d = activeDoc();
-  if (d?.view === 'diagram' && d.ek === 'dm') { e.preventDefault(); deleteSelected(d); }
-  if (d?.view === 'diagram' && d.ek === 'mf') { e.preventDefault(); deleteActivity(d); }
-  if (d?.view === 'diagram' && d.ek === 'pg') { e.preventDefault(); deleteWidget(d); }
-});
 
 
 // ------------------------------------------------------------ microflow activities
 
 // statements typed into a branch or body field, one per line, indented
-const block = (txt) => (String(txt || '').trim() ? String(txt).trim().split('\n').map((l) => '  ' + l.trim()).join('\n') + '\n' : '');
 
 // Each palette entry: fields for the dialog, and a builder that turns them into one MDL statement.
-const PALETTE = [
-  { group: 'Variables' },
-  { key: 'declare', label: 'Create variable', fields: [['name', 'Name', 'NewValue'], ['type', 'Type', 'String', ['String', 'Integer', 'Long', 'Decimal', 'Boolean', 'DateTime']], ['value', 'Value', "''"]],
-    build: (f) => `declare $${f.name} ${f.type}${f.value ? ' = ' + f.value : ''};` },
-  { key: 'set', label: 'Change variable', fields: [['var', 'Variable', '', 'vars'], ['value', 'New value', '']], build: (f) => `set $${f.var} = ${f.value};` },
-  { group: 'Flow control' },
-  { key: 'if', label: 'Decision', fields: [['cond', 'Condition', '', 'expr'], ['then', 'Then (statements)', '', 'area'], ['else', 'Else (statements, optional)', '', 'area']],
-    build: (f) => `if ${f.cond || 'true'} then\n${block(f.then)}${f.else && f.else.trim() ? `else\n${block(f.else)}` : ''}end if;` },
-  { key: 'loop', label: 'Loop over list', fields: [['item', 'Item variable', 'Item'], ['list', 'List', '', 'vars'], ['body', 'Body (statements)', '', 'area']],
-    build: (f) => `loop $${f.item} in $${f.list} begin\n${block(f.body)}end loop;` },
-  { key: 'while', label: 'While loop', fields: [['cond', 'While (condition)', '', 'expr'], ['body', 'Body (statements)', '', 'area']],
-    build: (f) => `while ${f.cond || 'false'} begin\n${block(f.body)}end while;` },
-  { group: 'Objects' },
-  { key: 'create', label: 'Create object', fields: [['name', 'Variable', 'NewObject'], ['entity', 'Entity', '', 'entities'], ['members', 'Members (Attr = value, …)', '']],
-    build: (f) => `$${f.name} = create ${f.entity} (${f.members});` },
-  { key: 'change', label: 'Change object', fields: [['var', 'Object', '', 'vars'], ['members', 'Members (Attr = value, …)', '']], build: (f) => `change $${f.var} (${f.members});` },
-  { key: 'retrieve', label: 'Retrieve', fields: [['name', 'Variable', 'Result'], ['entity', 'Entity', '', 'entities'], ['where', 'Where (XPath, optional)', ''], ['range', 'Range', 'all', ['all', 'first']]],
-    build: (f) => `retrieve $${f.name} from ${f.entity}${f.where ? ` where ${f.where}` : ''}${f.range === 'first' ? ' first' : ''};` },
-  { key: 'commit', label: 'Commit', fields: [['var', 'Object or list', '', 'vars']], build: (f) => `commit $${f.var};` },
-  { key: 'delete', label: 'Delete', fields: [['var', 'Object or list', '', 'vars']], build: (f) => `delete $${f.var};` },
-  { group: 'Calls' },
-  { key: 'call', label: 'Call microflow', fields: [['result', 'Result variable (optional)', ''], ['flow', 'Microflow', '', 'microflows'], ['args', 'Arguments (Param = value, …)', '']],
-    build: (f) => `${f.result ? `$${f.result} = ` : ''}call microflow ${f.flow}(${f.args});` },
-  { group: 'Client' },
-  { key: 'show', label: 'Show page', fields: [['page', 'Page', '', 'pages'], ['args', 'Arguments (Param = $value, …)', '']], build: (f) => `show page ${f.page}${f.args ? ` (${f.args})` : ''};` },
-  { key: 'close', label: 'Close page', fields: [], build: () => 'close page;' },
-  { key: 'message', label: 'Show message', fields: [['text', 'Message', ''], ['type', 'Type', 'information', ['information', 'warning', 'error']]],
-    build: (f) => `show message '${String(f.text).replace(/'/g, "''")}' type ${f.type};` },
-  { key: 'feedback', label: 'Validation feedback', fields: [['target', 'Member ($Obj/Attr)', ''], ['text', 'Message', '']],
-    build: (f) => `validation feedback ${f.target} message '${String(f.text).replace(/'/g, "''")}';` },
-  { group: 'Other' },
-  { key: 'log', label: 'Log message', fields: [['level', 'Level', 'info', ['info', 'warning', 'error', 'debug']], ['node', 'Log node', 'Application'], ['text', 'Message', '']],
-    build: (f) => `log ${f.level} node '${f.node}' '${String(f.text).replace(/'/g, "''")}';` },
-  { key: 'custom', label: 'Any statement…', fields: [], build: () => '' },
-];
-
-function treeNames(type) {
-  const out = [];
-  const walk = (n) => { if (n.type === type && n.qualifiedName && !n.qualifiedName.startsWith('System.')) out.push(n.qualifiedName); (n.children || []).forEach(walk); };
-  treeData.forEach(walk);
-  return out;
-}
 
 async function loadHandles(d) {
   const r = await api(`/api/describe?kind=${d.node.type}&qn=${encodeURIComponent(d.node.qualifiedName)}&handles=1`);
@@ -651,385 +422,28 @@ async function loadHandles(d) {
   return d.handles;
 }
 
-function mountPalette(d, host) {
-  d.canvas.classList.add('with-palette');
-  const pal = document.createElement('div');
-  pal.className = 'palette';
-  pal.innerHTML = '<div class="ph">Toolbox</div>' + PALETTE.map((p) => (p.group ? `<div class="ph" style="margin-top:4px">${esc(p.group)}</div>` : `<button draggable="true" data-p="${p.key}" title="Drag onto a flow line, or select an activity and click">${esc(p.label)}</button>`)).join('') +
-    '<div class="note">Drag onto a flow. Double-click an activity to edit it; Delete removes it.</div>';
-  host.appendChild(pal);
-  loadHandles(d).then((h) => {
-    if (h.ok) return;
-    pal.classList.add('off');
-    pal.querySelector('.note').textContent = 'This mxcli prints no activity handles for this flow (nanoflows), so activities can only be moved here. Edit it in the MDL view.';
-  });
-  pal.addEventListener('dragstart', (e) => {
-    const b = e.target.closest('[data-p]');
-    if (!b || !d.handles?.ok) { e.preventDefault(); return; }
-    e.dataTransfer.setData('text/x-mx-palette', b.dataset.p);
-    e.dataTransfer.effectAllowed = 'copy';
-  });
-  pal.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-p]');
-    if (!b || !d.handles?.ok) return;
-    const outs = d.sel ? allFlows(d.finalDoc).filter((f) => f.OriginPointer === d.sel && f.$Type !== 'Microflows$AnnotationFlow' && !f.IsErrorHandler) : [];
-    if (outs.length !== 1) return alert('Drag the item onto a flow line, or first select an activity with one outgoing flow: the new activity goes right after it.');
-    insertOnFlow(d, outs[0].$ID, b.dataset.p);
-  });
-  const flowAt = (e) => document.elementFromPoint(e.clientX, e.clientY)?.closest('g[data-kind=flow]');
-  let hot = null;
-  const setHot = (g) => { if (hot !== g) { hot?.classList.remove('drop-target'); hot = g; hot?.classList.add('drop-target'); } };
-  d.canvas.addEventListener('dragover', (e) => {
-    if (!e.dataTransfer.types.includes('text/x-mx-palette')) return;
-    e.preventDefault();
-    setHot(flowAt(e));
-  });
-  d.canvas.addEventListener('dragleave', (e) => { if (!d.canvas.contains(e.relatedTarget)) setHot(null); });
-  d.canvas.addEventListener('drop', (e) => {
-    const key = e.dataTransfer.getData('text/x-mx-palette');
-    const g = flowAt(e);
-    setHot(null);
-    if (!key) return;
-    e.preventDefault();
-    if (!g) return alert('Drop it on a flow line (the arrow between two activities).');
-    insertOnFlow(d, g.dataset.id, key);
-  });
-  d.canvas.addEventListener('dblclick', (e) => {
-    const g = e.target.closest('[data-id]');
-    if (g) editActivity(d, g.dataset.id);
-  });
-}
 
 // Where on a flow mxcli can insert: after its origin when that is a plain activity with one way
 // out, else before its destination when that has one way in. Decisions and merges are refused by
 // ALTER, so they are refused here first, with the reason.
-function resolveInsert(d, flowId) {
-  const flows = allFlows(d.finalDoc).filter((f) => f.$Type !== 'Microflows$AnnotationFlow');
-  const f = flows.find((x) => x.$ID === flowId);
-  if (!f) return { error: 'That flow no longer exists.' };
-  const a = d.objects.get(f.OriginPointer), b = d.objects.get(f.DestinationPointer);
-  const ha = d.handles.map.get(f.OriginPointer), hb = d.handles.map.get(f.DestinationPointer);
-  const outs = flows.filter((x) => x.OriginPointer === f.OriginPointer).length;
-  const ins = flows.filter((x) => x.DestinationPointer === f.DestinationPointer).length;
-  const plain = (o, h) => h && (o?.$Type === 'Microflows$ActionActivity' || o?.$Type === 'Microflows$LoopedActivity') && !['guarded'].includes(h.kind);
-  if (plain(a, ha) && outs === 1 && !f.IsErrorHandler) return { where: 'after', target: ha.handle };
-  if (hb && ins === 1 && b?.$Type !== 'Microflows$ExclusiveMerge') return { where: 'before', target: hb.handle };
-  // a pending activity has no handle yet: chain onto the stored neighbour on the far side
-  const pendA = String(f.OriginPointer).startsWith('new-'), pendB = String(f.DestinationPointer).startsWith('new-');
-  if (pendA && hb) return { where: 'before', target: hb.handle };
-  if (pendB && plain(a, ha)) return { where: 'after', target: ha.handle };
-  const why = a?.$Type === 'Microflows$ExclusiveSplit' ? 'it leaves a decision, and mxcli cannot insert right after a decision'
-    : b?.$Type === 'Microflows$ExclusiveMerge' || ins > 1 ? 'it enters a merge, which several flows join'
-    : f.IsErrorHandler ? 'it is an error-handler flow'
-    : 'neither end is an activity mxcli can address here';
-  return { error: `Cannot insert on this flow: ${why}. Drop it on a flow between two plain activities.` };
-}
 
-function statementDialog({ title, where, item, stmt, d, opFor }) {
-  return new Promise((resolve) => {
-    const dl = (list, id) => `<datalist id="${id}">${list.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>`;
-    const lists = { vars: d.handles.vars, entities: treeNames('entity'), microflows: treeNames('microflow'), pages: treeNames('page') };
-    const fields = item?.fields || [];
-    const dlg = document.createElement('dialog');
-    dlg.className = 'ask stmt';
-    dlg.innerHTML = `<form method="dialog"><h3>${esc(title)}</h3><div class="where">${esc(where || '')}</div>
-      <div class="grid">${fields.map(([name, label, value, opt]) => `<label>${esc(label)}${
-        Array.isArray(opt) ? `<select name="${name}">${opt.map((o) => `<option${o === value ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>`
-          : opt === 'area' ? `<textarea name="${name}" class="small" spellcheck="false" placeholder="e.g. log info 'done';">${esc(value)}</textarea>`
-          : `<input name="${name}" value="${esc(value)}" ${opt && opt !== 'expr' ? `list="dl-${opt}"` : ''} autocomplete="off" ${opt === 'expr' ? 'placeholder="e.g. $Order/Total > 0" class="mono"' : ''}>`}</label>`).join('')}</div>
-      ${Object.entries(lists).map(([k, v]) => dl(v, 'dl-' + k)).join('')}
-      <label>MDL statement<textarea name="stmt" spellcheck="false"></textarea></label>
-      <div class="res"></div>
-      <menu><button value="cancel" formnovalidate>Cancel</button><button type="button" data-a="check">Check</button><button value="ok" class="primary">OK</button></menu></form>`;
-    document.body.appendChild(dlg);
-    const ta = dlg.querySelector('textarea[name=stmt]');
-    let touched = false;
-    const rebuild = () => { if (touched || !item) return; ta.value = item.build(Object.fromEntries(new FormData(dlg.querySelector('form')))); };
-    ta.value = stmt ?? '';
-    if (item && stmt == null) rebuild();
-    ta.addEventListener('input', () => { touched = true; });
-    dlg.querySelectorAll('.grid input, .grid select, .grid textarea').forEach((x) => x.addEventListener('input', rebuild));
-    const res = dlg.querySelector('.res');
-    dlg.querySelector('[data-a=check]').addEventListener('click', async () => {
-      res.className = 'res'; res.textContent = 'Checking…';
-      const kind = d.node.type === 'nanoflow' ? 'nanoflow' : 'microflow';
-      const mdl = `mdl 1;\n\n${microflowAlterMdl(kind, d.node.qualifiedName, [opFor(ta.value.trim())])}`;
-      // (a single edit, so the dialog can say whether THIS statement is acceptable here)
-      const r = await api('/api/check', { mdl });
-      const errs = (r.violations || []).filter((v) => v.severity === 'error');
-      res.className = 'res ' + (errs.length ? 'bad' : 'good');
-      res.textContent = errs.length ? errs.map((v) => v.message).join('\n') : '✓ Valid against the stored flow (checked on its own, without your other pending changes).';
-    });
-    dlg.addEventListener('close', () => {
-      const v = dlg.returnValue === 'ok' ? ta.value.trim() : null;
-      dlg.remove();
-      resolve(v);
-    });
-    dlg.showModal();
-    (dlg.querySelector('.grid input, .grid textarea') || ta).focus();
-  });
-}
 
-async function insertOnFlow(d, flowId, key) {
-  const t = resolveInsert(d, flowId);
-  if (t.error) return alert(t.error);
-  const f = allFlows(d.finalDoc).find((x) => x.$ID === flowId);
-  const outer = f && enclosingLoop(d, f.OriginPointer);
-  if (outer && ['if', 'loop', 'while'].includes(key)) {
-    return alert('Inside a loop body ALTER inserts plain activities only, not a decision or another loop. Double-click the loop to edit its whole body instead.');
-  }
-  const item = PALETTE.find((p) => p.key === key);
-  const opFor = (stmt) => ({ k: 'mf.insert', where: t.where, target: t.target, stmt });
-  const stmt = await statementDialog({ title: item.label, where: `insert ${t.where} ${t.target}`, item, d, opFor });
-  if (!stmt) return;
-  const id = tempId();
-  d.ops.push({ ...opFor(stmt), id, flowId });
-  d.sel = id;
-  afterEdit(d);
-}
 
 // the loop whose body holds this object, if any
-function enclosingLoop(d, id) {
-  const walk = (coll, loop) => {
-    for (const o of coll?.Objects || []) {
-      if (o.$ID === id) return loop;
-      if (o.ObjectCollection) { const r = walk(o.ObjectCollection, o); if (r !== undefined) return r; }
-    }
-    return undefined;
-  };
-  return walk(d.finalDoc.ObjectCollection, null) || null;
-}
 
-function pendingInsertOf(d, id) { return d.ops.find((op) => op.k === 'mf.insert' && op.id === id); }
 
-async function editActivity(d, id) {
-  const ins = pendingInsertOf(d, id);
-  if (ins) {
-    const args = { title: 'Edit new activity', where: `insert ${ins.where} ${ins.target}`, stmt: ins.stmt, d, opFor: (s) => ({ ...ins, stmt: s }) };
-    let stmt = await statementForm(d, args);
-    if (stmt === undefined) stmt = await statementDialog(args);
-    if (stmt) { ins.stmt = stmt; afterEdit(d); }
-    return;
-  }
-  const h = d.handles?.map.get(id);
-  if (!h) return d.handles?.ok && alert('mxcli has no handle for this object, so it cannot be edited from the diagram. Use the MDL view.');
-  if (h.kind === 'elsif') return alert('This decision is an ELSIF arm of the decision before it. Edit that decision; the ELSIF is part of its block.');
-  const outer = enclosingLoop(d, id);
-  if (outer && h.kind !== 'activity' && d.handles.map.get(outer.$ID)) {
-    if (!confirm(`This ${h.kind === 'if' ? 'decision' : h.kind} sits inside a loop body, and inside a loop body ALTER only changes plain activities.\n\nEdit the whole body of the loop instead?`)) return;
-    return editActivity(d, outer.$ID);
-  }
-  if (h.kind === 'guarded' || h.kind === 'return') return alert(`This is ${h.kind === 'guarded' ? 'an activity with an error handler' : 'an end event'}; ALTER cannot replace it. Use the MDL view.`);
-  // a loop: edit its body, keeping the loop itself (replace body of)
-  if (h.kind === 'loop' || h.kind === 'while') {
-    const prev = [...d.ops].reverse().find((op) => op.k === 'mf.body' && op.id === id);
-    const opFor = (s) => ({ k: 'mf.body', target: h.handle, stmt: s });
-    const before = prev ? prev.stmt : h.body;
-    const stmt = await statementDialog({ title: 'Edit loop body', where: `replace body of ${h.handle}`, stmt: before, d, opFor });
-    if (stmt == null || stmt === before.trim()) return;
-    if (prev) prev.stmt = stmt; else d.ops.push({ ...opFor(stmt), id });
-    return afterEdit(d);
-  }
-  // an activity, or a decision (replaced whole: mxcli accepts that for decisions of the shape an insert makes)
-  const prev = [...d.ops].reverse().find((op) => op.k === 'mf.replace' && op.id === id);
-  const opFor = (s) => ({ k: 'mf.replace', target: h.handle, stmt: s });
-  const current = h.kind === 'activity' ? h.stmt : h.block;
-  const before = prev ? prev.stmt : current;
-  const args = { title: h.kind === 'activity' ? 'Edit activity' : 'Edit decision', where: `replace ${h.handle}`, stmt: before, d, opFor };
-  let stmt = h.kind === 'activity' ? await statementForm(d, args) : undefined;
-  if (stmt === undefined) stmt = await statementDialog(args);
-  if (!stmt || stmt === before.trim()) return;
-  if (prev) prev.stmt = stmt; else d.ops.push({ ...opFor(stmt), id });
-  afterEdit(d);
-}
 
-function deleteActivity(d) {
-  const id = d.sel;
-  if (!id) return;
-  if (pendingInsertOf(d, id)) { dropPending(d, id); d.sel = null; return afterEdit(d); }
-  const h = d.handles?.map.get(id);
-  if (!h) return;
-  if (h.kind === 'return') return alert('An end event cannot be dropped on its own.');
-  if (h.kind === 'elsif') return alert('This is an ELSIF arm; it goes with the decision it belongs to.');
-  if (d.ops.some((op) => op.k === 'mf.drop' && op.id === id)) return;
-  d.ops = d.ops.filter((op) => !((op.k === 'mf.replace' || op.k === 'mf.body') && op.id === id));
-  d.ops.push({ k: 'mf.drop', id, target: h.handle });
-  afterEdit(d);
-}
 
 function activityPanel(d, o) {
   const h = d.handles?.map.get(o.$ID);
-  const ins = pendingInsertOf(d, o.$ID);
-  const rep = [...d.ops].reverse().find((op) => (op.k === 'mf.replace' || op.k === 'mf.body') && op.id === o.$ID);
-  const dropped = d.ops.some((op) => op.k === 'mf.drop' && op.id === o.$ID);
   const isLoop = h && (h.kind === 'loop' || h.kind === 'while');
-  const stmt = ins?.stmt ?? rep?.stmt ?? (isLoop ? h.body : h?.kind === 'activity' ? h.stmt : h?.block) ?? '';
-  const editable = ins || (h && !['guarded', 'return', 'elsif'].includes(h.kind));
+  const stmt = (isLoop ? h.body : h?.kind === 'activity' ? h.stmt : h?.block) ?? '';
   $('#props').innerHTML = `<h4>${esc(String(o.$Type || '').replace('$', ' › '))}</h4>
-    ${ins ? '<p class="muted">New: pending.</p>' : h ? `<div class="muted" style="font-size:11px">handle</div><div class="stmt-pre">${esc(h.handle)}</div>` : '<p class="muted">No handle: not editable from the diagram.</p>'}
-    ${stmt ? `<div class="muted" style="font-size:11px">${isLoop ? 'Loop body' : 'MDL'}${rep ? ' (edited)' : ''}</div><div class="stmt-pre">${esc(stmt)}</div>` : ''}
-    ${dropped ? '<p class="muted">Pending delete. Undo it in the Changes tab.</p>' : ''}
-    ${editable && !dropped ? `<button data-a="edit">${isLoop ? 'Edit body' : h?.kind === 'if' ? 'Edit decision' : 'Edit statement'}</button> ` : ''}${(ins || (h && !['return', 'elsif'].includes(h.kind))) && !dropped ? '<button class="danger" data-a="del" style="margin-top:0">Delete</button>' : ''}
+    ${stmt ? `<div class="muted" style="font-size:11px">${isLoop ? 'Loop body' : 'MDL'}</div><div class="stmt-pre">${esc(stmt)}</div>` : ''}
     <details style="margin-top:12px"><summary>All properties</summary>${rawProps(o)}</details>`;
-  $('#props [data-a=edit]')?.addEventListener('click', () => editActivity(d, o.$ID));
-  $('#props [data-a=del]')?.addEventListener('click', () => deleteActivity(d));
 }
 
 // ------------------------------------------------------------ properties
-
-// ------------------------------------------------------------ structured edit forms
-
-// Values that are a plain text literal are edited as text (the quotes are added back); anything
-// else is an expression and is edited as written.
-function valueCell(v, listId) {
-  const lit = v !== '' && isLit(v);
-  const shown = lit ? unq(v) : v;
-  const multi = String(shown).includes('\n');
-  return `<select class="mode" title="Text: typed as is (quoted for you). Expression: written as MDL, e.g. $Order/Total or 'a' + $b" aria-label="Value kind"><option value="t"${lit ? ' selected' : ''}>Text</option><option value="x"${lit ? '' : ' selected'}>Expr</option></select>${
-    multi ? `<textarea class="v" rows="3" spellcheck="false">${esc(shown)}</textarea>` : `<input class="v" value="${esc(shown)}" ${listId ? `list="${listId}"` : ''} autocomplete="off" spellcheck="false">`}`;
-}
-const readValue = (cell) => {
-  const v = cell.querySelector('.v').value;
-  return cell.querySelector('.mode').value === 't' ? qlit(v) : v.trim();
-};
-
-let kvSeq = 0;
-// name = value rows. keys: suggestions for names; valuesFor(key): suggestions for a value.
-function kvEditor(rows, { keys = [], valuesFor = () => [], keyLabel = 'Name', addLabel = '+ Add' } = {}) {
-  const id = 'kv' + kvSeq++;
-  const el = document.createElement('div');
-  el.className = 'kv';
-  const dl = (list, lid) => `<datalist id="${lid}">${list.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>`;
-  const row = ([k, v], i) => `<tr><td><input class="k" value="${esc(k)}" list="${id}-keys" autocomplete="off" spellcheck="false" aria-label="${keyLabel}"></td><td class="val">${valueCell(v, `${id}-v${i}`)}${dl(valuesFor(k), `${id}-v${i}`)}</td><td><button type="button" class="x" title="Remove" aria-label="Remove ${esc(k)}">×</button></td></tr>`;
-  let n = 0;
-  el.innerHTML = `<table><tbody>${rows.map((r) => row(r, n++)).join('')}</tbody></table>${dl(keys, id + '-keys')}<button type="button" class="add">${addLabel}</button>`;
-  const body = el.querySelector('tbody');
-  el.addEventListener('click', (e) => {
-    if (e.target.closest('.x')) { e.target.closest('tr').remove(); el.dispatchEvent(new Event('input', { bubbles: true })); }
-    if (e.target.closest('.add')) { body.insertAdjacentHTML('beforeend', row(['', ''], n++)); body.lastElementChild.querySelector('.k').focus(); }
-  });
-  // a name typed in: offer the values that fit it
-  el.addEventListener('change', (e) => {
-    if (!e.target.classList.contains('k')) return;
-    const td = e.target.closest('tr').querySelector('.val');
-    const lid = td.querySelector('datalist').id;
-    td.querySelector('datalist').outerHTML = dl(valuesFor(e.target.value.trim()), lid);
-  });
-  return { el, read: () => [...body.rows].map((tr) => [tr.querySelector('.k').value.trim(), readValue(tr.querySelector('.val'))]).filter(([k]) => k) };
-}
-
-// Render a form's fields into `host`; returns read() → values.
-// spec: [name, label, type, options]. lists: name → suggestions; kvOpts(name, values) → kvEditor options.
-function renderForm(host, spec, values, { lists = {}, kvOpts = () => ({}) } = {}) {
-  const editors = {};
-  host.innerHTML = '';
-  for (const [name, label, type, opts] of spec) {
-    const wrap = document.createElement('label');
-    wrap.className = 'ff ff-' + type;
-    const v = values[name];
-    if (type === 'kv') {
-      wrap.innerHTML = `<span>${esc(label)}</span>`;
-      const kv = kvEditor(v || [], kvOpts(name, values));
-      wrap.appendChild(kv.el);
-      editors[name] = () => kv.read();
-      wrap.classList.add('wide');
-    } else if (type === 'check') {
-      wrap.innerHTML = `<span class="chk"><input type="checkbox" ${v ? 'checked' : ''}> ${esc(label)}</span>`;
-      editors[name] = () => wrap.querySelector('input').checked;
-    } else if (type === 'select') {
-      wrap.innerHTML = `${esc(label)}<select>${opts.map((o) => `<option value="${esc(o)}"${o === v ? ' selected' : ''}>${esc(o || '(default)')}</option>`).join('')}</select>`;
-      editors[name] = () => wrap.querySelector('select').value;
-    } else if (type === 'str') {
-      wrap.innerHTML = `${esc(label)}<span class="val">${valueCell(v ?? '', '')}</span>`;
-      editors[name] = () => readValue(wrap.querySelector('.val'));
-      wrap.classList.add('wide');
-    } else {
-      const list = lists[type] || lists[name];
-      const lid = list ? `ff-${name}-${kvSeq++}` : '';
-      const big = type === 'expr' && String(v ?? '').length > 50;
-      wrap.innerHTML = `${esc(label)}${big ? `<textarea class="small mono" spellcheck="false">${esc(v ?? '')}</textarea>` : `<input value="${esc(v ?? '')}" ${lid ? `list="${lid}"` : ''} autocomplete="off" spellcheck="false" class="${type === 'expr' ? 'mono' : ''}">`}${lid ? `<datalist id="${lid}">${list.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>` : ''}`;
-      if (big || type === 'expr') wrap.classList.add('wide');
-      editors[name] = () => wrap.querySelector('input, textarea').value.trim();
-    }
-    host.appendChild(wrap);
-  }
-  return () => Object.fromEntries(Object.entries(editors).map(([k, f]) => [k, f()]));
-}
-
-// A dialog with a Properties tab (the form) and an MDL tab (the text), kept in step.
-// parse(mdl) → values or null; build(values) → mdl; check(mdl) → Promise<{ok, text}>.
-// Resolves with the final MDL, or null when cancelled.
-function formDialog({ title, where, spec, values, parse, build, check, lists, kvOpts, note }) {
-  return new Promise((resolve) => {
-    const dlg = document.createElement('dialog');
-    dlg.className = 'ask stmt formdlg';
-    dlg.innerHTML = `<form method="dialog"><h3>${esc(title)}</h3><div class="where">${esc(where || '')}</div>
-      <div class="seg tabsw"><button type="button" data-t="form" class="on">Properties</button><button type="button" data-t="mdl">MDL</button></div>
-      <div class="pane-form"><div class="fgrid"></div>${note ? `<p class="hint">${esc(note)}</p>` : ''}</div>
-      <div class="pane-mdl" hidden><textarea name="stmt" spellcheck="false" style="min-height:160px"></textarea></div>
-      <div class="res"></div>
-      <menu><button value="cancel" formnovalidate>Cancel</button><button type="button" data-a="check">Check</button><button value="ok" class="primary">OK</button></menu></form>`;
-    document.body.appendChild(dlg);
-    const form = dlg.querySelector('form'), ta = dlg.querySelector('textarea[name=stmt]'), res = dlg.querySelector('.res');
-    const grid = dlg.querySelector('.fgrid');
-    let read = renderForm(grid, spec, values, { lists, kvOpts });
-    let tab = 'form';
-    const current = () => (tab === 'form' ? build(read()) : ta.value.trim());
-    const show = (t) => {
-      if (t === tab) return;
-      if (t === 'mdl') ta.value = build(read());
-      else {
-        const v = parse(ta.value.trim());
-        if (!v) { res.className = 'res bad'; res.textContent = 'This MDL no longer fits the form; keep editing it here, or undo your change to get the form back.'; return; }
-        read = renderForm(grid, spec, v, { lists, kvOpts });
-      }
-      tab = t;
-      res.textContent = '';
-      dlg.querySelectorAll('.tabsw button').forEach((b) => b.classList.toggle('on', b.dataset.t === t));
-      dlg.querySelector('.pane-form').hidden = t !== 'form';
-      dlg.querySelector('.pane-mdl').hidden = t !== 'mdl';
-    };
-    dlg.querySelector('.tabsw').addEventListener('click', (e) => { const t = e.target.closest('button')?.dataset.t; if (t) show(t); });
-    dlg.querySelector('[data-a=check]').addEventListener('click', async () => {
-      res.className = 'res'; res.textContent = 'Checking…';
-      const r = await check(current());
-      res.className = 'res ' + (r.ok ? 'good' : 'bad');
-      res.textContent = r.text;
-    });
-    let done = false;
-    const finish = (ok) => { if (done) return; done = true; const v = ok ? current() : null; if (dlg.open) dlg.close(); dlg.remove(); resolve(v); };
-    form.addEventListener('submit', (e) => { e.preventDefault(); finish(e.submitter?.value === 'ok'); });
-    dlg.addEventListener('close', () => finish(dlg.returnValue === 'ok'));
-    dlg.showModal();
-    grid.querySelector('input, select, textarea')?.focus();
-  });
-}
-
-// ---- key suggestions from the model
-
-const unitCache = new Map();
-const unitDoc = (kind, qn) => {
-  const k = kind + ':' + qn;
-  if (!unitCache.has(k)) unitCache.set(k, api(`/api/unit?kind=${kind}&qn=${encodeURIComponent(qn)}`).then((u) => u.doc).catch(() => null));
-  return unitCache.get(k);
-};
-async function entityAttrs(qn) {
-  if (!qn || !qn.includes('.')) return [];
-  const [mod, name] = qn.split('.');
-  const dm = await unitDoc('domainmodel', mod);
-  const e = dm?.Entities?.find((x) => x.Name === name);
-  if (!e) return [];
-  const assocs = [...(dm.Associations || []), ...(dm.CrossAssociations || [])].filter((a) => a.ParentPointer === e.$ID || a.Parent === e.$ID).map((a) => a.Name);
-  return [...e.Attributes.map((a) => a.Name), ...assocs];
-}
-async function flowParams(kind, qn) {
-  if (!qn) return [];
-  const doc = await unitDoc(kind, qn);
-  const out = [];
-  const walk = (o) => { if (Array.isArray(o)) o.forEach(walk); else if (o && typeof o === 'object') { if (/ParameterObject$|Forms\$PageParameter$|JavaActionParameter$/.test(o.$Type || '') && o.Name) out.push(o.Name); Object.values(o).forEach(walk); } };
-  walk(doc);
-  return [...new Set(out)];
-}
 
 // the variables a flow has, with their type where describe says it (declare / create / parameter)
 function varTypes(text) {
@@ -1041,91 +455,15 @@ function varTypes(text) {
   return t;
 }
 
-// Edit one microflow statement with its form, if it has one (null otherwise).
-async function statementForm(d, { title, where, stmt, opFor }) {
-  const hit = stmtForm(stmt);
-  if (!hit) return undefined;
-  const { form } = hit;
-  const types = d.handles.types || {};
-  // the names a members/arguments list can use
-  const keysFor = {};
-  const v = hit.values;
-  if (form.key === 'create') keysFor.members = await entityAttrs(v.entity);
-  if (form.key === 'change') keysFor.members = await entityAttrs(types[v.var]);
-  if (form.key === 'call') keysFor.args = await flowParams(v.kind === 'java action' ? 'javaaction' : v.kind, v.target);
-  if (form.key === 'showpage') keysFor.args = await flowParams('page', v.page);
-  const lists = { var: d.handles.vars, entity: treeNames('entity'), callable: [...treeNames('microflow'), ...treeNames('javaaction'), ...treeNames('nanoflow')], page: treeNames('page') };
-  const varVals = d.handles.vars.map((x) => '$' + x);
-  const kind = d.node.type === 'nanoflow' ? 'nanoflow' : 'microflow';
-  return formDialog({
-    title, where, spec: form.fields, values: v, lists,
-    kvOpts: (name) => ({ keys: keysFor[name] || [], valuesFor: () => varVals, keyLabel: name === 'members' ? 'Attribute' : 'Parameter', addLabel: name === 'members' ? '+ Add member' : '+ Add argument' }),
-    parse: (s) => form.parse(s.trim()),
-    build: (x) => form.build(x),
-    check: async (s) => {
-      const r = await api('/api/check', { mdl: `mdl 1;\n\n${microflowAlterMdl(kind, d.node.qualifiedName, [opFor(s)])}` });
-      const errs = (r.violations || []).filter((x) => x.severity === 'error');
-      return { ok: !errs.length, text: errs.length ? errs.map((x) => x.message).join('\n') : '✓ Valid against the stored flow (checked on its own, without your other pending changes).' };
-    },
-  });
-}
-
-const WIDGET_KEYS = ['Caption', 'Content', 'ContentParams', 'Label', 'Attribute', 'Action', 'ButtonStyle', 'RenderMode', 'DataSource', 'Editable', 'ReadOnlyStyle', 'Visible', 'Class', 'Style', 'Tooltip', 'Placeholder', 'DesktopWidth', 'TabletWidth', 'PhoneWidth'];
-const WIDGET_ENUMS = {
-  buttonstyle: ['Default', 'Primary', 'Success', 'Info', 'Warning', 'Danger', 'Inverse'],
-  rendermode: ['Text', 'Paragraph', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6'],
-  readonlystyle: ['Inherit', 'Control', 'Text'],
-  editable: ['Always', 'Never'],
-  visible: ['true', 'false'],
-  desktopwidth: ['AutoFill', 'AutoFit', '1', '2', '3', '4', '6', '8', '12'],
-};
-
 // ------------------------------------------------------------ pages and snippets
 
-const ACTIONS = ['save changes close page', 'cancel changes close page', 'save changes', 'cancel changes', 'close page', 'nothing', 'delete', 'call microflow Module.Name(Param = $currentObject)', 'show page Module.Name'];
-const strProp = (v) => quote(v);
-const props = (pairs) => pairs.filter(([, v]) => v != null && v !== '').map(([k, v]) => `${k}: ${v}`).join(', ');
 
-// Each toolbox entry: prefix for the generated name, dialog fields, and a builder for the widget MDL.
-// Field: [name, label, default, list|options|'area'].
-const WIDGETS = [
-  { group: 'Layout' },
-  { key: 'container', label: 'Container', prefix: 'ctn', fields: [['cls', 'Class', '']], build: (n, f) => `container ${n} (${props([['Class', f.cls && strProp(f.cls)]])}) {\n}`.replace(' () {', ' {') },
-  { key: 'groupbox', label: 'Group box', prefix: 'grp', fields: [['caption', 'Caption', 'Group']], build: (n, f) => `groupbox ${n} (Caption: ${strProp(f.caption)}) {\n}` },
-  { key: 'layoutgrid', label: 'Layout grid', prefix: 'lg', fields: [['cols', 'Columns', '2', ['1', '2', '3', '4']]], build: (n, f) => `layoutgrid ${n} {\n  row {\n${Array.from({ length: +f.cols }, () => '    column (DesktopWidth: AutoFill) {\n    }').join('\n')}\n  }\n}` },
-  { group: 'Text' },
-  { key: 'title', label: 'Heading', prefix: 'txtHeading', fields: [['content', 'Text', 'Heading'], ['mode', 'Render as', 'H2', ['H1', 'H2', 'H3', 'H4', 'H5', 'H6']]], build: (n, f) => `dynamictext ${n} (Content: ${strProp(f.content)}, RenderMode: ${f.mode})` },
-  { key: 'text', label: 'Text', prefix: 'txt', fields: [['content', 'Text', ''], ['mode', 'Render as', 'Text', ['Text', 'Paragraph']], ['cls', 'Class', '']], build: (n, f) => `dynamictext ${n} (${props([['Content', strProp(f.content)], ['RenderMode', f.mode === 'Text' ? '' : f.mode], ['Class', f.cls && strProp(f.cls)]])})` },
-  { group: 'Input' },
-  ...[['textbox', 'Text box', 'txt'], ['textarea', 'Text area', 'txa'], ['datepicker', 'Date picker', 'dp'], ['checkbox', 'Check box', 'cb'], ['radiobuttons', 'Radio buttons', 'rb'], ['combobox', 'Combo box', 'cmb']].map(([key, label, prefix]) => (
-    { key, label, prefix, fields: [['attr', 'Attribute', '', 'attrs'], ['label', 'Label', '']], build: (n, f) => `${key} ${n} (${props([['Label', strProp(f.label || f.attr)], ['Attribute', f.attr]])})`, named: (f) => f.attr })),
-  { group: 'Buttons' },
-  { key: 'actionbutton', label: 'Action button', prefix: 'btn', fields: [['caption', 'Caption', 'Button'], ['action', 'Action', 'nothing', 'actions'], ['style', 'Style', 'Default', ['Default', 'Primary', 'Success', 'Info', 'Warning', 'Danger']]],
-    build: (n, f) => `actionbutton ${n} (${props([['Caption', strProp(f.caption)], ['Action', f.action || 'nothing'], ['ButtonStyle', f.style === 'Default' ? '' : f.style]])})`, named: (f) => f.caption },
-  { key: 'linkbutton', label: 'Link button', prefix: 'lnk', fields: [['caption', 'Caption', 'Link'], ['action', 'Action', 'nothing', 'actions']], build: (n, f) => `linkbutton ${n} (Caption: ${strProp(f.caption)}, Action: ${f.action || 'nothing'})`, named: (f) => f.caption },
-  { group: 'Data' },
-  { key: 'dataview', label: 'Data view', prefix: 'dv', fields: [['source', 'Data source', '', 'sources']], build: (n, f) => `dataview ${n} (DataSource: ${f.source || '$Param'}) {\n}` },
-  { key: 'listview', label: 'List view', prefix: 'lv', fields: [['entity', 'Entity', '', 'entities']], build: (n, f) => `listview ${n} (DataSource: database ${f.entity || 'Module.Entity'}) {\n}` },
-  { key: 'datagrid', label: 'Data grid', prefix: 'dg', fields: [['entity', 'Entity', '', 'entities'], ['cols', 'Columns (attributes, comma-separated)', '']],
-    build: (n, f) => `datagrid ${n} (DataSource: database ${f.entity || 'Module.Entity'}) {\n${String(f.cols || '').split(',').map((c) => c.trim()).filter(Boolean).map((c) => `  column (Attribute: ${c})`).join('\n')}\n}` },
-  { key: 'snippetcall', label: 'Snippet', prefix: 'snip', fields: [['snippet', 'Snippet', '', 'snippets']], build: (n, f) => `snippetcall ${n} (Snippet: ${f.snippet || 'Module.Snippet'})` },
-  { group: 'Other' },
-  { key: 'custom', label: 'Any widget…', prefix: 'w', fields: [], build: () => '' },
-];
 
 // A free name like ctnName3: from the toolbox prefix (plus a word from the caption or attribute),
 // unused on the page as stored and as pending.
-function freeName(d, prefix, hint) {
-  const taken = widgetNames(d.finalDoc);
-  for (const op of d.ops) if (op.mdl) declaredWidgets(op.mdl).all.forEach((w) => w.name && taken.add(w.name.toLowerCase()));
-  const word = String(hint || '').replace(/[^A-Za-z0-9]+(.)?/g, (_, c) => (c ? c.toUpperCase() : '')).replace(/^[^A-Za-z]+/, '');
-  const base = prefix + (word ? word[0].toUpperCase() + word.slice(1, 24) : '');
-  if (!taken.has(base.toLowerCase()) && word) return base;
-  for (let i = 1; ; i++) if (!taken.has((base + i).toLowerCase())) return base + i;
-}
 
 async function mountPage(d, host) {
-  const u = await getUnit(d);
+  await getUnit(d);
   const r = await api(`/api/describe?kind=${d.node.type}&qn=${encodeURIComponent(d.node.qualifiedName)}`);
   d.pmdl = r.ok ? parsePageMdl(r.text) : { widgets: new Map(), header: '' };
   d.pmdlText = r.ok ? r.text : '';
@@ -1134,88 +472,20 @@ async function mountPage(d, host) {
   wrap.className = 'pagecanvas';
   d.canvas = wrap;
   host.replaceChildren(wrap);
-  const pal = document.createElement('div');
-  pal.className = 'palette';
-  pal.innerHTML = '<div class="ph">Toolbox</div>' + WIDGETS.map((p) => (p.group ? `<div class="ph" style="margin-top:4px">${esc(p.group)}</div>` : `<button draggable="true" data-w="${p.key}" title="Drag next to or into a widget, or select a widget and click">${esc(p.label)}</button>`)).join('') +
-    '<div class="note">Drop above or below a widget, or into a container. Double-click a widget to edit its MDL; Delete removes it.</div>';
-  wrap.appendChild(pal);
   const view = document.createElement('div');
   view.className = 'pview';
   wrap.appendChild(view);
   d.pview = view;
-  pal.addEventListener('dragstart', (e) => {
-    const b = e.target.closest('[data-w]');
-    if (!b) return;
-    e.dataTransfer.setData('text/x-mx-widget', b.dataset.w);
-    e.dataTransfer.effectAllowed = 'copy';
-  });
-  pal.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-w]');
-    if (!b) return;
-    const o = d.sel && d.objects.get(d.sel);
-    if (!o?.Name || o.__pending === 'drop') return alert('Drag the item onto the page, or first select a widget: the new one goes after it (or into it, for an empty container).');
-    const into = takesChildren(o) && !d.pview.querySelector(`[data-id="${CSS.escape(o.$ID)}"] > .kids`);
-    insertWidget(d, b.dataset.w, into ? 'into' : 'after', o.Name);
-  });
-  // drop zones: upper half of a widget's header = before; lower half = into (containers) or after;
-  // the rest of a container's box = into, its last few pixels = after
-  const zoneAt = (e) => {
-    const el = document.elementFromPoint(e.clientX, e.clientY)?.closest('.w[data-name]');
-    if (!el || !view.contains(el) || el.classList.contains('p-drop')) return null;
-    const box = el.getBoundingClientRect(), head = el.querySelector(':scope > .wh').getBoundingClientRect();
-    const into = !!el.dataset.into;
-    let where;
-    if (e.clientY < head.top + head.height / 2) where = 'before';
-    else if (e.clientY <= head.bottom) where = into ? 'into' : 'after';
-    else where = box.bottom - e.clientY < 8 || !into ? 'after' : 'into';
-    return { el, where, name: el.dataset.name };
-  };
-  let hot = null;
-  const setHot = (z) => {
-    if (hot) hot.el.classList.remove('drop-before', 'drop-after', 'drop-into');
-    hot = z;
-    if (z) z.el.classList.add('drop-' + z.where);
-  };
-  view.addEventListener('dragstart', (e) => {
-    const el = e.target.closest?.('.w[data-name][draggable=true]');
-    if (!el) return;
-    e.dataTransfer.setData('text/x-mx-move', el.dataset.name);
-    e.dataTransfer.effectAllowed = 'move';
-    e.stopPropagation();
-  });
-  view.addEventListener('dragover', (e) => {
-    const t = e.dataTransfer.types;
-    if (!t.includes('text/x-mx-widget') && !t.includes('text/x-mx-move')) return;
-    e.preventDefault();
-    setHot(zoneAt(e));
-  });
-  view.addEventListener('dragleave', (e) => { if (!view.contains(e.relatedTarget)) setHot(null); });
-  view.addEventListener('drop', (e) => {
-    const z = zoneAt(e);
-    setHot(null);
-    const key = e.dataTransfer.getData('text/x-mx-widget'), mv = e.dataTransfer.getData('text/x-mx-move');
-    if (!key && !mv) return;
-    e.preventDefault();
-    if (!z) return alert('Drop it on a named widget: above or below it, or into a container. (Layout-grid rows and columns have no name ALTER can address.)');
-    if (key) return insertWidget(d, key, z.where, z.name);
-    if (contains(d.finalDoc, mv, z.name)) return alert('A widget cannot be moved into itself.');
-    d.ops.push({ k: 'pg.move', name: mv, where: z.where, target: z.name });
-    afterEdit(d);
-  });
-  view.addEventListener('dblclick', (e) => {
-    const el = e.target.closest('.w[data-name]');
-    if (el) editWidgetMdl(d, el.dataset.name, d.objects.get(el.dataset.id));
-  });
   renderPageView(d);
 }
 
 function renderPageView(d) {
-  const doc = applyPageOps(d.unit.doc, d.ops);
+  const doc = d.unit.doc;
   d.finalDoc = doc;
   if (d.preview && d.view === 'preview') d.preview.reload(); else if (d.preview) d.loaded.preview = false;
   const st = d.pview.querySelector('.structure');
   const scroll = st ? st.scrollTop : 0;
-  const box = renderPage(doc, (o) => select(d, o ? o.$ID : null), { editable: true });
+  const box = renderPage(doc, (o) => select(d, o ? o.$ID : null), { editable: false });
   d.objects = box.objects;
   d.pview.replaceChildren(box);
   box.scrollTop = scroll;
@@ -1225,170 +495,13 @@ function renderPageView(d) {
 
 // Attributes of the entity a new widget would sit in: the target's own context for INTO, else
 // its parent's.
-const attrCache = new Map();
-async function contextAttrs(d, where, target) {
-  const w = d.pmdl.widgets.get(target);
-  if (!w) return [];
-  const ent = where === 'into' ? w.entity : (w.parent && (() => { let a = w.parent; while (a && !a.context) a = a.parent; return a?.context; })());
-  if (!ent) return [];
-  const [mod, name] = ent.split('.');
-  if (!attrCache.has(mod)) attrCache.set(mod, api(`/api/unit?kind=domainmodel&qn=${encodeURIComponent(mod)}`).then((u) => u.doc).catch(() => null));
-  const dm = await attrCache.get(mod);
-  const e = dm?.Entities?.find((x) => x.Name === name);
-  return e ? e.Attributes.map((a) => a.Name) : [];
-}
 
-function widgetDialog({ d, title, where, item, mdl, opFor, lists = {} }) {
-  return new Promise((resolve) => {
-    const dl = (list, id) => `<datalist id="${id}">${list.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>`;
-    const fields = item?.fields || [];
-    const dlg = document.createElement('dialog');
-    dlg.className = 'ask stmt';
-    dlg.innerHTML = `<form method="dialog"><h3>${esc(title)}</h3><div class="where">${esc(where || '')}</div>
-      <div class="grid">${item ? `<label>Name<input name="__name" value="${esc(item.__name)}" pattern="[A-Za-z_][A-Za-z0-9_]*" required autocomplete="off"></label>` : ''}${fields.map(([name, label, value, opt]) => `<label>${esc(label)}${
-        Array.isArray(opt) ? `<select name="${name}">${opt.map((o) => `<option${o === value ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>`
-          : `<input name="${name}" value="${esc(value)}" ${opt ? `list="dl-${opt}"` : ''} autocomplete="off">`}</label>`).join('')}</div>
-      ${Object.entries(lists).map(([k, v]) => dl(v, 'dl-' + k)).join('')}
-      <label>Widget MDL<textarea name="stmt" spellcheck="false" style="min-height:140px"></textarea></label>
-      <div class="res"></div>
-      <menu><button value="cancel" formnovalidate>Cancel</button><button type="button" data-a="check">Check</button><button value="ok" class="primary">OK</button></menu></form>`;
-    document.body.appendChild(dlg);
-    const ta = dlg.querySelector('textarea[name=stmt]');
-    const form = dlg.querySelector('form');
-    let touched = false, nameTouched = false;
-    const rebuild = () => {
-      if (touched || !item) return;
-      const f = Object.fromEntries(new FormData(form));
-      if (!nameTouched && item.named) { const n = freeName(d, item.prefix, item.named(f)); form.__name.value = n; f.__name = n; }
-      ta.value = item.build(f.__name, f);
-    };
-    ta.value = mdl ?? '';
-    if (item && mdl == null) rebuild();
-    ta.addEventListener('input', () => { touched = true; });
-    form.__name?.addEventListener('input', () => { nameTouched = true; });
-    dlg.querySelectorAll('.grid input, .grid select').forEach((x) => x.addEventListener('input', rebuild));
-    const res = dlg.querySelector('.res');
-    dlg.querySelector('[data-a=check]').addEventListener('click', async () => {
-      res.className = 'res'; res.textContent = 'Checking…';
-      // the pending edits before this one, then this one: later edits see earlier ones, as in ALTER
-      const mdlText = `mdl 1;\n\n${pageAlterMdl(d.node.type, d.node.qualifiedName, [...d.ops, opFor(ta.value.trim())])}`;
-      const r = await api('/api/check', { mdl: mdlText });
-      const errs = (r.violations || []).filter((v) => v.severity === 'error');
-      res.className = 'res ' + (errs.length ? 'bad' : 'good');
-      res.textContent = errs.length ? errs.map((v) => v.message).join('\n') : '✓ Valid on this page, together with your other pending changes.';
-    });
-    // finish on submit (the close event is not dispatched while a tab is in the background)
-    let done = false;
-    const finish = (ok) => { if (done) return; done = true; const v = ok ? ta.value.trim() : null; if (dlg.open) dlg.close(); dlg.remove(); resolve(v); };
-    form.addEventListener('submit', (e) => { e.preventDefault(); finish(e.submitter?.value === 'ok'); });
-    dlg.addEventListener('close', () => finish(dlg.returnValue === 'ok'));
-    dlg.showModal();
-    (dlg.querySelector('.grid input:not([name=__name]), .grid select') || ta).focus();
-  });
-}
 
-async function dialogLists(d, where, target) {
-  return {
-    attrs: await contextAttrs(d, where, target),
-    entities: treeNames('entity'), snippets: treeNames('snippet'),
-    actions: [...ACTIONS, ...treeNames('microflow').map((m) => `call microflow ${m}`), ...treeNames('page').map((p) => `show page ${p}`)],
-    sources: [...d.params, ...treeNames('microflow').map((m) => `microflow ${m}`)],
-  };
-}
 
-async function insertWidget(d, key, where, target) {
-  const item = WIDGETS.find((p) => p.key === key);
-  if (!item) return;
-  const it = { ...item, __name: freeName(d, item.prefix, '') };
-  const opFor = (mdl) => ({ k: 'pg.insert', id: tempId('w'), where, target, mdl });
-  const mdl = await widgetDialog({ d, title: `Add ${item.label.replace('…', '')}`, where: `insert ${where} ${target}`, item: key === 'custom' ? null : it, mdl: key === 'custom' ? '' : undefined, opFor, lists: await dialogLists(d, where, target) });
-  if (!mdl) return;
-  const decl = declaredWidgets(mdl);
-  if (!decl.top.length) return alert('That MDL declares no widget. Write it as in CREATE PAGE, e.g. textbox txtName (Label: \'Name\', Attribute: Name)');
-  const taken = widgetNames(d.finalDoc);
-  const dup = decl.all.find((w) => w.name && taken.has(w.name.toLowerCase()));
-  if (dup) return alert(`A widget named ${dup.name} is already on this page. Widget names must be unique within a page.`);
-  d.ops.push(opFor(mdl));
-  afterEdit(d);
-}
 
-async function editWidgetMdl(d, name, o) {
-  if (o?.__pending === 'new') return alert('This widget is a pending insert: undo it in the Changes list and add it again to change it.');
-  if (o?.__pending === 'drop') return;
-  const w = d.pmdl.widgets.get(name);
-  if (!w) return alert(`mxcli prints ${name} only as a comment (a widget MDL cannot author, such as a legacy table), so it cannot be edited as MDL. It can still be moved, deleted or restyled in Properties.`);
-  const touched = d.ops.some((op) => op.name === name || op.target === name);
-  const lists = await dialogLists(d, 'after', name);
-  const sp = splitWidget(w.text);
-  const fits = sp && norm(widgetText(sp)) === norm(w.text);
-  const opsFor = (m) => {
-    const after = splitWidget(m);
-    if (!fits || !after || after.kind !== sp.kind) return [{ k: 'pg.replace', name, mdl: m }];
-    const e = widgetEdit(sp, after);
-    if (e.replace) return [{ k: 'pg.replace', name, mdl: e.replace }];
-    const out = [];
-    if (Object.keys(e.set).length) out.push({ k: 'pg.set', name, props: e.set });
-    if (e.rename) out.push({ k: 'pg.set', name, props: { Name: quote(e.rename) } });
-    return out;
-  };
-  const where = (touched ? 'Shows the widget as stored: your pending edits to it are not in this form. ' : '') + 'Simple property changes are applied in place (SET); anything else rebuilds the widget (REPLACE).';
-  let mdl;
-  if (fits) {
-    const valuesFor = (k) => {
-      const lk = k.toLowerCase();
-      if (lk === 'attribute') return lists.attrs;
-      if (lk === 'action' || lk === 'onclick') return lists.actions;
-      if (lk === 'datasource') return lists.sources;
-      return WIDGET_ENUMS[lk] || [];
-    };
-    const kids = sp.body ? (sp.body.match(/^\s*[A-Za-z_]\w*\s+[A-Za-z_]\w*/gm) || []).length : 0;
-    mdl = await formDialog({
-      title: `Edit ${w.kind} ${name}`, where,
-      spec: [['name', 'Name', 'text'], ['props', 'Properties', 'kv']],
-      values: { name: sp.name, props: sp.props },
-      kvOpts: () => ({ keys: WIDGET_KEYS, valuesFor, keyLabel: 'Property', addLabel: '+ Add property' }),
-      note: sp.body ? `The ${kids || ''} widget(s) inside it are kept as they are: select them on the page to edit them, or use the MDL tab.`.replace('The  ', 'The ') : '',
-      parse: (m) => { const x = splitWidget(m); return x && x.kind === sp.kind && (x.body || '') === (sp.body || '') ? { name: x.name, props: x.props } : null; },
-      build: (v) => widgetText({ kind: sp.kind, name: v.name, props: v.props, body: sp.body }),
-      check: async (m) => {
-        const r = await api('/api/check', { mdl: `mdl 1;\n\n${pageAlterMdl(d.node.type, d.node.qualifiedName, [...d.ops, ...opsFor(m)])}` });
-        const errs = (r.violations || []).filter((x) => x.severity === 'error');
-        return { ok: !errs.length, text: errs.length ? errs.map((x) => x.message).join('\n') : '✓ Valid on this page, together with your other pending changes.' };
-      },
-    });
-  } else {
-    mdl = await widgetDialog({ d, title: `Edit ${w.kind} ${name}`, where: `replace ${name}`, mdl: w.text, opFor: (m) => ({ k: 'pg.replace', name, mdl: m }), lists });
-  }
-  if (!mdl || norm(mdl) === norm(w.text)) return;
-  const ops = opsFor(mdl);
-  if (!ops.length) return;
-  d.ops.push(...ops);
-  const renamed = ops.find((op) => op.props?.Name);
-  if (renamed) d.pmdl.widgets.set(unquote(renamed.props.Name), w);
-  afterEdit(d);
-}
 
 // Undo a pending insert, and every later edit aimed at a widget it declared.
-function dropPageInsert(d, op) {
-  const names = new Set(declaredWidgets(op.mdl).all.map((w) => w.name).filter(Boolean));
-  d.ops = d.ops.filter((x) => x !== op && !names.has(x.name) && !names.has(x.target));
-}
 
-function deleteWidget(d) {
-  const o = d.sel && d.objects.get(d.sel);
-  if (!o?.Name || o.__pending === 'drop') return;
-  if (o.__pending === 'new') {
-    const op = d.ops.find((x) => x.k === 'pg.insert' && String(o.$ID).startsWith(x.id + '-'));
-    if (op && declaredWidgets(op.mdl).top.length === 1 && String(o.$ID) === op.id + '-0') dropPageInsert(d, op);
-    else d.ops.push({ k: 'pg.drop', name: o.Name });
-  } else {
-    const n = d.pview.querySelector(`[data-id="${CSS.escape(o.$ID)}"]`)?.querySelectorAll('.w[data-name]').length || 0;
-    if (n && !confirm(`Delete ${o.Name} and the ${n} widget(s) inside it?`)) return;
-    d.ops.push({ k: 'pg.drop', name: o.Name });
-  }
-  d.sel = null;
-  afterEdit(d);
-}
 
 // Which simple properties a widget kind has: [MDL key, label, kind of value]
 const PROP_SETS = {
@@ -1396,70 +509,23 @@ const PROP_SETS = {
   text: [['Content', 'Text', 's'], ['RenderMode', 'Render as', ['Text', 'Paragraph', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6']]],
   input: [['Label', 'Label', 's']],
 };
-function propSet(kind, type) {
-  const k = String(kind || '').toLowerCase(), t = String(type || '');
-  if (/^(actionbutton|linkbutton)$/.test(k) || /ActionButton|LinkButton/.test(t)) return PROP_SETS.button;
-  if (k === 'dynamictext' || /DynamicText/.test(t)) return PROP_SETS.text;
-  if (/^(textbox|textarea|datepicker|checkbox|radiobuttons|combobox)$/.test(k) || /TextBox|TextArea|DatePicker|CheckBox|RadioButton/.test(t)) return PROP_SETS.input;
-  return [];
-}
 
 function widgetPanel(d, o) {
   const body = $('#props');
   const name = o.Name;
   const w = name ? d.pmdl.widgets.get(name) : null;
-  if (!name || o.__pending === 'drop' || o.__pending === 'new') {
-    body.innerHTML = `<h4>${esc(o.__kind || String(o.$Type).split('$').pop())} ${esc(name || '')}</h4><p class="muted">${
-      o.__pending === 'drop' ? 'Pending delete: undo it in the Changes list.' : o.__pending === 'new' ? 'Pending insert: undo it in the Changes list; Delete removes it.' : 'Rows, columns and footers have no name ALTER PAGE can address: select a widget inside, or the grid or data view around it.'}</p>${o.__pending ? '' : `<details><summary>All properties</summary>${rawProps(o)}</details>`}`;
-    return;
-  }
-  const cur = w?.props || {};
-  const getProp = (k) => { const e = Object.entries(cur).find(([pk]) => pk.toLowerCase() === k.toLowerCase()); return e ? e[1] : null; };
-  const fields = [...propSet(w?.kind, o.$Type), ['Class', 'Class', 's'], ['Style', 'Style', 's']];
-  const valOf = (k, t) => { const v = getProp(k); return v == null ? (Array.isArray(t) ? t[0] : '') : t === 's' ? unquote(v) : v; };
-  body.innerHTML = `<h4>${esc(w?.kind || String(o.$Type).split('$').pop())}</h4>
-    <form class="pf" data-f="rename"><label>Name<input name="v" value="${esc(name)}" pattern="[A-Za-z_][A-Za-z0-9_]*" required></label><button>Rename</button></form>
-    ${fields.map(([k, label, t]) => `<form class="pf" data-k="${k}"><label>${esc(label)}${Array.isArray(t)
-      ? `<select name="v">${t.map((x) => `<option${x.toLowerCase() === String(valOf(k, t)).toLowerCase() ? ' selected' : ''}>${x}</option>`).join('')}</select>`
-      : `<input name="v" value="${esc(valOf(k, t))}">`}</label><button>Set</button></form>`).join('')}
-    ${w ? `<div class="sub">MDL</div><pre class="mdlsnip">${esc(w.text)}</pre>` : '<p class="muted">mxcli prints this widget only as a comment (MDL cannot author it), so it can be moved, deleted or restyled but not edited as MDL.</p>'}
-    <div class="btns">${w ? '<button data-a="edit">Edit…</button>' : ''}<button class="danger" data-a="drop">Delete</button></div>
-    ${w?.entity ? `<p class="muted" style="font-size:11px">In context: ${esc(w.entity)}</p>` : ''}`;
-  body.querySelector('[data-f=rename]').addEventListener('submit', (e) => {
-    e.preventDefault();
-    const to = new FormData(e.target).get('v');
-    if (to === name) return;
-    if (widgetNames(d.finalDoc).has(to.toLowerCase())) return alert(`A widget named ${to} is already on this page.`);
-    d.ops.push({ k: 'pg.set', name, props: { Name: quote(to) } });
-    d.pmdl.widgets.set(to, w);
-    afterEdit(d);
-  });
-  body.querySelectorAll('form[data-k]').forEach((f) => f.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const k = f.dataset.k, t = fields.find((x) => x[0] === k)[2];
-    const v = new FormData(f).get('v');
-    if (String(v) === String(valOf(k, t))) return;
-    pushSet(d.ops, name, k, t === 's' ? quote(v) : v);
-    afterEdit(d);
-  }));
-  body.querySelector('[data-a=edit]')?.addEventListener('click', () => editWidgetMdl(d, name, o));
-  body.querySelector('[data-a=drop]').addEventListener('click', () => deleteWidget(d));
+  body.innerHTML = `<h4>${esc(w?.kind || o.__kind || String(o.$Type).split('$').pop())} ${esc(name || '')}</h4>
+    ${w ? `<div class="sub">MDL</div><pre class="mdlsnip">${esc(w.text)}</pre>` : ''}
+    ${w?.entity ? `<p class="muted" style="font-size:11px">In context: ${esc(w.entity)}</p>` : ''}
+    <details${w ? '' : ' open'}><summary>All properties</summary>${rawProps(o)}</details>`;
 }
 
 function pagePanel(d) {
-  const body = $('#props');
-  const cur = d.ops.filter((o) => o.k === 'pg.title').pop()?.value ?? (/^\s*Title:\s*('(?:[^']|'')*')/m.exec(d.pmdl.header)?.[1] ? unquote(/^\s*Title:\s*('(?:[^']|'')*')/m.exec(d.pmdl.header)[1]) : '');
-  body.innerHTML = `<h4>${d.node.type === 'snippet' ? 'Snippet' : 'Page'}</h4>
-    ${d.node.type === 'page' ? `<form class="pf" data-f="title"><label>Title<input name="v" value="${esc(cur)}"></label><button>Set</button></form>` : ''}
+  const title = /^\s*Title:\s*('(?:[^']|'')*')/m.exec(d.pmdl.header)?.[1];
+  $('#props').innerHTML = `<h4>${d.node.type === 'snippet' ? 'Snippet' : 'Page'}</h4>
+    ${title ? `<table><tr><td>Title</td><td>${esc(unquote(title))}</td></tr></table>` : ''}
     <p class="muted">${d.params.length ? 'Parameters: ' + esc(d.params.join(', ')) : 'No parameters.'}</p>
-    <p class="muted">Select a widget to change it, drag one to move it, or drag from the toolbox to add one.</p>`;
-  body.querySelector('[data-f=title]')?.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const v = new FormData(e.target).get('v');
-    if (v === cur) return;
-    d.ops.push({ k: 'pg.title', value: v });
-    afterEdit(d);
-  });
+    <p class="muted">Select a widget to see its MDL and properties.</p>`;
 }
 
 function rawProps(o, depth = 0) {
@@ -1497,56 +563,10 @@ function attrTypeLabel(a) {
 }
 
 function entityForm(d, e) {
-  const body = $('#props');
-  const isNew = String(e.$ID).startsWith('new-');
-  body.innerHTML = `<h4>Entity</h4>
-    <form class="pf" data-f="rename"><label>Name<input name="name" value="${esc(e.Name)}" pattern="${IDENT.source.slice(1, -1)}" required ${isNew ? 'disabled title="Apply the new entity first, or delete it and add it again"' : ''}></label>${isNew ? '' : '<button>Rename</button>'}</form>
+  $('#props').innerHTML = `<h4>Entity ${esc(e.Name)}</h4>
     <div class="sub">Attributes</div>
-    <table class="attrs">${(e.Attributes || []).map((a) => `<tr data-id="${esc(a.$ID)}"><td><input value="${esc(a.Name)}" data-attr-name pattern="${IDENT.source.slice(1, -1)}" ${String(a.$ID).startsWith('new-') ? 'disabled' : ''}></td><td class="muted">${esc(attrTypeLabel(a))}</td><td><button class="x" data-attr-drop title="Delete attribute" aria-label="Delete attribute ${esc(a.Name)}">×</button></td></tr>`).join('') || '<tr><td class="muted">none</td></tr>'}</table>
-    <form class="pf add" data-f="add-attr">
-      <input name="name" placeholder="New attribute" pattern="${IDENT.source.slice(1, -1)}" required aria-label="New attribute name">
-      <select name="type" aria-label="Type">${ATTR_TYPES.map((t) => `<option>${t}</option>`).join('')}</select>
-      <input name="len" type="number" min="1" max="10000" value="200" title="String length" aria-label="String length">
-      <button>Add</button>
-    </form>
-    <button class="danger" data-a="drop-entity">Delete entity</button>
+    <table class="attrs">${(e.Attributes || []).map((a) => `<tr><td>${esc(a.Name)}</td><td class="muted">${esc(attrTypeLabel(a))}</td></tr>`).join('') || '<tr><td class="muted">none</td></tr>'}</table>
     <details style="margin-top:12px"><summary>All properties</summary>${rawProps(e)}</details>`;
-  const lenInput = body.querySelector('[name=len]');
-  body.querySelector('[name=type]').addEventListener('change', (ev) => { lenInput.style.visibility = ev.target.value === 'String' ? 'visible' : 'hidden'; });
-  body.querySelector('[data-f=rename]').addEventListener('submit', (ev) => {
-    ev.preventDefault();
-    const to = new FormData(ev.target).get('name');
-    if (to === e.Name) return;
-    if (entityNames(d).has(to.toLowerCase())) return alert(`An entity named ${to} already exists.`);
-    d.ops.push({ k: 'entity.rename', id: e.$ID, from: e.Name, to });
-    afterEdit(d);
-  });
-  body.querySelector('[data-f=add-attr]').addEventListener('submit', (ev) => {
-    ev.preventDefault();
-    const f = new FormData(ev.target);
-    const name = f.get('name');
-    if ((e.Attributes || []).some((a) => a.Name.toLowerCase() === name.toLowerCase())) return alert(`${e.Name} already has an attribute ${name}.`);
-    const type = f.get('type') === 'String' ? `String(${f.get('len') || 200})` : f.get('type') === 'AutoNumber' ? 'AutoNumber DEFAULT 1' : f.get('type');
-    d.ops.push({ k: 'attr.add', id: tempId(), entityId: e.$ID, entity: e.Name, name, type });
-    afterEdit(d);
-    $('#props [name=name]:not([disabled])', body)?.focus();
-  });
-  body.querySelectorAll('[data-attr-name]').forEach((inp) => inp.addEventListener('change', () => {
-    const a = e.Attributes.find((x) => x.$ID === inp.closest('tr').dataset.id);
-    if (!inp.checkValidity() || inp.value === a.Name) { inp.value = a.Name; return; }
-    d.ops.push({ k: 'attr.rename', id: a.$ID, entityId: e.$ID, entity: e.Name, from: a.Name, to: inp.value });
-    afterEdit(d);
-  }));
-  body.querySelectorAll('[data-attr-drop]').forEach((b) => b.addEventListener('click', () => {
-    const a = e.Attributes.find((x) => x.$ID === b.closest('tr').dataset.id);
-    if (String(a.$ID).startsWith('new-')) d.ops = d.ops.filter((op) => op.id !== a.$ID);
-    else {
-      if (!confirm(`Delete attribute ${e.Name}.${a.Name}? Its column and data go when the app next starts.`)) return;
-      d.ops.push({ k: 'attr.drop', id: a.$ID, entityId: e.$ID, entity: e.Name, name: a.Name });
-    }
-    afterEdit(d);
-  }));
-  body.querySelector('[data-a=drop-entity]').addEventListener('click', () => deleteSelected(d));
 }
 
 function assocForm(d, a) {
@@ -1554,9 +574,7 @@ function assocForm(d, a) {
   $('#props').innerHTML = `<h4>Association ${esc(a.Name)}</h4>
     <table><tr><td>From (owner)</td><td>${esc(name(a.ParentPointer))}</td></tr><tr><td>To</td><td>${esc(name(a.ChildPointer))}</td></tr>
     <tr><td>Type</td><td>${esc(a.Type)}</td></tr><tr><td>Owner</td><td>${esc(a.Owner)}</td></tr></table>
-    <button class="danger" data-a="drop">Delete association</button>
     <details style="margin-top:12px"><summary>All properties</summary>${rawProps(a)}</details>`;
-  $('#props [data-a=drop]').addEventListener('click', () => deleteSelected(d));
 }
 
 // ------------------------------------------------------------ changes panel
@@ -1624,93 +642,12 @@ document.querySelector('.bt-grip').addEventListener('pointerdown', (e) => {
   grip.addEventListener('pointermove', move); grip.addEventListener('pointerup', up);
 });
 
-function renderChanges() {
-  const d = activeDoc();
-  const ops = d?.ops || [];
-  $('#chgCount').textContent = ops.length;
-  $('#chgCount').classList.toggle('pending', ops.length > 0);
-  const p = $('#panel-changes');
-  if (!d?.ek) { p.innerHTML = '<div class="ok muted">Edits made on a microflow, domain-model or page diagram are listed here.</div>'; return; }
-  if (!ops.length) { p.innerHTML = '<div class="ok muted">No pending changes. Drag, add or delete on the diagram; nothing is written until you Apply.</div>'; return; }
-  p.innerHTML = `<div class="chg-bar"><button data-a="mdl">Show MDL</button><button data-a="check">Check</button><button data-a="apply" class="primary">Apply</button><button data-a="discard">Discard all</button></div>
-    <ol class="chg">${ops.map((op, i) => `<li><span>${esc(opText(op))}</span><button class="x" data-undo="${i}" title="Undo this change" aria-label="Undo ${esc(opText(op))}">×</button></li>`).join('')}</ol>`;
-  p.querySelector('[data-a=mdl]').addEventListener('click', () => previewMdl(d));
-  p.querySelector('[data-a=check]').addEventListener('click', () => checkChanges(d));
-  p.querySelector('[data-a=apply]').addEventListener('click', () => applyChanges(d));
-  p.querySelector('[data-a=discard]').addEventListener('click', () => { if (confirm('Discard all pending changes?')) { d.ops = []; afterEdit(d); markDirty(d); } });
-  p.querySelectorAll('[data-undo]').forEach((b) => b.addEventListener('click', () => {
-    const op = d.ops[+b.dataset.undo];
-    if (op.k === 'entity.add' || op.k === 'assoc.add') dropPending(d, op.id);
-    else if (op.k === 'pg.insert') dropPageInsert(d, op);
-    else d.ops.splice(+b.dataset.undo, 1);
-    afterEdit(d);
-  }));
-}
 
-const opText = (op) => (op.k.startsWith('pg.') ? describePageOp(op) : describeOp(op));
 
-async function changesMdl(d) {
-  if (d.ek === 'pg') { const a = pageAlterMdl(d.node.type, d.node.qualifiedName, d.ops); return { mdl: `mdl 1;\n\n${a}`, problems: [] }; }
-  if (d.ek === 'dm') return { mdl: domainModelMdl(moduleOf(d), d.ops, d.finalDoc), problems: [] };
-  const kind = d.node.type === 'nanoflow' ? 'nanoflow' : 'microflow';
-  const alter = microflowAlterMdl(kind, d.node.qualifiedName, d.ops);
-  const moves = d.ops.some((o) => o.k === 'mf.move');
-  if (!moves) return { mdl: alter ? `mdl 1;\n\n${alter}` : 'mdl 1;\n', problems: [] };
-  const r = await api(`/api/describe?kind=${d.node.type}&qn=${encodeURIComponent(d.node.qualifiedName)}&handles=1`);
-  if (!r.ok) return { mdl: '', problems: [r.text] };
-  // positions first (create or modify of the flow as stored), then the activity edits, whose
-  // handles address activities by content and so still resolve after the rewrite
-  const m = microflowMdl(r.text, d.ops.filter((o) => o.k === 'mf.move'), d.unit.doc, d.finalDoc);
-  return { mdl: m.mdl + (alter ? `\n${alter}` : ''), problems: m.problems };
-}
 
-async function previewMdl(d) {
-  const r = await changesMdl(d);
-  $('#panel-output').textContent = (r.problems.length ? `-- Cannot place:\n${r.problems.map((p) => '--   ' + p).join('\n')}\n\n` : '') + r.mdl;
-  showPanel('output');
-  return r;
-}
 
-async function checkMdl(mdl, editor) {
-  const r = await api('/api/check', { mdl });
-  const vs = r.violations || [];
-  const lines = [];
-  $('#panel-errors').innerHTML = vs.length
-    ? vs.map((v) => {
-        const m = /line (\d+)(?::(\d+))?/.exec(v.message || '');
-        if (m && v.severity === 'error') lines.push(+m[1]);
-        return `<div class="err" data-line="${m ? m[1] : ''}"><span class="sev-${esc(v.severity)}">${esc(v.severity)}</span><span>${esc(v.message)}${v.document ? ` <span class="muted">(${esc(v.document)})</span>` : ''}</span></div>`;
-      }).join('')
-    : '<div class="ok">✓ No problems: the script parses and its references resolve.</div>';
-  editor?.setErrors(lines);
-  const errs = r.summary?.errors ?? vs.filter((v) => v.severity === 'error').length;
-  $('#errCount').textContent = errs;
-  $('#errCount').classList.toggle('bad', errs > 0);
-  return errs === 0;
-}
 
-async function checkChanges(d) {
-  const r = await previewMdl(d);
-  if (r.problems.length) { $('#panel-errors').innerHTML = r.problems.map((p) => `<div class="err"><span class="sev-error">error</span><span>${esc(p)}</span></div>`).join(''); showPanel('errors'); return null; }
-  const ok = await checkMdl(r.mdl);
-  showPanel('errors');
-  return ok ? r.mdl : null;
-}
 
-async function runMdl(mdl, label, commitFirst = false) {
-  $('#panel-output').textContent = `Running bin/exec.sh${commitFirst ? ' --commit-first' : ''}: check, exec, then the mxbuild gate. This can take a minute…\n`;
-  showPanel('output');
-  const r = await api('/api/exec', { mdl, label, commitFirst });
-  const ok = r.code === 0 || r.code === 4 || r.code === 5;
-  const status = r.code === 0 ? 'applied, gate passed' : r.code === 4 ? 'applied, lint rose' : r.code === 5 ? 'applied, unverified' : r.applied ? 'applied, then rolled back' : 'not applied';
-  $('#panel-output').textContent = `${r.file ? 'Script: ' + r.file + '\n' : ''}Exit code: ${r.code} (${status})\n\n${r.output}`;
-  if (!ok && r.needsCommit) {
-    // exec.sh will not write over uncommitted model changes (its rollback snapshot would lose them)
-    const go = confirm('The model has uncommitted changes from an earlier write, so bin/exec.sh refused to run (its rollback snapshot would lose them).\n\nCommit the model files (' + (projectName || 'the .mpr') + ' and mprcontents/ only) and apply?');
-    if (go) return runMdl(mdl, label, true);
-  }
-  return ok;
-}
 
 // Flow return types, attribute types and associations, for typing activity outputs.
 let projectTypes = {};
@@ -1719,78 +656,14 @@ async function loadTypes() {
   for (const x of docs.values()) if (x.ek === 'mf' && x.canvas && x.unit) renderDiagram(x);
 }
 
-async function afterApply(d) {
-  loadTypes();
-  pollFlags();
-  for (const x of docs.values()) {
-    if (x === d) continue;
-    x.unit = null;
-    if (!x.dirty) x.loaded.mdl = false;
-    x.loaded.diagram = x.loaded.json = false;
-    if (!x.ops.length && x.view === 'diagram' && x.key === active) await showView(x, 'diagram');
-  }
-  await reloadDoc(d, { force: true });
-  await loadTree();
-  modelStamp = (await api('/api/stamp')).stamp;
-  loadProblems();
-}
 
-const busy = (on) => { $('#btnRun').disabled = on; $('#btnRun').classList.toggle('spin', on); document.querySelectorAll('.chg-bar button').forEach((b) => (b.disabled = on)); };
 
-async function applyChanges(d) {
-  const mdl = await checkChanges(d);
-  if (!mdl) return;
-  if (!confirm(`Apply ${d.ops.length} change(s) to the model?\n\nThe generated MDL is saved under mdlsource/ide/ and run through bin/exec.sh (check → exec → mxbuild gate; rolled back on a new error).`)) return;
-  busy(true);
-  try {
-    if (await runMdl(mdl, d.node.label)) await afterApply(d);
-  } catch (e) { $('#panel-output').textContent += '\n' + e.message; } finally { busy(false); }
-}
 
 // ------------------------------------------------------------ top bar: Check / Run
 
-$('#panel-errors').addEventListener('click', (e) => {
-  const row = e.target.closest('.err');
-  const d = activeDoc();
-  if (row?.dataset.line && d?.editor && d.view === 'mdl') d.editor.goto(+row.dataset.line);
-});
 
-async function doCheck() {
-  const d = activeDoc();
-  if (!d) return;
-  if (d.view === 'diagram' && d.ops.length) return checkChanges(d);
-  if (!d.editor) return showView(d, 'mdl');
-  if (d.view !== 'mdl') await showView(d, 'mdl');
-  $('#btnCheck').disabled = true;
-  try { const ok = await checkMdl(d.editor.value, d.editor); showPanel('errors'); return ok; } finally { $('#btnCheck').disabled = false; }
-}
 
-async function doRun() {
-  const d = activeDoc();
-  if (!d) return;
-  if (d.view === 'diagram' && d.ops.length) return applyChanges(d);
-  if (!d.editor || d.view !== 'mdl') return;
-  if (!(await doCheck())) return;
-  if (!confirm('Apply this script to the model?\n\nIt is saved under mdlsource/ide/ and run through bin/exec.sh (check → exec → mxbuild gate; rolled back on a new error).')) return;
-  busy(true);
-  try {
-    if (await runMdl(d.editor.value, d.node.label)) { d.dirty = false; await afterApply(d); }
-  } catch (e) { $('#panel-output').textContent += '\n' + e.message; } finally { busy(false); }
-}
 
-$('#btnCheck').addEventListener('click', doCheck);
-$('#btnRun').addEventListener('click', doRun);
-document.addEventListener('keydown', (e) => {
-  const mod = e.metaKey || e.ctrlKey;
-  if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); doRun(); }
-  if (mod && e.shiftKey && e.key.toLowerCase() === 'c') { e.preventDefault(); doCheck(); }
-  if (e.key === 'Escape') { const d = activeDoc(); if (d?.mode) setMode(d, null); if (d?.basket?.length && !e.target.closest('dialog')) { d.basket = []; markBasket(d); } }
-  if (!mod && !e.altKey && e.key.toLowerCase() === 'f' && !e.target.closest('input, textarea, select, dialog, .cm-editor, [contenteditable]')) {
-    const d = activeDoc();
-    if (d) { e.preventDefault(); if (e.shiftKey) toggleBasket(d); else flagSelected(d); }
-  }
-});
-window.addEventListener('beforeunload', (e) => { if ([...docs.values()].some((d) => d.dirty || d.ops.length)) e.preventDefault(); });
 
 // ------------------------------------------------------------ flags (notes for an agent)
 //
@@ -2074,15 +947,13 @@ function renderFlags(focusId) {
   const keepScroll = p.scrollTop;
   p.innerHTML = `<div class="chg-bar"><span class="seg">${[['open', `Open (${live.length})`], ['closed', 'Closed'], ['all', 'All']].map(([k, l]) => `<button data-filter="${k}" class="${flagFilter === k ? 'on' : ''}">${l}</button>`).join('')}</span>
       <button data-a="flag-app" title="A flag on the app as a whole, not on one document">⚑ Flag the app</button>
-      <button data-a="send-all" class="primary" ${agent.running || !flags.some((f) => f.status === 'open') ? 'disabled' : ''} title="Run /work-flags headless on every open flag">▶ Send open flags to agent</button>
       <button data-a="notify" title="Desktop notifications when the agent asks something or finishes a flag">${notifyOn() ? '🔔 On' : '🔕 Notify me'}</button>
       <span class="muted" style="align-self:center">F flags the selection; Shift+F groups.</span></div>
-    <div class="agentbox"></div>
     ${shown.length ? `<ul class="flags">${shown.map((f) => `${heads.has(f.id) ? `<li class="fgroup">${esc(heads.get(f.id))}</li>` : ''}<li class="flag s-${f.status} st-${stateOf(f)[0]}${openFlag.has(f.id) ? ' open' : ''}" data-id="${f.id}">
       <div class="fh"><span class="chip">${esc(stateOf(f)[1])}</span>${unread(f) ? '<span class="chip unread">New reply</span>' : ''}<span class="kind">${esc(f.kind)}</span>
         <a href="#" data-a="goto" title="Open it">${esc(anchorLabel(f.anchor))}</a><span class="note1">${esc(firstLine(f.note))}</span><span class="muted when">${ago(f.updated)}</span></div>
       <div class="fb">
-        ${stalled(f) ? `<div class="stallbar">It says in progress, but no agent run from the IDE is on it and nothing has been written for ${ago(f.updated || f.created).replace(' ago', '')}. A terminal session may have claimed it and stopped. <button data-s="open">Put back to open</button><button data-a="send" ${agent.running ? 'disabled' : ''}>▶ Send to agent</button></div>` : ''}
+        ${stalled(f) ? `<div class="stallbar">It says in progress, but nothing has been written for ${ago(f.updated || f.created).replace(' ago', '')}. A terminal session may have claimed it and stopped. <button data-s="open">Put back to open</button></div>` : ''}
         <div class="note">${esc(f.note)}</div>${f.screenshot ? `<a href="/api/flags/${f.id}/screenshot" target="_blank" title="What the tester saw"><img src="/api/flags/${f.id}/screenshot" alt="Screenshot from the app" style="max-width:100%;max-height:220px;border:1px solid #d0d5dd;border-radius:6px;margin:4px 0"></a>` : ''}${f.context?.via === 'feedback button' ? `<div class="muted">From the in-app Feedback button${f.context.user ? ` · ${esc(f.context.user)}` : ''}${f.context.title ? ` · on “${esc(f.context.title)}”` : ''}</div>` : ''}
         ${f.thread.map((m) => `<div class="msg ${m.by}"><b>${m.by === 'agent' ? 'Agent' : 'You'}</b> <span class="muted">${ago(m.at)}</span><div>${esc(m.text)}</div></div>`).join('')}
         ${f.resolution?.summary ? `<div class="msg agent fix"><b>The fix</b> <span class="muted">${ago(f.resolution.at)}</span><div>${esc(f.resolution.summary)}</div></div>` : ''}
@@ -2091,14 +962,12 @@ function renderFlags(focusId) {
         <form class="reply"><textarea name="t" rows="2" placeholder="${f.status === 'needs-info' ? 'Answer the agent’s question…' : 'Add a note…'}"></textarea><button>${f.status === 'needs-info' ? 'Answer' : 'Add'}</button></form>
         ${f.reviewed ? `<div class="muted">You approved this ${ago(f.reviewed)}.</div>` : ''}
         ${toReview(f) ? `<div class="verdict"><span>${f.commit || wantsPending(f) ? 'Check the change, then:' : 'Done, with no commit naming it. Then:'}</span><button data-a="cmp" class="primary">Review the change</button><button data-a="good" class="ok">✓ Looks good</button><button data-a="nq">Not quite…</button></div>` : ''}
-        <div class="btns">${f.status === 'open' && !stalled(f) ? `<button data-a="send" ${agent.running ? 'disabled' : ''}>▶ Send to agent</button>` : ''}${toReview(f) ? '' : `<button data-a="cmp">${f.commit || wantsPending(f) ? 'Review the change' : 'Before / after'}</button>`}${LIVE.has(f.status) ? '<button data-s="done">Mark done</button><button data-s="wontfix">Won’t fix</button>' : toReview(f) ? '<button data-s="wontfix">Won’t fix</button>' : '<button data-s="open">Reopen</button>'}<button data-a="del" class="danger">Delete</button><span class="muted">${esc(f.id)}</span></div>
+        <div class="btns">${toReview(f) ? '' : `<button data-a="cmp">${f.commit || wantsPending(f) ? 'Review the change' : 'Before / after'}</button>`}${LIVE.has(f.status) ? '<button data-s="done">Mark done</button><button data-s="wontfix">Won’t fix</button>' : toReview(f) ? '<button data-s="wontfix">Won’t fix</button>' : '<button data-s="open">Reopen</button>'}<button data-a="del" class="danger">Delete</button><span class="muted">${esc(f.id)}</span></div>
       </div></li>`).join('')}</ul>` : `<div class="ok muted">${flagFilter === 'open' ? 'Nothing open and nothing to review.' : 'Nothing here.'}</div>`}`;
   p.scrollTop = keepScroll;
   p.querySelectorAll('[data-filter]').forEach((b) => b.addEventListener('click', () => { flagFilter = b.dataset.filter; renderFlags(); }));
-  p.querySelector('[data-a=send-all]').addEventListener('click', () => sendToAgent(flags.filter((f) => f.status === 'open').map((f) => f.id)));
   p.querySelector('[data-a=notify]').addEventListener('click', toggleNotify);
   p.querySelector('[data-a=flag-app]').addEventListener('click', () => flagDialogCore({ doc: projectAnchor(), where: `${projectAnchor().qn} (the whole app)`, sel: null }));
-  renderAgent();
   p.querySelectorAll('li.flag').forEach((li) => {
     const id = li.dataset.id, f = flags.find((x) => x.id === id);
     li.querySelector('.fh').addEventListener('click', (e) => {
@@ -2113,7 +982,6 @@ function renderFlags(focusId) {
     li.querySelectorAll('[data-a=cmp]').forEach((b) => b.addEventListener('click', () => compareFlag(f)));
     li.querySelector('[data-a=good]')?.addEventListener('click', () => looksGood(f));
     li.querySelector('[data-a=nq]')?.addEventListener('click', () => notQuite(f));
-    li.querySelectorAll('[data-a=send]').forEach((b) => b.addEventListener('click', () => sendToAgent([f.id])));
     const upd = async (body) => { try { await api(`/api/flags/${id}`, body); flagSig = ''; await pollFlags(); } catch (err) { alert(err.message); } };
     li.querySelector('form.reply').addEventListener('submit', (e) => { e.preventDefault(); const t = new FormData(e.target).get('t'); if (String(t).trim()) upd({ reply: t }); });
     li.querySelectorAll('[data-s]').forEach((b) => b.addEventListener('click', () => upd({ status: b.dataset.s })));
@@ -2356,7 +1224,7 @@ function notQuite(f) {
     dlg.innerHTML = `<form><h3>Not quite</h3><p class="where">${esc(anchorLabel(f.anchor))}</p>
       <label>What is still wrong <textarea name="t" rows="5" required placeholder="What should be different?"></textarea></label>
       <p class="hint">The flag goes back to the agent as open, with this note and ${f.commit ? `commit ${esc(f.commit.hash)}` : 'the change'} in its thread.</p>
-      <menu><button type="button" data-a="cancel">Cancel</button><button type="submit" value="open">Reopen the flag</button><button type="submit" value="send" class="primary" ${agent.running ? 'disabled title="An agent run is going"' : ''}>Reopen and send to the agent</button></menu></form>`;
+      <menu><button type="button" data-a="cancel">Cancel</button><button type="submit" value="open" class="primary">Reopen the flag</button></menu></form>`;
     document.body.appendChild(dlg);
     const finish = (v) => { dlg.close(); dlg.remove(); resolve(v); };
     dlg.querySelector('[data-a=cancel]').addEventListener('click', () => finish(false));
@@ -2368,7 +1236,7 @@ function notQuite(f) {
       try { await api(`/api/flags/${f.id}`, { reply: `Not quite (after ${f.commit?.hash || 'the change'}): ${t}`, status: 'open' }); } catch (err) { return alert(err.message); }
       finish(true);
       flagSig = ''; await pollFlags();
-      if (e.submitter?.value === 'send') sendToAgent([f.id]); else toast('Sent back: the flag is open again.');
+      toast('Sent back: the flag is open again.');
     });
     dlg.showModal();
     dlg.querySelector('textarea').focus();
@@ -2819,27 +1687,8 @@ function frameObjectId(d, f) {
   return tie ? null : best;
 }
 
-// build errors (bin/verify-model.sh runs mxbuild) and failing microflow tests, on demand
-let probRunState = '';
 function wireProbTools(p) {
-  p.querySelectorAll('[data-run]').forEach((b) => {
-    b.disabled = !!probRunState && probRunState.endsWith('…');
-    b.addEventListener('click', () => runChecks(b.dataset.run));
-  });
   p.querySelector('[data-a=unhide]')?.addEventListener('click', () => hideRuntime(null));
-}
-async function runChecks(what) {
-  const label = what === 'build' ? 'mxbuild (bin/verify-model.sh)' : 'the microflow tests';
-  if (!confirm(`Run ${label} now? It takes ${what === 'build' ? 'about 45 seconds' : 'a few minutes'}; ${what === 'build' ? 'it builds a copy and writes a verification stamp, and does not change the model' : 'it runs tests/ on a scratch copy of the project (bin/test-scratch.sh), so the model and the running app are not touched'}.`)) return;
-  probRunState = `Running ${label}…`; renderProblems();
-  try {
-    const r = await api('/api/run-check', { what });
-    const byName = (n) => n && [...nodeByQn.keys()].find((q) => q.endsWith('.' + n));
-    otherProblems[what] = r.problems.map((x) => ({ ...x, qn: x.qn || byName(x.docName) || null, source: what }));
-    probRunState = `${what === 'build' ? 'mxbuild' : 'Tests'}: ${r.summary}`;
-    $('#panel-output').textContent += `\n[${new Date().toLocaleTimeString()}] ${r.command}\n${r.output}`;
-  } catch (e) { probRunState = `${label} could not run: ${e.message}`; }
-  setProblems();
 }
 
 function problemsFor(d) {
@@ -2937,10 +1786,10 @@ function renderProblems() {
   $('#probCount').classList.toggle('pending', warn > 0);
   const p = $('#panel-problems');
   const SRC = { lint: 'lint', runtime: 'app log', build: 'mxbuild', test: 'test' };
-  const tools = `<div class="probtools"><button data-run="build" title="Run bin/verify-model.sh (mxbuild, about 30 s) and list its errors here">Run mxbuild</button><button data-run="test" title="Run the microflow tests on a scratch copy (bin/test-scratch.sh) and list failures here">Run tests</button><span class="muted runst">${esc(probRunState)}</span>${hiddenRt.n ? `<button data-a="unhide" title="Hidden app-log errors come back when they happen again">Show ${hiddenRt.n} hidden error${hiddenRt.n > 1 ? 's' : ''}</button>` : ''}</div>`;
+  const tools = `<div class="probtools">${hiddenRt.n ? `<button data-a="unhide" title="Hidden app-log errors come back when they happen again">Show ${hiddenRt.n} hidden error${hiddenRt.n > 1 ? 's' : ''}</button>` : ''}</div>`;
   if (!d) {
     const others = problems.filter((x) => x.source && x.source !== 'lint' && x.severity !== 'info');
-    p.innerHTML = tools + `<div class="ok muted">${problems.length ? `${lintProblems.length} lint problems${others.length ? `; ${others.length} from the app log, mxbuild and tests, below` : ''}. Open a document to see its own.` : 'Lint has not reported yet.'}</div>${others.length ? `<ul class="probs">${others.slice(0, 80).map((x, i) => `<li class="${x.severity}" data-o="${i}"><span class="sev">${x.severity === 'error' ? '✖' : '⚠'}</span><span class="src">${SRC[x.source]}</span><b>${esc(x.rule)}</b> <code>${esc(x.qn || x.docName || '')}</code> <span>${esc(x.message)}</span>${x.source === 'runtime' ? '<button data-h title="Hide it until it happens again">Hide</button><button data-f title="Flag it for the agent">⚑</button>' : ''}</li>`).join('')}</ul>` : ''}`;
+    p.innerHTML = tools + `<div class="ok muted">${problems.length ? `${lintProblems.length} lint problems${others.length ? `; ${others.length} from the app log, below` : ''}. Open a document to see its own.` : 'Lint has not reported yet.'}</div>${others.length ? `<ul class="probs">${others.slice(0, 80).map((x, i) => `<li class="${x.severity}" data-o="${i}"><span class="sev">${x.severity === 'error' ? '✖' : '⚠'}</span><span class="src">${SRC[x.source]}</span><b>${esc(x.rule)}</b> <code>${esc(x.qn || x.docName || '')}</code> <span>${esc(x.message)}</span>${x.source === 'runtime' ? '<button data-h title="Hide it until it happens again">Hide</button><button data-f title="Flag it for the agent">⚑</button>' : ''}</li>`).join('')}</ul>` : ''}`;
     wireProbTools(p);
     p.querySelectorAll('li[data-o]').forEach((li) => li.addEventListener('click', (e) => {
       const x = others[+li.dataset.o];
@@ -3084,7 +1933,7 @@ async function openDayDiff(opts = {}) {
     } catch (e) { list.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
     for (const d of data.docs) d.commits ||= [];
     for (const f of data.files) f.commits ||= [];
-    // the flag's own files and the toolkit's bookkeeping are not part of the change (as in Changes by day)
+    // the flag's own files and machine bookkeeping are not part of the change (as in Changes by day)
     data.files = data.files.filter((f) => !/^(\.claude\/loop\/|\.claude\/\.doctor|architecture\/progress-report|docs\/flags\/|tests\/e2e\/artifacts\/)/.test(f.path));
     sub.innerHTML = opts.commit ? `${esc(data.subject)} <span class="muted">· ${esc(new Date(data.at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }))} · before: its parent <code>${esc(data.base || 'none')}</code></span>${data.flags?.length ? ` <span class="muted">· resolves ${data.flags.map(esc).join(', ')}</span>` : ''}`
       : `Before: the last commit <code>${esc(data.base || '?')}</code>. After: the working tree (staged, unstaged and new files).`;
@@ -3198,17 +2047,6 @@ async function openDayDiff(opts = {}) {
     });
   }
 
-  async function revertDoc(d) {
-    let mdl;
-    try { mdl = (await api('/api/revertmdl', { kind: d.kind, qn: d.qn, before: data.before, status: d.status })).mdl; }
-    catch (e) { return alert(e.message); }
-    const ok = confirm(`Revert ${d.qn} to how it was before ${rangeName()} (${data.base})?\n\n${d.status === 'A' ? 'It was added in this range, so it will be DROPPED.' : 'Its definition from that commit is applied with create or modify.'}\nThis runs through bin/exec.sh (check, exec, the mxbuild gate, rollback on failure). Anything that now depends on the newer version will show as errors in the gate.\n\nThe script is shown in the Output panel.`);
-    if (!ok) return;
-    close();
-    const applied = await runMdl(mdl, `revert-${d.qn}`);
-    $('#panel-output').textContent = `Revert of ${d.qn}: ${applied ? 'applied' : 'NOT applied'}\n\n--- script ---\n${mdl}\n--- bin/exec.sh ---\n` + $('#panel-output').textContent;
-  }
-
   async function showDoc(d) {
     const view = dlg.querySelector('.day-view');
     view.innerHTML = '<div class="empty spin">Loading</div>';
@@ -3217,14 +2055,12 @@ async function openDayDiff(opts = {}) {
     const node = nodeByQn.get(d.qn) || (d.kind === 'domainmodel' ? findNode('domainmodel', d.module) : null);
     const diagram = DIFF_KINDS.has(d.kind) && (a || b);
     const describable = d.kind !== 'domainmodel' && /^\w+\.\w+$/.test(d.qn) && ['microflow', 'nanoflow', 'page', 'snippet', 'layout', 'enumeration', 'constant', 'javaaction', 'javascriptaction'].includes(d.kind);
-    const revertable = describable && !!data.before;
     view.innerHTML = `<div class="dv-head"><b>${esc(d.qn)}</b> <span class="muted">${esc(d.kind)} · ${STATUS[d.status] || d.status}${d.commits.length ? ` · commits ${d.commits.map(esc).join(', ')}` : ''}</span>
         <span class="seg">${diagram && PV_KINDS.has(d.kind) ? '<button data-v="preview">Preview</button>' : ''}${diagram ? '<button data-v="diagram">Diagram</button>' : ''}${FLOWS.has(d.kind) ? '<button data-v="steps" title="The flow as a list, with the steps added, removed or changed marked">Steps</button>' : ''}<button data-v="props">Properties</button>${describable ? '<button data-v="mdl">MDL</button>' : ''}</span>${node && d.status !== 'D' ? '<button data-a="open">Open</button>' : ''}</div>
-      <div class="dv-acts"><button data-a="rv">${isReviewed(d) ? '✓ Seen' : 'Mark seen'}</button><button data-a="flag">⚑ Flag</button>${revertable ? '<button data-a="revert" class="danger">Revert…</button>' : ''}</div>
+      <div class="dv-acts"><button data-a="rv">${isReviewed(d) ? '✓ Seen' : 'Mark seen'}</button><button data-a="flag">⚑ Flag</button></div>
       <div class="cmp-body" data-v="diagram"></div><div class="cmp-body cmp-pv" data-v="preview"></div><div class="cmp-body" data-v="steps"></div><div class="cmp-body" data-v="props"></div><div class="cmp-body" data-v="mdl"><div class="empty">Loading</div></div>`;
     view.querySelector('[data-a=rv]').addEventListener('click', () => toggleReviewed(d));
     view.querySelector('[data-a=flag]').addEventListener('click', () => flagFromDiff(d, null));
-    view.querySelector('[data-a=revert]')?.addEventListener('click', () => revertDoc(d));
     if (describable) {
       const mdlHost = view.querySelector('.cmp-body[data-v=mdl]');
       const side = (s2) => (s2 ? api(`/api/describeat?side=${s2}&kind=${d.kind}&qn=${encodeURIComponent(d.qn)}`).then((r) => (r.ok ? r.text : '')).catch(() => '') : Promise.resolve(''));
@@ -3366,7 +2202,7 @@ async function openPhoneDialog() {
       const list = (us) => us.map((u) => `<p><code style="font-size:15px">${esc(u)}</code></p>`).join('');
       return (pub.length ? `<p>From anywhere (ngrok tunnel):</p>${list(pub)}` : '')
         + (r.lan ? `<p>On the same Wi-Fi:</p>${list(lan) || '<p class="muted">This machine has no network address right now.</p>'}`
-          : pub.length ? '' : `<p>The IDE answers only on this machine. Restart it with <code>--lan</code> to reach it from a phone on the same Wi-Fi:</p><p><code>&lt;toolkit&gt;/bin/web-ide.sh &lt;project-root&gt; --lan</code></p>`);
+          : pub.length ? '' : `<p>The IDE answers only on this machine. Restart it with <code>--lan</code> to reach it from a phone on the same Wi-Fi:</p><p><code>npx github:tieniber/mendix-web-ide . --lan</code></p>`);
     })()}
     <p>Then type this pairing code:</p>
     <p style="font:600 34px/1.2 ui-monospace,Menlo,monospace;letter-spacing:.25em">${esc(r.code)}</p>
@@ -3379,65 +2215,14 @@ async function openPhoneDialog() {
   dlg.showModal();
 }
 
-// ------------------------------------------------------------ agent runs and notifications
+// ------------------------------------------------------------ notifications
+
+// flags are worked by an agent outside the IDE (a Claude Code session running /work-flags)
 
 let agent = { running: false };
-let agentSig = '';
 
-async function sendToAgent(ids) {
-  if (!ids.length) return;
-  if (!confirm(`Run /work-flags on ${ids.length} flag${ids.length > 1 ? 's' : ''} with Claude Code, headless, in this project?\n\nIt works under the project's permission rules (file edits accepted; anything else outside the allowlist is refused), writes model changes only through bin/exec.sh, and commits each flag. Progress shows here; you can stop it.`)) return;
-  try { agent = await api('/api/agent', { ids }); } catch (e) { return alert(e.message); }
-  showPanel('flags');
-  renderFlags();
-}
 
-async function pollAgent() {
-  if (!agent.running && agentSig) return;
-  try {
-    const a = await api('/api/agent');
-    const sig = JSON.stringify([a.running, a.log?.length, a.result]);
-    const ended = agent.running && !a.running;
-    agent = a;
-    if (sig !== agentSig) { agentSig = sig; renderAgent(); }
-    if (ended) {
-      notify('Agent finished', a.result ? String(a.result).slice(0, 180) : `exit ${a.exit}`);
-      flagSig = ''; pollFlags(); renderFlags();
-    }
-  } catch { /* server restarting */ }
-}
 
-function renderAgent() {
-  const box = $('#panel-flags .agentbox');
-  if (!box) return;
-  const hist = '<details class="runhist"><summary class="muted">Earlier agent runs</summary><div class="rh-list"><div class="muted">Loading…</div></div></details>';
-  const wireHist = () => box.querySelector('.runhist')?.addEventListener('toggle', (e) => { if (e.target.open) fillRunHistory(e.target); });
-  if (!agent.startedAt) { box.innerHTML = hist; wireHist(); return; }
-  const a = agent;
-  box.innerHTML = `<details ${a.running ? 'open' : ''}><summary><b>${a.running ? '<span class="spin"></span> Agent working' : 'Last agent run'}</b> <code>${esc(a.prompt)}</code> <span class="muted">started ${ago(a.startedAt)}${a.endedAt ? `, finished ${ago(a.endedAt)}` : ''}${a.cost != null ? ` · $${a.cost.toFixed(2)}` : ''}${a.sessionId ? ` · resume with <code>claude --resume ${esc(a.sessionId)}</code>` : ''}</span>
-      ${a.running ? '<button data-a="stop" class="danger">Stop</button>' : ''}</summary>
-    <div class="alog">${(a.log || []).slice(-80).map((l) => `<div class="al ${l.kind}">${l.kind === 'tool' ? '› ' : ''}${esc(l.text)}</div>`).join('')}${a.result ? `<div class="al result">${esc(a.result)}</div>` : ''}</div></details>${hist}`;
-  wireHist();
-  box.querySelector('[data-a=stop]')?.addEventListener('click', async (e) => { e.preventDefault(); if (confirm('Stop the agent run? Work already committed stays.')) agent = await api('/api/agent/stop', {}); });
-  const lg = box.querySelector('.alog'); if (lg) lg.scrollTop = lg.scrollHeight;
-}
-
-// The last 15 runs, kept by the server in .mxtk/ide-agent-runs.json across restarts.
-async function fillRunHistory(det) {
-  const list = (await api('/api/agent/runs').catch(() => [])).filter((r) => r.startedAt !== agent.startedAt);
-  const slot = det.querySelector('.rh-list');
-  if (!list.length) { slot.innerHTML = '<div class="muted">No earlier runs.</div>'; return; }
-  const when = (iso) => new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-  slot.innerHTML = list.map((r) => {
-    const fl = (r.ids || []).map((id) => flags.find((f) => f.id === id));
-    return `<details class="rh"><summary><b>${esc(when(r.startedAt))}</b> <code>${esc(r.prompt)}</code> <span class="muted">${r.cost != null ? `$${Number(r.cost).toFixed(2)}` : ''}${r.exit ? ` · exit ${r.exit}` : ''} · ${esc(firstLine(r.result || ''))}</span></summary>
-      ${fl.length ? `<div class="rh-flags">${fl.map((f, i) => f ? `<a href="#" data-flag="${esc(f.id)}">${esc(anchorLabel(f.anchor))}</a> <span class="muted">${esc(stateOf(f)[1])}</span>` : `<span class="muted">${esc(r.ids[i])} (deleted)</span>`).join('<br>')}</div>` : ''}
-      ${r.result ? `<div class="al result">${esc(r.result)}</div>` : ''}
-      <div class="alog">${(r.log || []).map((l) => `<div class="al ${esc(l.kind)}">${l.kind === 'tool' ? '› ' : ''}${esc(l.text)}</div>`).join('')}</div>
-      ${r.sessionId ? `<div class="muted">Resume in a terminal: <code>claude --resume ${esc(r.sessionId)}</code></div>` : ''}</details>`;
-  }).join('');
-  slot.querySelectorAll('[data-flag]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); openFlag.add(a.dataset.flag); flagFilter = 'all'; renderFlags(a.dataset.flag); }));
-}
 
 const notifyOn = () => localStorage.getItem('mxide.notify') === '1' && 'Notification' in window && Notification.permission === 'granted';
 async function toggleNotify() {
@@ -3502,7 +2287,6 @@ async function watchModel() {
 
 async function modelChanged() {
   loadProblems();
-  unitCache.clear(); attrCache.clear();
   loadTree().catch(() => {});
   loadTypes();
   const open = [...docs.values()];
@@ -3512,14 +2296,14 @@ async function modelChanged() {
   for (const d of open) {
     let gone = false, diff;
     if (d.unit) { diff = hashes[d.unit.id] !== d.unit.hash; gone = hashes[d.unit.id] === null; }
-    else if (d.loaded.mdl && d.editor && !d.dirty) {
+    else if (d.loaded.mdl && d.editor) {
       const n = d.node;
       const r = await api(`/api/describe?kind=${n.type}&qn=${encodeURIComponent(n.qualifiedName || '')}`).catch(() => null);
       diff = r && r.text !== d.editor.value;
     }
     if (!diff) continue;
     changed.push(d.node.label);
-    if (d.dirty || d.ops.length || gone) { staleBanner(d, gone); continue; }
+    if (gone) { staleBanner(d, gone); continue; }
     await reloadDoc(d, { force: true });
     d.tab.classList.add('fresh');
     setTimeout(() => d.tab.classList.remove('fresh'), 8000);
@@ -3531,10 +2315,7 @@ function staleBanner(d, gone) {
   if (d.el.querySelector('.stale')) return;
   const b = document.createElement('div');
   b.className = 'stale';
-  b.innerHTML = gone
-    ? 'This document is no longer in the model (deleted or renamed outside the IDE).'
-    : 'This document changed in the model while you have unapplied edits here. <button data-a="reload">Reload (drops your edits)</button>';
-  b.querySelector('[data-a=reload]')?.addEventListener('click', () => reloadDoc(d));
+  b.innerHTML = 'This document is no longer in the model (deleted or renamed outside the IDE).';
   d.el.querySelector('.doc-bar').after(b);
 }
 
@@ -3665,14 +2446,11 @@ window.addEventListener('hashchange', () => openFromHash());
   projectName = info.project;
   appName = info.name || info.project;
   if (info.appUrl) defaultAppBase = info.appUrl.replace('127.0.0.1', 'localhost');
-  renderChanges();
   loadTypes();
   pollFlags();
   loadProblems();
   setInterval(() => { pollFlags(); watchModel(); }, 4000);
-  setInterval(pollAgent, 2000);
   setInterval(() => loadRuntimeErrors(), 6000);
-  pollAgent();
   watchModel();
   // a tab coming back to the front catches up at once
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { pollFlags(); watchModel(); } });

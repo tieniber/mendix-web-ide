@@ -28,7 +28,7 @@ function highlight(src) {
   return out + esc(src.slice(last));
 }
 
-export function createEditor(text, onChange) {
+export function createEditor(text, onChange, { readOnly = false } = {}) {
   const root = document.createElement('div');
   root.className = 'code';
   root.innerHTML = `<div class="gutter"></div><div class="ed"><pre aria-hidden="true"></pre><textarea spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="MDL source"></textarea></div>`;
@@ -51,6 +51,7 @@ export function createEditor(text, onChange) {
     gutter.scrollTop = ta.scrollTop;
   };
   ta.value = text;
+  ta.readOnly = readOnly;
   ta.addEventListener('input', () => { paint(); onChange?.(ta.value); });
   ta.addEventListener('scroll', sync);
   ta.addEventListener('keydown', (e) => {

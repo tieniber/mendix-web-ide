@@ -7,21 +7,19 @@ tabs (5), ⌘G quick open (6), and the collapsible bottom panel (10).
 
 ## Workflow
 
-- **7. Undo on the diagrams.** Edits queue in the Changes tab and can be undone one by one there, but ⌘Z does nothing. Map ⌘Z / ⌘⇧Z to the last queued op of the active document.
-- **8. A keyboard shortcut overlay.** F, Shift+F, R/N, Alt+←/→, ⌘S, ⌘⇧C, ⌘G, Esc exist but are only in tooltips and the README. `?` should show them.
+- **8. A keyboard shortcut overlay.** F, Shift+F, R/N, Alt+←/→, ⌘G, Esc exist but are only in tooltips and the README. `?` should show them.
 - **9. A full flag view on the desktop.** (Done 2026-12-09: Review the change opens the flag's commit with its note, fix, verdict and On screen.) A flag in the Flags tab is a one-line row that expands in place. The phone has a page per flag: what was asked, the fix, On screen (before/after screenshots), what changed (the commit's documents inline) and a Looks good / Not quite verdict. The desktop should have the same, as a document tab or a wide dialog.
 
 ## Layout and polish
 
 - **11. The document bar wraps.** At 1440 px a page's bar puts Flag and Reload on a second row. The `mprcontents/…mxunit` path takes room; move it to a tooltip on the qualified name.
 - **12. No problems badge in Preview.** The ⚠ count shows on a page's Diagram bar but not its Preview bar.
-- **13. Ten top-bar buttons of equal weight.** Check and Run sit beside Phone and Running app. Group model actions (Check, Run) apart from tools (Changes by day, Running app, Phone), or put the tools in a menu.
 
 ## Underneath
 
-- **14. No automated tests.** `public/app.js` is over 3,000 lines with no tests; only a project-side end-to-end check of the in-app feedback touches the IDE. A Playwright smoke test (open each kind of document, ⌘G, flag something and delete it, open Changes by day, reload and see the tabs come back) would catch regressions early.
-- **15. Four polling timers.** The desktop polls every 2, 4, 6 and 30 s (agent, flags + model stamp, runtime log, stale page), and the phone every 5 s. One server-sent `/api/events` stream would cut the load and make updates immediate.
-- **16. Still on the README's "Not yet" list,** and the gaps most likely to send someone back to Studio Pro: editing nanoflow activities, error handlers, page parameters and variables, editing layouts, the navigation menu.
+- **14. No automated tests.** `public/app.js` is about 2,500 lines with no tests; only a project-side end-to-end check of the in-app feedback touches the IDE. A Playwright smoke test (open each kind of document, ⌘G, flag something and delete it, open Changes by day, reload and see the tabs come back) would catch regressions early.
+- **15. Several polling timers.** The desktop polls every 4, 6 and 30 s (flags + model stamp, runtime log, stale page), and the phone every 5 s. One server-sent `/api/events` stream would cut the load and make updates immediate.
+- **16. Still on the README's "Not yet" list,** and the gaps most likely to send someone back to Studio Pro: error handlers, page parameters and variables, the navigation menu.
 
 ## Phone and desktop: review differences still open
 

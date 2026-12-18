@@ -1,17 +1,14 @@
 #!/usr/bin/env node
-// Mendix web IDE — server (mxcli-project-toolkit/web-ide).
+// Mendix web IDE — server. A read-only view of a Mendix project: browse, search and diff the model.
 //
-// Reads:  <App>.mpr (SQLite unit index) + mprcontents/**/*.mxunit (BSON) for the visual editors,
-//         `./mxcli project-tree` for the explorer, `./mxcli describe` for MDL source.
-// Writes: never touches the model files itself. "Run" saves the MDL to mdlsource/ide/ and hands it
-//         to ./bin/exec.sh, the project's guarded write path (check → exec → mxbuild delta gate).
+// Reads:  <App>.mpr (SQLite unit index) + mprcontents/**/*.mxunit (BSON) for the diagrams,
+//         `mxcli project-tree` for the explorer, `mxcli describe` for MDL source, git for history.
+// Writes: never the model. Only its own state in .web-ide/ (self-gitignored) and flags in docs/flags/.
 //
-// Usage: node <toolkit>/web-ide/server.mjs [--project /path/to/App.mpr] [--port 4317] [--app-url http://127.0.0.1:8080] [--lan]
-//        or <toolkit>/bin/web-ide.sh <project-root> [...] (also installs the /work-flags skill)
-// Binds to 127.0.0.1 only: the Run button mutates the model.
+// Usage: npx github:tieniber/mendix-web-ide [project-root | App.mpr] [--port 4317] [--app-url http://127.0.0.1:8080] [--lan]
+// Binds to 127.0.0.1 unless --lan; a phone on the LAN must pair first.
 
 import http from 'node:http';
-import net from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -21,7 +18,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { decodeUnit, uuidFromLE } from './bson.mjs';
 import { listFlags, readFlag, createFlag, updateFlag, deleteFlag, saveScreenshot, screenshotPath, saveAfterShot, saveBeforeShot, FLAG_DIR } from './flags.mjs';
-import { MPR, ROOT, MXCLI, PROJECT_NAME, APP_URL } from './project.mjs';
+import { MPR, ROOT, MXCLI, PROJECT_NAME, APP_URL, STATE_DIR } from './project.mjs';
 import { changedNames } from './public/m/pagetree.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -232,52 +229,6 @@ async function describe(kind, qn, handles = false) {
   return { ok: r.code === 0, text: (r.stdout || r.stderr).trimEnd() + '\n' };
 }
 
-async function check(mdl) {
-  const tmp = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mxide-')), 'check.mdl');
-  fs.writeFileSync(tmp, mdl);
-  const r = await run(MXCLI, ['check', tmp, '-p', MPR, '--format', 'json']);
-  fs.rmSync(path.dirname(tmp), { recursive: true, force: true });
-  try {
-    // building the catalog can print status lines before the JSON document
-    const i = r.stdout.search(/^\{/m);
-    return JSON.parse(i >= 0 ? r.stdout.slice(i) : r.stdout);
-  } catch {
-    return { violations: [{ severity: 'error', message: (r.stderr || r.stdout).trim() }], summary: { errors: 1 } };
-  }
-}
-
-let execBusy = false;
-async function execScript(mdl, label, commitFirst = false) {
-  if (execBusy) return { code: 409, output: 'Another run is in progress.' };
-  if (!/^\s*mdl 1;/.test(mdl)) return { code: 2, output: 'Script must start with `mdl 1;`.' };
-  execBusy = true;
-  try {
-    const dir = path.join(ROOT, 'mdlsource', 'ide');
-    fs.mkdirSync(dir, { recursive: true });
-    const ts = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '').replace('T', '-');
-    const slug = String(label || 'edit').replace(/[^A-Za-z0-9_.-]+/g, '_').slice(0, 60);
-    const file = path.join(dir, `${ts}-${slug}.mdl`);
-    fs.writeFileSync(file, mdl.endsWith('\n') ? mdl : mdl + '\n');
-    const argv = [...(commitFirst ? ['--commit-first'] : []), path.relative(ROOT, file)];
-    const r = await run(path.join(ROOT, 'bin', 'exec.sh'), argv, { timeout: 600000 });
-    index = null; treeCache = null;
-    const output = r.stdout + r.stderr;
-    // exec.sh prints one machine-readable verdict line
-    const verdict = /MXTK-RESULT .*?verdict=(\S+).*?applied=(\S+)/.exec(output);
-    const applied = verdict ? verdict[2] !== 'no' : r.code === 0;
-    // a script that never touched the model is not worth keeping in mdlsource/ide/
-    if (!applied) fs.rmSync(file, { force: true });
-    return {
-      code: r.code, applied, verdict: verdict?.[1] ?? null,
-      file: applied ? path.relative(ROOT, file) : null,
-      needsCommit: !applied && /Uncommitted model changes/i.test(output),
-      output: output.slice(-20000),
-    };
-  } finally {
-    execBusy = false;
-  }
-}
-
 // ---------- navigation ----------
 
 // mxcli prints a status line or two before the JSON document
@@ -350,9 +301,9 @@ function readAt(rel, side) {
 
 const kindOfType = (t) => (t === 'DomainModels$DomainModel' ? 'domainmodel' : TYPE_TO_KIND[t] || String(t || '?').split('$').pop().toLowerCase());
 
-// The model as it was at a revision, unpacked once into .mxtk/ide-revs/<rev>/ (gitignored) so
+// The model as it was at a revision, unpacked once into .web-ide/revs/<rev>/ (gitignored) so
 // mxcli can describe it. INDEX is the staged tree (git write-tree); WORKTREE is the live model.
-const REV_DIR = path.join(ROOT, '.mxtk', 'ide-revs');
+const REV_DIR = path.join(STATE_DIR, 'revs');
 const revModels = new Map();
 async function modelAt(side) {
   if (side === 'WORKTREE') return MPR;
@@ -388,18 +339,8 @@ async function describeAt(side, kind, qn) {
   return { ok: r.code === 0 && !/not found/i.test(r.stderr), text: r.code === 0 ? r.stdout : '' };
 }
 
-// MDL that puts a document back the way it was at `before`: its old definition, or a drop when
-// it did not exist then. Applied by the IDE through /api/exec (bin/exec.sh), like any other edit.
-async function revertMdl({ kind, qn, before, status }) {
-  if (!DESCRIBE_KW[kind] || !QN.test(qn)) throw new Error(`a ${kind} cannot be reverted from here`);
-  if (['entity', 'association', 'domainmodel'].includes(kind)) throw new Error('Domain model changes drop or reshape tables: flag it for the agent instead.');
-  if (status === 'A') return `mdl 1;\n\n-- revert: ${qn} did not exist before this range\ndrop ${DESCRIBE_KW[kind].toLowerCase()} ${qn};\n`;
-  const r = await describeAt(before, kind, qn);
-  if (!r.ok || !r.text.trim()) throw new Error(`could not describe ${qn} at ${before.slice(0, 12)}`);
-  return r.text.startsWith('mdl 1;') ? r.text : `mdl 1;\n\n${r.text}`;
-}
-
-// files the toolkit rewrites on every gate run, and flag files: bookkeeping, not changes to review
+// bookkeeping, not changes to review: flag files, test artifacts, and machine state some toolchains
+// (mxcli-project-toolkit among them) rewrite on every run
 const NOISE = /^(\.claude\/loop\/|\.claude\/\.doctor|architecture\/progress-report|docs\/flags\/|tests\/e2e\/artifacts\/)/;
 
 async function dayDiff({ from, to, mode }) {
@@ -532,74 +473,6 @@ async function recentDocs(n = 30) {
   return list;
 }
 
-// ---------- agent runs ----------
-//
-// "Send to agent" runs `claude -p "/work-flags <ids>"` headless in the project. It works under the
-// project's own permission rules (.claude/settings*.json), with file edits accepted and the flag
-// helper allowed for this run; anything else outside the allowlist is refused and reported.
-// One run at a time. The session id is kept so it can be resumed: `claude --resume <id>`.
-
-let agentRun = null;
-
-function startAgent(ids) {
-  if (agentRun?.running) throw Object.assign(new Error('An agent run is already in progress.'), { code: 409 });
-  const clean = (ids || []).filter((x) => /^F-[\w-]+$/.test(x));
-  const prompt = `/work-flags${clean.length ? ' ' + clean.join(' ') : ''}`;
-  const args = ['-p', prompt, '--output-format', 'stream-json', '--verbose', '--permission-mode', 'acceptEdits',
-    '--allowedTools', `Bash(node ${path.join(here, 'flags.mjs')} *)`, '-n', 'work-flags (web IDE)'];
-  const child = spawn('claude', args, { cwd: ROOT, env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
-  const r = agentRun = { running: true, prompt, ids: clean, startedAt: new Date().toISOString(), endedAt: null, log: [], result: null, sessionId: null, cost: null, exit: null, child };
-  readStream(child, r);
-  return agentView();
-}
-
-// claude -p --output-format stream-json: one JSON event per line
-function readStream(child, r) {
-  const push = (kind, text) => { r.log.push({ at: new Date().toISOString(), kind, text: String(text).slice(0, 4000) }); if (r.log.length > 400) r.log.shift(); };
-  let buf = '';
-  child.stdout.on('data', (c) => {
-    buf += c;
-    let i;
-    while ((i = buf.indexOf('\n')) >= 0) {
-      const line = buf.slice(0, i); buf = buf.slice(i + 1);
-      let ev; try { ev = JSON.parse(line); } catch { continue; }
-      if (ev.type === 'system' && ev.subtype === 'init') { r.sessionId = ev.session_id; push('info', `session ${ev.session_id}`); }
-      else if (ev.type === 'assistant') {
-        for (const b of ev.message?.content || []) {
-          if (b.type === 'text' && b.text.trim()) push('text', b.text.trim());
-          else if (b.type === 'tool_use') push('tool', `${b.name}: ${b.input?.command || b.input?.file_path || b.input?.description || JSON.stringify(b.input).slice(0, 200)}`);
-        }
-      } else if (ev.type === 'user') {
-        for (const b of ev.message?.content || []) if (b.type === 'tool_result' && b.is_error) push('error', typeof b.content === 'string' ? b.content : JSON.stringify(b.content).slice(0, 600));
-      } else if (ev.type === 'result') { r.result = ev.result || ev.subtype; r.cost = ev.total_cost_usd ?? null; }
-    }
-  });
-  child.stderr.on('data', (c) => push('stderr', c));
-  child.on('error', (e) => { push('error', e.message); });
-  child.on('close', (code) => { r.running = false; r.exit = code; r.endedAt = new Date().toISOString(); push('info', `finished (exit ${code})`); keepRun(r); });
-}
-
-// Finished runs, newest first, kept across IDE restarts in .mxtk/ide-agent-runs.json (gitignored):
-// the last 15, each with the end of its log.
-const RUNS_FILE = path.join(ROOT, '.mxtk', 'ide-agent-runs.json');
-function agentHistory() {
-  try { return JSON.parse(fs.readFileSync(RUNS_FILE, 'utf8')); } catch { return []; }
-}
-function keepRun(r) {
-  const { child, ...v } = r;
-  const slim = { ...v, log: v.log.slice(-150).map((l) => ({ ...l, text: l.text.slice(0, 600) })) };
-  try {
-    fs.mkdirSync(path.dirname(RUNS_FILE), { recursive: true });
-    fs.writeFileSync(RUNS_FILE, JSON.stringify([slim, ...agentHistory()].slice(0, 15)));
-  } catch (e) { console.error(`keep run: ${e.message}`); }
-}
-
-function agentView() {
-  if (!agentRun) return { running: false };
-  const { child, ...v } = agentRun;
-  return v;
-}
-
 // ---------- runtime errors ----------
 //
 // The running app's log (.mxcli/runtime.log, appended across restarts) carries a Mendix stack for
@@ -660,107 +533,6 @@ function runtimeErrors() {
   const errors = [...groups.values()].map((g) => ({ ...g, current: g.run === run })).sort((a, b) => String(b.lastAt).localeCompare(String(a.lastAt)));
   rtCache = { key, data: { log: path.relative(ROOT, RUNTIME_LOG), runs: run, errors } };
   return rtCache.data;
-}
-
-// ---------- build errors and failing tests, on demand ----------
-//
-// "Run mxbuild" is bin/verify-model.sh: the same gate exec.sh runs, which stamps a clean model and
-// prints up to 15 errors as `    CODE  Document  message`. "Run tests" is `mxcli test tests/ --local`
-// on a scratch copy (bin/test-scratch.sh) with JUnit output; a failing test is put on the first microflow its block calls.
-
-let checkBusy = null;
-const freePort = () => new Promise((resolve, reject) => {
-  const srv = net.createServer();
-  srv.once('error', reject);
-  srv.listen(0, '127.0.0.1', () => { const { port } = srv.address(); srv.close(() => resolve(port)); });
-});
-const TEST_XML = path.join(ROOT, '.mxtk', 'ide-tests.xml');
-const xmlText = (s) => String(s || '').replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n)).replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16))).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
-
-// test files the way `mxcli test tests/` picks them: *.test.mdl / *.test.md, in subfolders too, but
-// never under a folder starting with `_` (those need a run of their own, e.g. tests/_apikey wants a
-// dummy key constant). bin/test-scratch.sh expands a folder itself and does not skip them.
-function testFiles(dir = path.join(ROOT, 'tests'), rel = 'tests') {
-  const out = [];
-  for (const e of fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }) : []) {
-    if (e.isDirectory()) { if (!e.name.startsWith('_') && !e.name.startsWith('.') && e.name !== 'e2e') out.push(...testFiles(path.join(dir, e.name), `${rel}/${e.name}`)); }
-    else if (/\.test\.(mdl|md)$/.test(e.name)) out.push(`${rel}/${e.name}`);
-  }
-  return out.sort();
-}
-
-// a failing test goes on the microflow it tests: one named in its title, else one whose result
-// the @expect lines check, else the first one it calls
-function testTargets(files) {
-  const map = new Map();
-  for (const f of files) {
-    const txt = fs.readFileSync(path.join(ROOT, f), 'utf8');
-    const blocks = txt.split(/(?=\/\*\*[\s\S]*?@test\s)/);
-    for (const b of blocks) {
-      const tm = /@test\s+(.+)/.exec(b);
-      if (!tm) continue;
-      const title = tm[1].trim();
-      const expects = [...b.matchAll(/@expect\s+(.+)/g)].map((m) => m[1]).join(' ');
-      const calls = [...b.matchAll(/(?:\$(\w+)\s*=\s*)?call\s+microflow\s+"?(\w+)"?\s*\.\s*"?(\w+)"?/gi)].map((m) => ({ v: m[1], qn: `${m[2]}.${m[3]}`, name: m[3] }));
-      const named = calls.filter((c) => title.includes(c.name)).sort((x, y) => title.indexOf(x.name) - title.indexOf(y.name));
-      const pick = named[0] || calls.find((c) => c.v && new RegExp(`\\$${c.v}\\b`).test(expects)) || calls[0];
-      map.set(title, { file: f, qn: pick?.qn || null });
-    }
-  }
-  return map;
-}
-
-async function runCheck(what) {
-  if (checkBusy) throw Object.assign(new Error(`${checkBusy} is already running`), { code: 409 });
-  checkBusy = what === 'build' ? 'mxbuild' : 'the test run';
-  try {
-    if (what === 'build') {
-      const r = await run('./bin/verify-model.sh', [], { timeout: 600000 });
-      const output = (r.stdout + r.stderr).trim();
-      const problems = [];
-      for (const m of output.matchAll(/^ {4}(CE\d+|[A-Z]{2,}\d+)\s{2}(\S*)\s{2}(.*)$/gm)) {
-        const doc = m[2];
-        problems.push({ rule: m[1], severity: 'error', message: m[3], qn: doc.includes('.') ? doc : null, docName: doc, type: 'document', module: doc.split('.')[0] });
-      }
-      const head = output.split('\n').find((l) => /^[✓✗]/.test(l)) || `exit ${r.code}`;
-      return { command: './bin/verify-model.sh', summary: head.replace(/^[✓✗]\s*/, ''), output: output.split('\n').slice(-40).join('\n'), problems };
-    }
-    fs.mkdirSync(path.dirname(TEST_XML), { recursive: true });
-    fs.rmSync(TEST_XML, { force: true });
-    // its own free ports: the defaults (8081/8091/6544) may belong to another app on this machine
-    const [ap, mp, sp] = [await freePort(), await freePort(), await freePort()];
-    // bin/test-scratch.sh runs it on a scratch copy: `mxcli test` injects a test runner and builds into
-    // the live project otherwise, which has broken the running app here before (FINDINGS). hsqldb:
-    // there is no PostgreSQL superuser on this machine to create the test database.
-    const files = testFiles();
-    if (!files.length) return { command: '', summary: 'no test files under tests/', output: '', problems: [] };
-    const argv = ['--ports', `${ap} ${mp}`, '--', ...files, '--local', '--db-type', 'hsqldb', '-j', TEST_XML, '--app-port', String(ap), '--admin-port', String(mp), '--serve-port', String(sp)];
-    // test-scratch.sh boots some files on their own and each boot rewrites the -j file: collect
-    // every version of it while the run goes on (a boot takes minutes; the file is read each second)
-    const suites = new Map();
-    const collect = () => { try { for (const m of fs.readFileSync(TEST_XML, 'utf8').matchAll(/<testsuite\b[^>]*\bname="([^"]*)"[\s\S]*?<\/testsuite>/g)) suites.set(m[1], m[0]); } catch { /* not written yet */ } };
-    const tick = setInterval(collect, 1000);
-    let r;
-    try { r = await run('./bin/test-scratch.sh', argv, { timeout: 1200000 }); } finally { clearInterval(tick); collect(); }
-    const output = (r.stdout + r.stderr).trim();
-    const problems = [];
-    let total = 0, failed = 0;
-    const xml = [...suites.values()].join('\n');
-    const targets = testTargets(files);
-    for (const m of xml.matchAll(/<testcase\b([^>]*?)(\/>|>([\s\S]*?)<\/testcase>)/g)) {
-      total++;
-      const attr = (k) => xmlText((new RegExp(`${k}="([^"]*)"`).exec(m[1]) || [])[1]);
-      const fail = /<(failure|error)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/\1>)/.exec(m[3] || '');
-      if (!fail) continue;
-      failed++;
-      const name = attr('name');
-      const t = targets.get(name) || { file: attr('file') };
-      const msg = xmlText((/message="([^"]*)"/.exec(fail[2]) || [])[1] || fail[3] || fail[1]);
-      problems.push({ rule: `Test failed: ${name}`, severity: 'error', message: msg.trim().slice(0, 500), suggestion: `${t.file || attr('classname')}${fail[3] ? `\n${xmlText(fail[3]).trim().slice(0, 800)}` : ''}`, qn: t.qn, docName: t.file || attr('classname'), type: 'microflow', module: (t.qn || '').split('.')[0] });
-    }
-    const summary = xml ? `${total - failed} of ${total} passed${failed ? `, ${failed} failed` : ''}` : `no results (exit ${r.code}); see Output`;
-    return { command: `./bin/test-scratch.sh ${argv.slice(0, 3).join(' ')} <${files.length} test files> ${argv.slice(3 + files.length).join(' ')}`, summary, output: output.split('\n').slice(-40).join('\n'), problems };
-  } finally { checkBusy = null; }
 }
 
 // ---------- flagging from the running app ----------
@@ -1183,7 +955,7 @@ function previewAssets() {
 // gates) stay loopback-only whatever the cookie says.
 
 const LAN = args.includes('--lan');
-const SESSIONS_FILE = path.join(ROOT, '.mxtk', 'ide-phone-sessions.json');
+const SESSIONS_FILE = path.join(STATE_DIR, 'phone-sessions.json');
 const sha = (t) => crypto.createHash('sha256').update(t).digest('hex');
 const loadSessions = () => { try { return JSON.parse(fs.readFileSync(SESSIONS_FILE, 'utf8')); } catch { return {}; } };
 const saveSessions = (s) => { fs.mkdirSync(path.dirname(SESSIONS_FILE), { recursive: true }); fs.writeFileSync(SESSIONS_FILE, JSON.stringify(s, null, 2), { mode: 0o600 }); };
@@ -1242,8 +1014,8 @@ function pair(req, res, { code, name }) {
   res.setHeader('set-cookie', `mxm=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${60 * 60 * 24 * 90}${viaHttps(req) ? '; Secure' : ''}`);
   return send(res, 200, { paired: true });
 }
-// what a paired phone may not do: change the model directly or run the gates
-const LOCAL_ONLY = new Set(['/api/exec', '/api/revertmdl', '/api/check', '/api/run-check', '/api/m/code', '/api/m/signout-all', '/api/agent/stop']);
+// what a paired phone may not do: hand out pairing codes or sign phones out
+const LOCAL_ONLY = new Set(['/api/m/code', '/api/m/signout-all']);
 
 // ---------- http ----------
 
@@ -1283,7 +1055,6 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/m/commits') return send(res, 200, await recentCommits());
     if (url.pathname === '/api/m/pending') return send(res, 200, await pendingDiff());
     if (url.pathname === '/api/m/recent-docs') return send(res, 200, await recentDocs());
-    if (url.pathname === '/api/agent/runs') return send(res, 200, agentHistory());
     if (url.pathname.startsWith('/api/inapp/')) {
       const ok = inappCors(req, res);
       if (req.method === 'OPTIONS') { res.writeHead(ok ? 204 : 403); return res.end(); }
@@ -1379,22 +1150,11 @@ const server = http.createServer(async (req, res) => {
       if (!SIDE.test(q.side || '')) return send(res, 400, { error: 'bad side' });
       return send(res, 200, await describeAt(q.side, q.kind, String(q.qn || '')));
     }
-    if (url.pathname === '/api/revertmdl' && req.method === 'POST') return send(res, 200, { mdl: await revertMdl(await readBody(req)) });
     if (url.pathname === '/api/runtime-errors') return send(res, 200, runtimeErrors());
     if (url.pathname === '/api/access') return send(res, 200, access(q.kind, q.qn || '', q.entity || ''));
     if (url.pathname === '/api/ask' && req.method === 'POST') return send(res, 200, startAsk(await readBody(req)));
     const am = /^\/api\/ask\/(\d+)$/.exec(url.pathname);
     if (am) { const r = asks.get(am[1]); return r ? send(res, 200, askView(r)) : send(res, 404, { error: 'no such question' }); }
-    if (url.pathname === '/api/run-check' && req.method === 'POST') {
-      const { what } = await readBody(req);
-      if (what !== 'build' && what !== 'test') return send(res, 400, { error: 'what must be build or test' });
-      try { return send(res, 200, await runCheck(what)); } catch (e) { return send(res, e.code === 409 ? 409 : 500, { error: e.message }); }
-    }
-    if (url.pathname === '/api/agent' && req.method === 'GET') return send(res, 200, agentView());
-    if (url.pathname === '/api/agent' && req.method === 'POST') {
-      try { return send(res, 200, startAgent((await readBody(req)).ids)); } catch (e) { return send(res, e.code || 500, { error: e.message }); }
-    }
-    if (url.pathname === '/api/agent/stop' && req.method === 'POST') { agentRun?.child?.kill('SIGINT'); return send(res, 200, agentView()); }
     if (url.pathname === '/api/lint') return send(res, 200, await lint());
     if (url.pathname === '/api/refs') return send(res, 200, await refs(String(q.qn || '')));
     if (url.pathname === '/api/search') return send(res, 200, await search(q.q || ''));
@@ -1419,14 +1179,6 @@ const server = http.createServer(async (req, res) => {
         deleteFlag(fm[1]); return send(res, 200, { deleted: fm[1] });
       }
       return send(res, 200, updateFlag(fm[1], b));
-    }
-    if (url.pathname === '/api/check' && req.method === 'POST') {
-      const { mdl } = await readBody(req);
-      return send(res, 200, await check(String(mdl || '')));
-    }
-    if (url.pathname === '/api/exec' && req.method === 'POST') {
-      const { mdl, label, commitFirst } = await readBody(req);
-      return send(res, 200, await execScript(String(mdl || ''), label, commitFirst === true));
     }
     // static
     const rel = url.pathname === '/' ? 'index.html' : url.pathname.endsWith('/') ? url.pathname.slice(1) + 'index.html' : url.pathname.slice(1);

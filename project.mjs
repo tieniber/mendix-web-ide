@@ -1,11 +1,11 @@
 // Which Mendix project the web IDE (and the flags CLI) works on, resolved once at import.
 //
-//   --project <App.mpr | folder>   on the command line, or
+//   a first argument that is a folder or an .mpr, or --project <App.mpr | folder>, or
 //   MXIDE_PROJECT=<App.mpr | folder>, or
 //   the first folder at or above the current directory that holds exactly one .mpr.
 //
-// Everything per-project lives in that project: flags in docs/flags/, its ./mxcli, its bin/exec.sh,
-// demo sign-ins in theme/web/demo-login.local.js. The IDE's own files hold nothing of any project.
+// Everything per-project lives in that project: flags in docs/flags/, its ./mxcli (or mxcli on PATH),
+// the IDE's own state in .web-ide/ (which ignores itself in git). The IDE never writes the model.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -36,8 +36,10 @@ function resolve(given) {
 
 const argv = process.argv.slice(2);
 const i = argv.indexOf('--project');
+// a first argument names the project only when it is one: the flags CLI's first argument is a verb
+const positional = argv[0] && !argv[0].startsWith('-') && (argv[0].endsWith('.mpr') || (fs.existsSync(argv[0]) && fs.statSync(argv[0]).isDirectory())) ? argv[0] : null;
 let mpr;
-try { mpr = resolve(i >= 0 ? argv[i + 1] : process.env.MXIDE_PROJECT); } catch (e) { console.error(`web-ide: ${e.message}`); process.exit(2); }
+try { mpr = resolve(i >= 0 ? argv[i + 1] : positional || process.env.MXIDE_PROJECT); } catch (e) { console.error(`web-ide: ${e.message}`); process.exit(2); }
 export const MPR = mpr;
 export const ROOT = path.dirname(MPR);
 export const PROJECT_NAME = path.basename(MPR, '.mpr');
@@ -47,3 +49,11 @@ export const FLAG_DIR = path.join(ROOT, 'docs', 'flags');
 // the running app: --app-url, MXIDE_APP_URL, else Mendix's default local port
 const j = argv.indexOf('--app-url');
 export const APP_URL = ((j >= 0 ? argv[j + 1] : process.env.MXIDE_APP_URL) || 'http://127.0.0.1:8080').replace(/\/$/, '');
+
+// the IDE's own state (unpacked revisions, phone sessions): one folder that ignores itself in git
+export const STATE_DIR = path.join(ROOT, '.web-ide');
+try {
+  fs.mkdirSync(STATE_DIR, { recursive: true });
+  const gi = path.join(STATE_DIR, '.gitignore');
+  if (!fs.existsSync(gi)) fs.writeFileSync(gi, '# written by the Mendix web IDE: nothing here belongs in git\n*\n');
+} catch { /* a read-only checkout still browses; revisions and pairing just do not persist */ }
