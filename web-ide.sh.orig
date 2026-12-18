@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# web-ide.sh -- open a Mendix project in the toolkit's web IDE (web-ide/), desktop and phone.
+#
+#   bin/web-ide.sh <project-root | App.mpr> [--port 4317] [--app-url http://127.0.0.1:8080] [--lan]
+#   bin/web-ide.sh <project-root> --install-skill     only (re)install the /work-flags skill, start nothing
+#
+# WHAT IT DOES. Installs the /work-flags skill into <project>/.claude/skills/work-flags/ (the IDE's
+# "Send to agent" runs it, and it is how flags become commits), then runs web-ide/server.mjs on that
+# project in the foreground. One server per project: give each its own --port.
+#   - The skill is rendered from web-ide/work-flags.SKILL.md with this clone's path and the project's
+#     .mpr name. A copy nobody edited (it still matches .claude/skills/work-flags/.installed) is
+#     refreshed on every launch; an edited copy is kept and reported, never overwritten.
+#   - Everything per project stays in the project: flags in docs/flags/, demo sign-ins for the flag
+#     screenshots in theme/web/demo-login.local.js (bin/demo-login-tiles.sh), its ./mxcli and
+#     bin/exec.sh. The IDE writes the model only through bin/exec.sh.
+#   - Environment: MXIDE_APP_URL (the running app, default http://127.0.0.1:8080),
+#     MXIDE_CAPTURE_USER (demo user for flag screenshots when the tester is not one), PW_DIR (a folder
+#     with node_modules/playwright, for those screenshots).
+# Needs Node 22.5 or later (node:sqlite reads the .mpr). Exit: the server's, 2 on usage.
+set -u
+TOOLKIT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+IDE="$TOOLKIT_ROOT/web-ide"
+
+usage() { sed -n '2,5p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+[ $# -ge 1 ] || usage
+case "$1" in -h|--help) usage ;; esac
+TARGET="$1"; shift
+ONLY_SKILL=0
+if [ "${1:-}" = "--install-skill" ]; then ONLY_SKILL=1; shift; fi
+
+command -v node >/dev/null 2>&1 || { echo "web-ide: node is not on PATH (Node 22.5+ needed)." >&2; exit 2; }
+NODE_OK="$(node -e 'const [a,b]=process.versions.node.split(".").map(Number);console.log(a>22||(a===22&&b>=5)?1:0)')"
+[ "$NODE_OK" = "1" ] || { echo "web-ide: Node $(node -v) is too old; 22.5 or later is needed (node:sqlite)." >&2; exit 2; }
+
+# the project: a folder holding exactly one .mpr, or the .mpr itself
+case "$TARGET" in
+  *.mpr) [ -f "$TARGET" ] || { echo "web-ide: no such project: $TARGET" >&2; exit 2; }
+         MPR="$(cd "$(dirname "$TARGET")" && pwd)/$(basename "$TARGET")" ;;
+  *)     [ -d "$TARGET" ] || { echo "web-ide: no such folder: $TARGET" >&2; exit 2; }
+         ROOT="$(cd "$TARGET" && pwd)"
+         MPRS=""; N=0
+         for f in "$ROOT"/*.mpr; do [ -f "$f" ] && { MPRS="$f"; N=$((N + 1)); }; done
+         [ "$N" -eq 1 ] || { echo "web-ide: $ROOT holds $N .mpr files; pass the one to open." >&2; exit 2; }
+         MPR="$MPRS" ;;
+esac
+ROOT="$(dirname "$MPR")"
+
+# the IDE keeps phone pairings, agent runs and unpacked revisions in .mxtk/: never committed
+. "$TOOLKIT_ROOT/bin/lib/gitignore-ensure.sh"
+if [ -d "$ROOT/.git" ] || git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1; then
+  mxtk_gitignore_ensure "$ROOT/.gitignore" .mxtk/ "# web IDE state (bin/web-ide.sh): phone pairings, agent runs, revisions" .mxtk/ \
+    && echo "web-ide: added .mxtk/ to $ROOT/.gitignore"
+fi
+
+# the /work-flags skill
+SKILL_DIR="$ROOT/.claude/skills/work-flags"
+mkdir -p "$SKILL_DIR"
+NEW="$SKILL_DIR/.render.tmp"
+node -e '
+  const fs = require("fs");
+  const [tpl, out, flags, mpr] = process.argv.slice(1);
+  fs.writeFileSync(out, fs.readFileSync(tpl, "utf8").split("{{FLAGS}}").join(flags).split("{{MPR}}").join(mpr));
+' "$IDE/work-flags.SKILL.md" "$NEW" "node \"$IDE/flags.mjs\"" "$(basename "$MPR")"
+DEST="$SKILL_DIR/SKILL.md"; STAMP="$SKILL_DIR/.installed"
+if [ ! -f "$DEST" ]; then
+  cp "$NEW" "$DEST"; cp "$NEW" "$STAMP"; echo "web-ide: installed the /work-flags skill in $SKILL_DIR"
+elif cmp -s "$NEW" "$DEST"; then
+  cp "$NEW" "$STAMP"
+elif [ -f "$STAMP" ] && cmp -s "$DEST" "$STAMP"; then
+  cp "$NEW" "$DEST"; cp "$NEW" "$STAMP"; echo "web-ide: refreshed the /work-flags skill (the toolkit's copy changed)"
+else
+  echo "web-ide: kept $DEST: it was edited here. Delete it and relaunch to take the toolkit's copy." >&2
+fi
+rm -f "$NEW"
+
+[ "$ONLY_SKILL" = 1 ] && exit 0
+cd "$ROOT" || exit 2
+exec node "$IDE/server.mjs" --project "$MPR" "$@"
