@@ -70,6 +70,8 @@ function loadIndex() {
       if (doc.$Type === 'Projects$ModuleImpl' && doc.FromAppStore) u.marketplace = doc.AppStoreVersion || '?';
       // Studio Pro's own module order in the App Explorer (ties fall back to the name)
       if (doc.$Type === 'Projects$ModuleImpl' && typeof doc.NewSortIndex === 'number') u.sortIndex = doc.NewSortIndex;
+      // demo users, for signing in to take a flag's before/after pictures (passwords stay in memory)
+      if (doc.$Type === 'Security$ProjectSecurity') u.demo = doc.EnableDemoUsers ? (doc.DemoUsers || []).filter((d) => d.UserName && d.Password).map((d) => ({ u: d.UserName, p: d.Password })) : [];
     } catch {
       u.type = '?';
     }
@@ -811,19 +813,17 @@ async function flagsWithCommits() {
 // A flag raised from the running app carries the address the tester was on and their screen size.
 // Once the fix is committed (its `Flag:` trailer), sign in as a demo user, open that address in the
 // local app at that size, and photograph it, boxing the widgets the commit added or changed. The
-// phone review shows it against the tester's own screenshot. Passwords come from the git-ignored
-// theme/web/demo-login.local.js and go to the capture script on stdin; they are never logged.
+// phone review shows it against the tester's own screenshot. It signs in as one of the model's demo
+// users (project security, demo users enabled); the password goes to the capture script on stdin and
+// is never logged or sent to the browser.
 const APP = APP_URL;
 const PAGEISH = new Set(['page', 'snippet', 'layout']);
 const capturing = new Set();
 const autoTried = new Set();
 
 function demoUsers() {
-  try {
-    const t = fs.readFileSync(path.join(ROOT, 'theme', 'web', 'demo-login.local.js'), 'utf8');
-    const j = JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1));
-    return (j.users || []).filter((u) => u.u && u.p);
-  } catch { return []; }
+  for (const u of loadIndex().units.values()) if (u.demo) return u.demo;
+  return [];
 }
 
 async function captureAfter(id) { return captureShot(id, 'after'); }
@@ -866,7 +866,7 @@ async function captureShot(id, which = 'after') {
     const users = demoUsers();
     const who = users.find((u) => u.u === c.user) || users.find((u) => u.u === process.env.MXIDE_CAPTURE_USER) || users.find((u) => !/admin/i.test(u.u)) || users[0];
     const fail = (note) => { save(id, { file: null, at: new Date().toISOString(), commit: commit?.hash || null, note }); return readFlag(id)[`${which}Shot`]; };
-    if (!who) return fail('No demo users on this machine (theme/web/demo-login.local.js), so the app cannot be signed in to.');
+    if (!who) return fail('The model has no demo users enabled (project security), so the app cannot be signed in to.');
     try { await fetch(APP + '/', { signal: AbortSignal.timeout(4000) }); } catch { return fail(`The app is not running at ${APP}.`); }
     const [, w = 390, h = 844, sc = 2] = /^(\d+)x(\d+)(?:@([\d.]+))?/.exec(c.screen || '') || [];
     const file = `${id}.${which}.jpg`;
@@ -1093,8 +1093,8 @@ const server = http.createServer(async (req, res) => {
       return res.end(fs.readFileSync(p));
     }
     // The page preview (public/preview.js) styles its mock DOM with the app's own built theme: the
-    // CSS, fonts and images under deployment/web, served read-only (no scripts, so never the
-    // demo-login file), whether or not the app is running.
+    // CSS, fonts and images under deployment/web, served read-only (no scripts), whether or not the
+    // app is running.
     if (url.pathname.startsWith('/appasset/')) {
       const rel = decodeURIComponent(url.pathname.slice('/appasset/'.length));
       const webDir = path.join(ROOT, 'deployment', 'web');

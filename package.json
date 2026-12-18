@@ -19,6 +19,7 @@
     "capture.mjs",
     "bson.mjs",
     "skills/",
+    "feedback/",
     ".claude-plugin/"
   ],
   "repository": {

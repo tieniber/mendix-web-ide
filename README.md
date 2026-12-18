@@ -19,7 +19,8 @@ In a Claude Code session, install the plugin once, then ask for it:
 ```
 
 `/web-ide` adds a `web-ide` entry to the project's `.claude/launch.json` and opens the IDE in the
-side panel. `/work-flags` works the flags you pinned.
+side panel. `/work-flags` works the flags you pinned. `/add-feedback` adds a ⚑ Feedback button to
+the app itself, so testers can raise flags from the running app (below).
 
 Anywhere else, from the project folder:
 
@@ -45,9 +46,9 @@ It finds the one `.mpr` in the folder (or takes an `.mpr`, `--project <App.mpr>`
 | `./mxcli` (or `mxcli` on PATH) | explorer, MDL, search, usages, lint | diagrams only |
 | git | Changes by day, before/after, flag commits | no history views |
 | `docs/flags/` | flags; created on the first one | — |
-| `theme/web/demo-login.local.js` | signing in for the before/after pictures of a flag | no pictures |
+| demo users enabled (project security) | signing in for the before/after pictures of a flag | no pictures |
 | Playwright (`PW_DIR`, or the project's `tests/e2e`) | the same pictures | no pictures |
-| an in-app feedback module (below) | flags raised from inside the running app | flags come from the IDE and the bookmarklet only |
+| the `DevFeedback` module (`/add-feedback`, below) | flags raised from inside the running app | flags come from the IDE and the bookmarklet only |
 
 Settings: `--app-url` or `MXIDE_APP_URL` (the running app, default `http://127.0.0.1:8080`);
 `MXIDE_CAPTURE_USER` (the demo user for pictures when the tester is not one; default the first demo
@@ -161,19 +162,43 @@ The Problems tab also lists errors from the running app, tagged *app log*.
 ### The ⚑ Feedback button inside the app
 
 Flags can also come from inside the running app: a ⚑ button on every page, tapped by a tester on
-any phone on the LAN, with no pairing. **That button is a Mendix module in the app, not part of the
-IDE**: a project brings its own. What the IDE expects from it:
+any phone on the LAN, with no pairing. **That button is a small Mendix module in the app
+(`DevFeedback`), not part of the IDE.** The plugin's `/add-feedback` skill adds it to any web app:
+it describes what to build and where it goes, and `feedback/` holds the two JavaScript action
+bodies and the screenshot library it copies in. The module is off wherever its `IdeUrl` constant is
+empty, so only local runs have it.
 
-- The app's server posts each note to `POST /api/inapp/feedback` on loopback (the runtime runs on the
-  same machine as the IDE), with the tester's user name stamped server-side, their roles, the screen
-  size, the URL, the widget chain (`mx-name-*`, innermost first) and the text shown.
-- Optionally a screenshot (`docs/flags/<id>.jpg`), and the spot the tester was at (open tabs, scroll
-  offsets, the widget's box) so the before/after pictures are taken at the same place.
-- The module polls `GET /api/inapp/feedback?user=…` to show the tester their notes, the agent's
-  questions, and answers they type back.
+The app's **server** talks to the IDE, on loopback; the tester's browser never does. If the IDE is
+down, the module keeps the note in the app's database and sends it later.
 
-The IDE resolves the widget chain to a page and widget, the same way as the bookmarklet, and raises
-a flag. If the IDE is down, a well-built module keeps the note and sends it later.
+#### In-app feedback API
+
+What the module is built against. JSON in and out; only the `/api/inapp/` routes answer other
+origins (CORS), and only local or LAN ones.
+
+| Request | Body / query | Answer |
+|---|---|---|
+| `POST /api/inapp/feedback` | the note (below), up to 12 MB | `{"id":"F-…"}`, or 400 `{"error":"…"}` |
+| `GET /api/inapp/feedback/status?ids=F-…,F-…` | up to 50 flag ids | an array, one per id: `{id, status, kind, note, created, updated, reviewed, where, thread, resolution}`, or `{id, gone:true}` for a deleted flag |
+| `POST /api/inapp/feedback/<id>/reply` | `{"text":"…"}` | that flag's status object; a flag waiting on the tester (`needs-info`) goes back to `open` |
+
+The note:
+
+| Field | | |
+|---|---|---|
+| `kind` | `bug` \| `change` \| `question` | anything else is `change` |
+| `note` | string, required | the tester's words |
+| `user` | string | the signed-in user, **stamped by the app's server**; the before/after pictures sign in as this user when it is a demo user |
+| `names` | string[] | the tapped widget's `mx-name-*` chain, innermost first; empty for a whole page |
+| `text` | string | the text the widget showed |
+| `href`, `title` | string | the browser's address and page title |
+| `roles` | string | the user's role names, comma-separated |
+| `screen` | `"<w>x<h>@<dpr>"` | the viewport, so the pictures are taken at the same size |
+| `view` | `{scroll:[{sel,top}], tabs:[name], rect:{x,y,w,h}}` | where the tester was: scroll offsets, open tab pages, the widget's box |
+| `screenshot` | `data:image/jpeg;base64,…` | optional; saved next to the flag |
+
+The IDE resolves `names` (and the page in `href`) to the page or snippet that defines the widget,
+raises a flag on it with `context.from = "app"`, and starts the *before* picture at once.
 
 ## Understanding a document
 
@@ -279,7 +304,7 @@ npx github:tieniber/mendix-web-ide . --lan   # also listens on the LAN
     - When the changed widgets are not on screen at that address (conditional visibility, a page reached by clicking), the after picture is still taken, unboxed, with a note, instead of nothing.
     - A phone page left open reloads itself (when nothing is half-written) once the files in `public/m/` change, so an open home-screen app does not keep old code.
     - The after picture is taken automatically within 30 seconds of a done flag's commit appearing; **Capture now** / **Capture again** does it on demand (`POST /api/flags/<id>/capture`, allowed for a paired phone).
-    - `capture.mjs` signs in as the tester if they are a demo user (else `MXIDE_CAPTURE_USER`, else a non-admin demo user) with the git-ignored `theme/web/demo-login.local.js`, opens the address at the tester's screen size, and saves `docs/flags/<id>.after.jpg`. When the flagged widget is not on the screen that address opens (a page with no address, or one the phone layout sends home), it taps its way there: first along the routes the model gives (the widgets that open the page, directly or through a nanoflow or microflow that shows it, such as the top bar's gear for Settings), then by trying the screen's own buttons a few taps deep. The note says which taps reached it. It uses whichever Playwright the machine has (`PW_DIR`, the project's `tests/e2e`, `~/Projects/*`), and the app at `--app-url`.
+    - `capture.mjs` signs in as the tester if they are a demo user (else `MXIDE_CAPTURE_USER`, else a non-admin demo user) with that demo user's password from the model, opens the address at the tester's screen size, and saves `docs/flags/<id>.after.jpg`. When the flagged widget is not on the screen that address opens (a page with no address, or one the phone layout sends home), it taps its way there: first along the routes the model gives (the widgets that open the page, directly or through a nanoflow or microflow that shows it, such as the top bar's gear for Settings), then by trying the screen's own buttons a few taps deep. The note says which taps reached it. It uses whichever Playwright the machine has (`PW_DIR`, the project's `tests/e2e`, `~/Projects/*`), and the app at `--app-url`.
     - An address only reaches a page, not a tab, a scroll position or a popup. If none of the changed widgets is on the page it opens, there is no after picture and the card says so; the Structure tab still shows the change as a mock-up.
   - **Looks good** marks the flag reviewed. **Not quite** reopens it with your note.
   - ⚑ on any step or document raises a follow-up flag carrying the review context.
@@ -307,10 +332,10 @@ Steps in a diff are aligned by what they do (kind and title). mxcli can give an 
 The IDE can be put behind a tunnel (ngrok or similar) so a phone on any network reaches it; it
 pairs like a phone on the Wi-Fi. A request counts as "this machine" only if it comes from loopback,
 is addressed to `localhost`/`127.0.0.1`, and carries no `X-Forwarded-*`/`Forwarded` header, so
-everything through a tunnel needs pairing, and the desktop-only calls (exec, revert, the gates,
-pairing codes, sign-out, stop, delete a flag) are refused with "Only from the desktop". The pairing
-cookie is `Secure` over https. A tunnel to the app itself is the project's business: never serve
-`demo-login.local.js` through it.
+everything through a tunnel needs pairing, and the desktop-only calls (pairing codes, sign-out,
+delete a flag) are refused with "Only from the desktop". The pairing
+cookie is `Secure` over https. A tunnel to the app itself is the project's business: an app with demo
+users enabled should not be reachable from outside.
 
 ## Not yet
 
