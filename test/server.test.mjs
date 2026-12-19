@@ -5,7 +5,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { makeProject } from './fixture.mjs';
+import { makeProject, encodeUnit } from './fixture.mjs';
 
 const fx = makeProject();
 process.env.MXIDE_PROJECT = fx.mpr;
@@ -187,4 +187,59 @@ test('a flag\'s picture is kept out of docs/flags/, and one already there is sti
   assert.equal((await call(`/api/flags/${f.id}/screenshot`)).status, 200);
   flags.deleteFlag(f.id);
   assert.ok(!fs.existsSync(path.join(flags.FLAG_DIR, f.id + '.png')));
+});
+
+test('a document only saved again is set aside; any two versions compare; a document has a history', async () => {
+  const unit = (await call('/api/unit?kind=microflow&qn=Shop.ACT_Save')).body;
+  const other = (await call('/api/unit?kind=microflow&qn=Shop.SUB_Check')).body;
+  const file = path.join(fx.root, unit.file), otherFile = path.join(fx.root, other.file);
+  const first = git('rev-parse', 'HEAD').trim();
+  // the same content with its fields in another order and a new $ID, as a rewrite of the model stores it
+  const again = (doc) => Object.fromEntries(Object.entries({ ...doc, $ID: '00000000-0000-4000-8000-00000000abcd' }).reverse());
+  fs.writeFileSync(file, encodeUnit(again(unit.doc)));
+  let r = (await call('/api/m/pending')).body;
+  assert.deepEqual([r.docs.map((d) => d.qn), r.resaved.map((d) => d.qn)], [[], ['Shop.ACT_Save']], 'uncommitted');
+  git('commit', '-q', '-am', 'Saved again');
+  r = (await call(`/api/m/commit?hash=${git('rev-parse', 'HEAD').trim()}`)).body;
+  assert.deepEqual([r.docs.length, r.resaved.map((d) => d.qn)], [0, ['Shop.ACT_Save']], 'in a commit');
+
+  git('switch', '-q', '-c', 'feature');
+  fs.writeFileSync(file, encodeUnit({ ...again(unit.doc), Documentation: 'Saves the order, checked.' }));
+  git('commit', '-q', '-am', 'Say it is checked\n\nFlag: F-20260101-000000-abc');
+  git('switch', '-q', '-');
+  const main = git('rev-parse', '--abbrev-ref', 'HEAD').trim();
+  fs.writeFileSync(otherFile, encodeUnit({ ...other.doc, Documentation: 'On the base meanwhile.' }));
+  git('commit', '-q', '-am', 'Landed on the base');
+  const compare = async (q) => (await call(`/api/compare?${new URLSearchParams(q)}`)).body;
+  const names = (x) => x.docs.map((d) => `${d.status} ${d.qn}`);
+  assert.deepEqual(names(await compare({ base: main, head: 'feature' })), ['M Shop.ACT_Save', 'M Shop.SUB_Check'], 'the two as they are');
+  const pr = await compare({ base: main, head: 'feature', split: '1' });
+  assert.deepEqual(names(pr), ['M Shop.ACT_Save'], 'from where they split, as a pull request');
+  assert.deepEqual(pr.commits.map((c) => c.subject), ['Say it is checked']);
+  assert.equal(pr.split, true);
+  assert.deepEqual(names(await compare({ base: first, head: 'WORKTREE' })), ['M Shop.SUB_Check']);
+  const v = (await call('/api/versions')).body;
+  assert.deepEqual(v.branches.sort(), ['feature', main].sort());
+  assert.equal(v.commits[0].subject, 'Landed on the base');
+  for (const base of ['nope', '--all', '', 'HEAD:Shop.mpr']) assert.equal((await call(`/api/compare?${new URLSearchParams({ base, head: main })}`)).status, 404, `not a version: ${base}`);
+
+  git('switch', '-q', 'feature');
+  fs.rmSync(file);
+  const h = (await call(`/api/history?path=${encodeURIComponent(unit.file)}`)).body;
+  assert.deepEqual(h.versions.map((x) => [x.status, x.subject, !!x.resaved]), [
+    ['A', 'The shop', false], ['M', 'Saved again', true], ['M', 'Say it is checked', false], ['D', 'Uncommitted changes', false]]);
+  assert.deepEqual(h.versions[2].flags, ['F-20260101-000000-abc']);
+  assert.equal(h.versions[3].rev, 'WORKTREE');
+  git('checkout', '-q', '--', '.');
+  assert.equal((await call('/api/history?kind=microflow&qn=Shop.ACT_Save')).body.versions.length, 3);
+  assert.equal((await call('/api/history?kind=microflow&qn=Shop.Nope')).status, 404);
+  assert.equal((await call('/api/history?path=../../etc/passwd')).status, 400);
+  // another repository inside the project, and a name git would quote, do not break the list
+  fs.mkdirSync(path.join(fx.root, 'inner'));
+  execFileSync('git', ['init', '-q'], { cwd: path.join(fx.root, 'inner') });
+  fs.writeFileSync(path.join(fx.root, 'inner', 'x'), 'x');
+  fs.writeFileSync(path.join(fx.root, 'café.txt'), 'x');
+  r = (await call('/api/m/pending')).body;
+  assert.ok(r.files.some((f) => f.path.normalize('NFC') === 'café.txt'), JSON.stringify(r.files));
+  assert.ok(!r.files.some((f) => f.path.startsWith('inner')));
 });

@@ -9,8 +9,7 @@ import path from 'node:path';
 import { git, BlobReader } from './git.mjs';
 import { commitSide, worktreeSide, WORKTREE } from './source.mjs';
 import { loadModel, findMpr, topStrings } from './model.mjs';
-import { decodeUnit } from './bson.mjs';
-import { canon } from '../../../shared/canon.js';
+import { unitHistory } from '../../../shared/node/changes.mjs';
 import { resolveCommit } from './review.mjs';
 import { makeAnswers, mxcliVersion } from './answers.mjs';
 
@@ -111,40 +110,10 @@ async function readHistory(o, opened) {
     log(`${unit.qn} was deleted in ${unit.deletedIn.slice(0, 7)}: its history up to then`);
   }
 
-  // ---- the commits that changed its file, newest first, with what each did to it
-  progress({ step: 'commits' });
+  // ---- the versions: the commits that changed its file, and the uncommitted change
   const max = o.max || HISTORY_MAX;
-  const out = await git(repo, ['log', `--max-count=${max + 1}`, '--format=%x1e%H%x1f%an%x1f%aI%x1f%P%x1f%s%x1f%b%x1f', '--raw', '--no-abbrev', '--no-renames', headSha, '--', unit.path]);
-  let list = out.split('\x1e').filter((r) => r.trim()).map((r) => {
-    const [sha, author, at, parents, subject, body, raw] = r.split('\x1f');
-    const m = /:\d+ \d+ [0-9a-f]+ ([0-9a-f]+) (\w)/.exec(raw || '');
-    return { rev: sha, sha, author, at, merge: parents.trim().split(' ').length > 1 || undefined, subject, body: (body || '').trim() || undefined, blob: m ? (/^0+$/.test(m[1]) ? null : m[1]) : undefined };
-  });
-  // a merge lists no diff: its version of the file, read from the commit
-  for (const v of list) if (v.blob === undefined) v.blob = (await git(repo, ['rev-parse', '--verify', '-q', `${v.sha}:${unit.path}`]).catch(() => '')).trim() || null;
-  const more = list.length > max;
-  list = list.slice(0, max).reverse();
-  if (withWorktree) {
-    // the file on disk as git would store it (its line-ending conversion included), against the head commit's
-    const onDisk = (await git(repo, ['hash-object', '--', unit.path]).catch(() => '')).trim() || null;
-    const committed = (await git(repo, ['rev-parse', '--verify', '-q', `${headSha}:${unit.path}`]).catch(() => '')).trim() || null;
-    if (onDisk !== committed) list.push({ rev: WORKTREE, sha: null, author: null, at: new Date().toISOString(), subject: 'Uncommitted changes', blob: onDisk, worktree: true });
-  }
+  const { versions: list, more } = await unitHistory(repo, unit.path, { head: headSha, worktree: withWorktree, max, reader, progress });
   if (!list.length) throw new Error(`${unit.qn} has no history: its file ${unit.path} was never committed`);
-
-  // ---- each version's name (a rename shows) and whether it changed the content at all
-  let prev = null;
-  for (const [i, v] of list.entries()) {
-    progress({ step: 'versions', done: i, total: list.length });
-    if (!v.blob) { v.deleted = true; prev = null; continue; }
-    const buf = v.worktree ? await sideOf(WORKTREE).read(unit.path) : await reader.read(v.blob);
-    try { v.name = topStrings(buf).Name ?? null; } catch { /* unreadable */ }
-    const c = (() => { try { return canon(decodeUnit(buf)); } catch { return null; } })();
-    if (prev !== null && c !== null && c === prev) v.resaved = true;
-    prev = c;
-  }
-  // a version is listed with what it was compared to: the one before it, if it had the document
-  list.forEach((v, i) => { v.status = v.deleted ? 'D' : i === 0 || list[i - 1].deleted ? 'A' : 'M'; });
 
   const mxcliVer = await mxcliVersion(o.mxcli);
   const lang = await (async () => {

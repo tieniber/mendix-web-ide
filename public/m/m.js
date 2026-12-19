@@ -400,6 +400,7 @@ function renderFlag(f) {
       else {
         if (!c.docs.length) h += '<div class="empty">No model documents changed in this commit.</div>';
         c.docs.forEach((d, i) => { h += docCardHtml(d, i, f); });
+        h += resavedHtml(c);
         if (c.files.length) {
           const showFiles = review.open.has('files');
           h += `<div class="sec">Other files · ${c.files.length} <button ${on(() => { showFiles ? review.open.delete('files') : review.open.add('files'); renderFlag(f); })}>${showFiles ? 'Hide' : 'Show'}</button></div>`;
@@ -457,6 +458,7 @@ function pendingHtml(f) {
   if (!c.docs.length && !c.files.length) return h + `<div class="pad small muted">No commit names this flag and nothing is changed but not committed: an answer, nothing to change, or a fix that went into another commit. ${f.context?.from === 'app' ? 'Check it in the app, or with the picture above.' : 'Check it in the app or the IDE.'}</div>`;
   h += `<div class="banner warn" style="margin:0 12px 8px;border-radius:10px">No commit names this flag yet. Below is everything changed but not committed in the project right now: the fix is probably here, perhaps next to other work. It is not safe until it is committed.</div>`;
   c.docs.forEach((d, i) => { h += docCardHtml(d, i, f); });
+  h += resavedHtml(c);
   if (c.files.length) {
     const showFiles = review.open.has('files') || !c.docs.length;
     h += `<div class="sec">Other files · ${c.files.length} ${c.docs.length ? `<button ${on(() => { showFiles ? review.open.delete('files') : review.open.add('files'); renderFlag(f); })}>${showFiles ? 'Hide' : 'Show'}</button>` : ''}</div>`;
@@ -498,6 +500,9 @@ async function viewReview(hash, flagId, my) {
   renderReview(f);
 }
 
+// documents whose file changed but whose content did not: said, not listed as changes
+const resavedHtml = (c) => (c.resaved?.length ? `<details class="pad small muted"><summary>${plural(c.resaved.length, 'document')} saved again with no change</summary>${c.resaved.map((d) => esc(d.qn)).join('<br>')}</details>` : '');
+
 function renderReview(f) {
   if (f) return renderFlag(f);
   const c = review.data;
@@ -521,6 +526,7 @@ function renderReview(f) {
   h += '<div class="sec">What changed</div>';
   if (!docs.length) h += '<div class="empty">No model documents changed in this commit.</div>';
   docs.forEach((d, i) => { h += docCardHtml(d, i, f); });
+  h += resavedHtml(c);
   if (files.length) {
     h += `<div class="sec">Other files · ${files.length}</div>`;
     files.forEach((x, i) => { h += docCardHtml({ ...x, kind: 'file', qn: x.path, file: true }, 1000 + i, f); });

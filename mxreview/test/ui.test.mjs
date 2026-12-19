@@ -66,8 +66,10 @@ test('a page has Preview, Structure and Text, and they agree on the counts', { s
   assert.equal(await selected(c), 'Structure');
   assert.equal(await c.locator('.cnt').textContent(), preview, 'the Preview and Structure count the same widgets');
   await tab(c, 'Text').click();
-  await c.locator('.ld').waitFor();
+  await c.locator('.ld').first().waitFor();
   assert.ok(await c.locator('.ld .a, .ld .d').count(), 'the text shows changed lines');
+  assert.doesNotMatch(await c.locator('.ld').first().textContent(), /"\$Type"/, 'readable text without mxcli, not stored JSON');
+  assert.equal(await c.locator('details.stored').count(), 1, 'with every stored property that differs behind it');
 });
 
 test('a flow shows its steps; a step opens its sheet', { skip }, async () => {

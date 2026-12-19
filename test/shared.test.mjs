@@ -8,6 +8,7 @@ import { changedNames, pageDiff } from '../shared/pagetree.js';
 import { previewDeps } from '../shared/deps.js';
 import { previewHtml } from '../shared/preview.js';
 import { buildSteps, domainText } from '../shared/steps.js';
+import { sameContent, splitResaved } from '../shared/changes.js';
 import { setLanguage, textOf } from '../shared/language.js';
 import { savedDevice, setDevicePrefs } from '../shared/device.js';
 
@@ -78,4 +79,14 @@ test('each front end keeps the device under its own key, with its own default', 
   assert.equal(savedDevice(), 'phone');
   setDevicePrefs({ key: 'x', fallback: 'desktop' });
   assert.equal(savedDevice(), 'desktop');
+});
+
+test('a document only saved again is told from one that changed; one that cannot be read stays listed', async () => {
+  const a = { $ID: '1', $Type: 'T', Name: 'A', Items: [], Text: 'x\r\ny' }, b = { Text: 'x\ny', Name: 'A', $Type: 'T', $ID: '2' };
+  assert.equal(sameContent(a, b), true);
+  assert.equal(sameContent(a, { ...b, Name: 'B' }), false);
+  assert.equal(sameContent(null, null), false, 'two unreadable sides are not the same');
+  const docs = [{ status: 'M', qn: 'same' }, { status: 'M', qn: 'other' }, { status: 'M', qn: 'broken' }, { status: 'A', qn: 'new' }];
+  const { changed, resaved } = await splitResaved(docs, (d) => { if (d.qn === 'broken') throw new Error('x'); return d.qn !== 'other'; });
+  assert.deepEqual([changed.map((d) => d.qn), resaved.map((d) => d.qn)], [['other', 'broken', 'new'], ['same']]);
 });

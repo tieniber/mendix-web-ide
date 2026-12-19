@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
-import { decodeUnit } from './bson.mjs';
+import { decodeUnit } from '../../../bson.mjs';
 import { DESCRIBE } from '../../../shared/kinds.js';
 import { compileTheme, designProperties } from './theme.mjs';
 

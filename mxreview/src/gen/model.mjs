@@ -4,9 +4,7 @@ import { kindOfType, PROJECT_LABEL } from '../../../shared/kinds.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { decodeUnit, uuidFromLE } from './bson.mjs';
-
-export const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+import { decodeUnit, uuidFromLE } from '../../../bson.mjs';
 
 // $Type → kind, and project-level documents' names: the kind table (ui/kinds.js)
 export { kindOfType };

@@ -37,7 +37,7 @@ Options:
   --port <n>           the port of the local page (default: any free one)
   --mpr <file>         the .mpr, when the repository holds more than one app
   --mxcli <path>       an mxcli to show documents as MDL (default: mxcli on the PATH, if any)
-  --no-mxcli           show documents' stored properties, even with mxcli on the PATH
+  --no-mxcli           show documents as MxReview's own text, even with mxcli on the PATH
   --max-mb <n>         with --out: the file's size limit (default 50)
   --no-theme           page previews without the app's theme
   --show-resaved       list documents that were only re-saved or converted by an upgrade

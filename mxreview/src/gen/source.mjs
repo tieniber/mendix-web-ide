@@ -11,8 +11,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { git, BlobReader, exportPaths, writeLink } from './git.mjs';
+import { WORKTREE } from '../../../shared/node/changes.mjs';
 
-export const WORKTREE = 'worktree';
+export { WORKTREE };
 
 export function commitSide(repo, sha, reader = new BlobReader(repo)) {
   return {
@@ -87,35 +88,4 @@ export function worktreeSide(repo) {
     },
     close() {},
   };
-}
-
-// What changed from a commit to the other side: [{ path, status A|M|D, oldBlob, blob }].
-// To the working tree: staged and unstaged changes to tracked files, and untracked files; a file
-// whose content is back to what the commit had is not a change.
-export async function changedFiles(repo, base, head) {
-  const raw = await git(repo, ['diff', '--raw', '-z', '--no-abbrev', '--no-renames', base.sha, ...(head.worktree ? [] : [head.sha])]);
-  const parts = raw.split('\0');
-  const out = [];
-  for (let i = 0; i + 1 < parts.length; i += 2) {
-    const m = /^:\d+ \d+ ([0-9a-f]+) ([0-9a-f]+) (\w)/.exec(parts[i]);
-    if (!m) continue;
-    const zero = (x) => /^0+$/.test(x);
-    out.push({ path: parts[i + 1], status: m[3] === 'T' ? 'M' : m[3], oldBlob: zero(m[1]) ? null : m[1], blob: zero(m[2]) ? null : m[2] });
-  }
-  if (!head.worktree) return out;
-  const untracked = await git(repo, ['ls-files', '-z', '-o', '--exclude-standard']);
-  for (const p of untracked.split('\0')) if (p) out.push({ path: p, status: 'A', oldBlob: null, blob: null });
-  // the blob ids git would store for the files on disk (its line-ending conversion included, so a
-  // Windows checkout with core.autocrlf compares as git does), in one call
-  const present = [];
-  for (const f of out) if (f.status !== 'D' && fs.existsSync(path.join(repo, f.path))) present.push(f);
-  const ids = present.length ? (await git(repo, ['hash-object', '--stdin-paths'], { input: present.map((f) => f.path).join('\n') + '\n' })).trim().split('\n') : [];
-  present.forEach((f, i) => { f.blob = ids[i]; });
-  const kept = [];
-  for (const f of out) {
-    if (f.status === 'D') kept.push(f);
-    else if (!f.blob) { if (f.oldBlob) kept.push({ ...f, status: 'D' }); } // gone since git listed it
-    else if (f.blob !== f.oldBlob) kept.push(f);
-  }
-  return kept.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }

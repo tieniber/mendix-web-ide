@@ -10,13 +10,15 @@
 //   mode           the tab: 'preview', 'picture', or Steps' and Text's 'diff' (Steps also 'before', 'after')
 //   unfolded       the folds opened in Steps
 //   setMode(m), openFold(key), switchFolding()   what the card's buttons do
-import { buildSteps, diffSteps, diffLines, domainText, foldSteps, FOLD_MIN } from '../../../shared/steps.js';
+import { buildSteps, diffSteps, diffLines, foldSteps, FOLD_MIN } from '../../../shared/steps.js';
 import { flowVisual, domainVisual, pageVisual, enumVisual } from '../../../shared/visual.js';
 import { mountCompare } from '../../../shared/preview.js';
 import { pageDiff } from '../../../shared/pagetree.js';
 import { FLOW_KINDS, PREVIEW_KINDS, PICTURE_KINDS, viewOf } from '../../../shared/kinds.js';
 import { settingsVisual, navigationVisual, projectSecurityVisual, moduleSecurityVisual } from './config.js';
-import { stable } from '../../../shared/canon.js';
+import { canon, stable } from '../../../shared/canon.js';
+import { redact } from '../../../shared/redact.js';
+import { unitText } from '../../../shared/text.js';
 import { esc, oneLine, plural } from '../../../shared/util.js';
 import { on } from './act.js';
 import { detailSheet, stepRow, widgetSheet } from './sheets.js';
@@ -47,17 +49,27 @@ export function makeViews({ api, mdl = () => true }) {
   }
   const unitsOf = (d, c) => Promise.all([c.before ? unitAt(d.path, c.before) : null, c.after ? unitAt(d.path, c.after) : null]);
 
-  // any document as text: MDL from mxcli when it was captured, else its stored properties
-  async function textAt(d, side) {
-    if (!side) return '';
-    if (d.kind !== 'domainmodel' && mdl()) {
-      try { const r = await api(`/api/describeat?side=${side}&kind=${enc(d.kind)}&qn=${enc(d.qn)}`); if (r.ok && r.text.trim()) return r.text; } catch { /* fall back */ }
-    }
-    const u = await unitAt(d.path, side);
-    if (!u) return '';
-    if (u.$Type === 'DomainModels$DomainModel') return domainText(u);
+  // Both versions of a document as text: MDL when mxcli was there to write it, else the text made
+  // from the stored unit (shared/text.js), as the web IDE shows it. The two sides always come from
+  // the same source. Either leaves out details, so `stored` has every stored property as well, and
+  // is all there is (a, b null) when the text shows no difference.
+  async function textsOf(d, c) {
+    const raw = await unitsOf(d, c), units = raw.map(redact);
     // the same stable form that decides what changed, so a re-save that only reorders fields shows none
-    return JSON.stringify(stable(u), null, 1);
+    const stored = units.map((u) => (u ? JSON.stringify(stable(u), null, 1) : ''));
+    const secret = !!(raw[0] && raw[1]) && stored[0] === stored[1] && canon(raw[0]) !== canon(raw[1]); // only a password differs
+    const tries = [];
+    if (d.kind !== 'domainmodel' && mdl()) tries.push(() => Promise.all([c.before, c.after].map(async (side, i) => {
+      if (!side || !units[i]) return '';
+      const r = await api(`/api/describeat?side=${side}&kind=${enc(d.kind)}&qn=${enc(d.qn)}`);
+      if (!r.ok || !r.text.trim()) throw new Error('no MDL');
+      return r.text;
+    })));
+    tries.push(async () => units.map((u) => unitText(u)));
+    for (const t of tries) {
+      try { const [a, b] = await t(); if (a !== b || stored[0] === stored[1]) return { a, b, stored, secret }; } catch { /* the next one */ }
+    }
+    return { a: null, b: null, stored, secret };
   }
 
   const mount = (c) => `<div class="vis-mount" data-i="${esc(c.key)}"></div>`;
@@ -109,17 +121,24 @@ export function makeViews({ api, mdl = () => true }) {
       return { counts, html };
     },
 
-    // the two versions as text, line by line: an other file, MDL, or the stored properties
+    // the two versions as text, line by line: an other file, or a document (textsOf)
     async text(d, c) {
-      let a, b;
+      const table = (lines) => `<div class="ld">${lines.map((l) => `<div class="${{ '+': 'a', '-': 'd', fold: 'f', '': '' }[l.op] ?? ''}">${esc(l.text) || ' '}</div>`).join('')}</div>`;
+      const countsOf = (lines) => ({ '+': lines.filter((l) => l.op === '+').length, '-': lines.filter((l) => l.op === '-').length });
       if (d.file) {
         const [x, y] = await Promise.all([c.before ? api(`/api/fileat?path=${enc(d.path)}&side=${c.before}`) : { text: '' }, c.after ? api(`/api/fileat?path=${enc(d.path)}&side=${c.after}`) : { text: '' }]);
         if (x.binary || y.binary) return { html: '<div class="loading">A binary file.</div>' };
-        a = x.text || ''; b = y.text || '';
-      } else [a, b] = await Promise.all([textAt(d, c.before), textAt(d, c.after)]);
-      const lines = diffLines(a, b);
-      const counts = { '+': lines.filter((l) => l.op === '+').length, '-': lines.filter((l) => l.op === '-').length };
-      return { counts, html: `<div class="ld">${lines.map((l) => `<div class="${{ '+': 'a', '-': 'd', fold: 'f', '': '' }[l.op] ?? ''}">${esc(l.text) || ' '}</div>`).join('')}</div>` };
+        const lines = diffLines(x.text || '', y.text || '');
+        return { counts: countsOf(lines), html: table(lines) };
+      }
+      const t = await textsOf(d, c);
+      const stored = diffLines(...t.stored);
+      const note = (s) => `<div class="small muted" style="padding:8px 14px">${s}</div>`;
+      if (t.a === null) return { counts: countsOf(stored), html: note('The text reads the same in both versions. What differs is stored with the document:') + table(stored) };
+      const lines = diffLines(t.a, t.b);
+      // the text leaves out details: a changed document has the rest one click away
+      const rest = c.before && c.after && t.stored[0] !== t.stored[1] ? `<details class="stored"><summary class="small">Every stored property that differs</summary>${table(stored)}</details>` : '';
+      return { counts: countsOf(lines), html: (t.secret ? note('Only a password changed. Passwords are not shown.') : '') + table(lines) + rest };
     },
   };
 

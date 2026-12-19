@@ -121,8 +121,10 @@ JSON line with its address and takes `POST open/history` and `open/review`). To 
 | Page, snippet, layout, page template, building block | Preview (themed, Web / Tablet / Mobile, changed widgets outlined, with a list of property changes inside them), Structure (the widget tree at the same widths), Text |
 | Enumeration | Picture (values in order), Text |
 | Project settings, navigation, project and module security | Overview (tables and trees of what changed), Text |
-| Anything else | Text: MDL when mxcli is available (on the PATH, or `--mxcli`), else the stored properties |
+| Anything else | Text |
 | Other files | Line diff |
+
+**Text** is MDL when mxcli is available (on the PATH, or `--mxcli`), else the same readable text the web IDE shows, made from the model alone: a flow as its steps, a page as its widgets, the rest as an outline. Either leaves out details, so a changed document also lists every stored property that differs. Project security's passwords are left out of it.
 
 Every picture offers **Before / Changes / After**; the Steps list does too. Each card has a **Seen** box, kept in the browser per exact content: a document that changes again comes back unticked.
 

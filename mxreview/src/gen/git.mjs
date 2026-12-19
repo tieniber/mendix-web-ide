@@ -1,49 +1,10 @@
-// Git access for the generator: plain `git` subprocesses, plus one long-lived `git cat-file --batch`
-// to read thousands of unit blobs quickly.
-import { execFile, spawn } from 'node:child_process';
+// Git access for the generator: the shared subprocess calls (shared/node/git.mjs), and files of a
+// revision listed or written out.
 import fs from 'node:fs';
 import path from 'node:path';
+import { git, BlobReader } from '../../../shared/node/git.mjs';
 
-export function git(repo, args, { encoding = 'utf8', maxBuffer = 512 * 1024 * 1024, input } = {}) {
-  return new Promise((resolve, reject) => {
-    const p = execFile('git', args, { cwd: repo, encoding: encoding === 'buffer' ? 'buffer' : 'utf8', maxBuffer }, (err, stdout, stderr) => {
-      if (err) { err.message = `git ${args.join(' ')}: ${String(stderr || err.message).trim()}`; reject(err); } else resolve(stdout);
-    });
-    if (input !== undefined) p.stdin.end(input);
-  });
-}
-
-// Reads blobs by object id. Requests are queued and answered in order, as cat-file answers them.
-export class BlobReader {
-  constructor(repo) {
-    this.proc = spawn('git', ['cat-file', '--batch'], { cwd: repo, stdio: ['pipe', 'pipe', 'inherit'] });
-    this.buf = Buffer.alloc(0);
-    this.queue = [];
-    this.proc.stdout.on('data', (d) => { this.buf = Buffer.concat([this.buf, d]); this.pump(); });
-  }
-  pump() {
-    while (this.queue.length) {
-      const nl = this.buf.indexOf(10);
-      if (nl < 0) return;
-      const header = this.buf.subarray(0, nl).toString();
-      const [, type, size] = header.split(' ');
-      if (type === 'missing' || header.endsWith(' missing')) {
-        this.buf = this.buf.subarray(nl + 1);
-        this.queue.shift().resolve(null);
-        continue;
-      }
-      const n = Number(size);
-      if (this.buf.length < nl + 1 + n + 1) return;
-      const body = Buffer.from(this.buf.subarray(nl + 1, nl + 1 + n));
-      this.buf = this.buf.subarray(nl + 1 + n + 1);
-      this.queue.shift().resolve(body);
-    }
-  }
-  read(oid) {
-    return new Promise((resolve) => { this.queue.push({ resolve }); this.proc.stdin.write(oid + '\n'); });
-  }
-  close() { this.proc.stdin.end(); }
-}
+export { git, BlobReader };
 
 // `git ls-tree -r` of a path at a revision: Map<path, blob id>
 export async function lsTree(repo, rev, path) {
