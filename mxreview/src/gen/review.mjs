@@ -9,9 +9,9 @@ import path from 'node:path';
 import { git } from './git.mjs';
 import { commitSide, worktreeSide, changedFiles, WORKTREE } from './source.mjs';
 import { loadModel, findMpr } from './model.mjs';
-import { kindOfType, PREVIEW_KINDS, DESCRIBE } from '../ui/kinds.js';
+import { kindOfType, PREVIEW_KINDS, DESCRIBE } from '../../../shared/kinds.js';
 import { decodeUnit } from './bson.mjs';
-import { canon } from '../ui/canon.js';
+import { canon } from '../../../shared/canon.js';
 import { makeAnswers, mxcliVersion } from './answers.mjs';
 
 // containers, not documents

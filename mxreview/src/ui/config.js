@@ -3,9 +3,9 @@
 // profile's menu as a tree, its home pages) and project settings (one table per settings tab).
 // Each returns { el, counts } in the shape the other pictures (visual.js) do, with the same
 // Before / Changes / After switch; Changes shows only what changed. Passwords are never shown.
-import { shell, countLine, tapper } from './visual.js';
-import { textOf } from './diagrams.js';
-import { esc, OP_WORD } from './util.js';
+import { shell, countLine, tapper } from '../../../shared/visual.js';
+import { textOf } from '../../../shared/diagrams.js';
+import { esc, OP_WORD } from '../../../shared/util.js';
 
 const OPC = { '+': 'c-add', '~': 'c-chg', '-': 'c-del' };
 const list = (x) => (Array.isArray(x) ? x.filter((y) => y && typeof y === 'object') : []);

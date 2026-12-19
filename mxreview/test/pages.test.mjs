@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { pageDiff } from '../src/ui/pagetree.js';
-import { textOf, setLanguage } from '../src/ui/text.js';
-import { kindOfType, FLOW_KINDS, PREVIEW_KINDS, PAGE_KINDS, DESCRIBE, KIND_RANK, badgeOf, DOC_KINDS } from '../src/ui/kinds.js';
+import { pageDiff } from '../../shared/pagetree.js';
+import { textOf, setLanguage } from '../../shared/language.js';
+import { kindOfType, FLOW_KINDS, PREVIEW_KINDS, PAGE_KINDS, DESCRIBE, KIND_RANK, badgeOf, DOC_KINDS } from '../../shared/kinds.js';
 
 let n = 0;
 const id = () => `id-${++n}`;
@@ -53,7 +53,7 @@ test('the kind table: types, views and keywords line up', () => {
 });
 
 test('the preview marks the same widgets the page diff counts', async () => {
-  const { widgetChanges } = await import('../src/ui/preview.js');
+  const { widgetChanges } = await import('../../shared/preview.js');
   const B = page([box('outer', [txt('a')])]);
   const edited = txt('a'); edited.Content.Template.Items[0].Text = 'a!';
   const A = page([box('outer', [edited, txt('b')])]);
@@ -63,7 +63,7 @@ test('the preview marks the same widgets the page diff counts', async () => {
 });
 
 test('the domain model is drawn with each card at the size entityBox gives', async () => {
-  const { renderDomainModel, entityBox } = await import('../src/ui/diagrams.js');
+  const { renderDomainModel, entityBox } = await import('../../shared/diagrams.js');
   const e = (name, x, attrs) => ({ $ID: id(), $Type: 'DomainModels$Entity', Name: name, Location: `${x};0`, Attributes: attrs.map(([n, t, len]) => ({ $ID: id(), Name: n, NewType: { $Type: `DomainModels$${t}AttributeType`, Length: len } })) });
   const dm = { Entities: [e('Customer', 0, [['Name', 'String', 200], ['Age', 'Integer']]), e('Order', 400, [])] };
   const r = renderDomainModel(dm);

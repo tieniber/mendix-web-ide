@@ -1,7 +1,7 @@
 // Changes by day: every document and file changed on a day or in a commit, to review.
-import { mountCompare } from '../preview.js';
+import { mountCompare } from '../../shared/preview.js';
 import { buildSteps, diffSteps } from '../../shared/steps.js';
-import { esc } from '../../shared/html.js';
+import { esc } from '../../shared/util.js';
 import { toReview, flagState as stateOf } from '../../shared/flag-state.js';
 import { $, api, store } from './core.js';
 import { FLOWS, nodeByQn } from './explorer.js';

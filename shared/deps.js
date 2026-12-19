@@ -14,12 +14,11 @@ export async function previewDeps(doc, load) {
   };
   scan(doc);
   const seen = new Set();
+  // level by level: everything a level names is asked for at once, in the order it was named
   while (want.length) {
-    const [kind, qn] = want.shift();
-    if (seen.has(qn)) continue;
-    seen.add(qn);
-    const d = await load(kind, qn);
-    if (d) { docs.set(qn, d); scan(d); }
+    const level = want.splice(0).filter(([, qn]) => !seen.has(qn) && seen.add(qn));
+    const got = await Promise.all(level.map(async ([kind, qn]) => [qn, await load(kind, qn)]));
+    for (const [qn, d] of got) if (d) { docs.set(qn, d); scan(d); }
   }
   return docs;
 }

@@ -2,8 +2,8 @@
 // whether it was clicked in Steps or in the picture), a widget picked in a preview. And the step
 // rows of the Steps tab, which open the step's sheet.
 import { on, openSheet, closeSheet } from './act.js';
-import { KINDS } from './steps.js';
-import { esc, oneLine, OP_WORD } from './util.js';
+import { KINDS } from '../../../shared/steps.js';
+import { esc, oneLine, OP_WORD } from '../../../shared/util.js';
 
 const opClass = (op) => `op-${op === '+' ? 'add' : op === '-' ? 'del' : 'chg'}-t`;
 export const stepBadge = (k) => { const [t, bg, fg] = KINDS[k] || KINDS.other; return `<span class="badge" style="background:${bg};color:${fg}">${t}</span>`; };

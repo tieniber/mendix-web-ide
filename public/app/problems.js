@@ -1,5 +1,5 @@
 // The Problems panel: the Mendix CLI's check, the app's log, and their pins on a diagram.
-import { esc } from '../../shared/html.js';
+import { esc } from '../../shared/util.js';
 import { $, api, store, rebuild } from './core.js';
 import { nodeByQn } from './explorer.js';
 import { docs, active, activeDoc, moduleOf, openDoc, select } from './documents.js';

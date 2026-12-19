@@ -10,14 +10,14 @@
 //   mode           the tab: 'preview', 'picture', or Steps' and Text's 'diff' (Steps also 'before', 'after')
 //   unfolded       the folds opened in Steps
 //   setMode(m), openFold(key), switchFolding()   what the card's buttons do
-import { buildSteps, diffSteps, diffLines, domainText, foldSteps, FOLD_MIN } from './steps.js';
-import { flowVisual, domainVisual, pageVisual, enumVisual } from './visual.js';
-import { mountCompare } from './preview.js';
-import { pageDiff } from './pagetree.js';
-import { FLOW_KINDS, PREVIEW_KINDS, PICTURE_KINDS, viewOf } from './kinds.js';
+import { buildSteps, diffSteps, diffLines, domainText, foldSteps, FOLD_MIN } from '../../../shared/steps.js';
+import { flowVisual, domainVisual, pageVisual, enumVisual } from '../../../shared/visual.js';
+import { mountCompare } from '../../../shared/preview.js';
+import { pageDiff } from '../../../shared/pagetree.js';
+import { FLOW_KINDS, PREVIEW_KINDS, PICTURE_KINDS, viewOf } from '../../../shared/kinds.js';
 import { settingsVisual, navigationVisual, projectSecurityVisual, moduleSecurityVisual } from './config.js';
-import { stable } from './canon.js';
-import { esc, oneLine, plural } from './util.js';
+import { stable } from '../../../shared/canon.js';
+import { esc, oneLine, plural } from '../../../shared/util.js';
 import { on } from './act.js';
 import { detailSheet, stepRow, widgetSheet } from './sheets.js';
 import { foldPref } from './prefs.js';

@@ -10,7 +10,7 @@ import { git, BlobReader } from './git.mjs';
 import { commitSide, worktreeSide, WORKTREE } from './source.mjs';
 import { loadModel, findMpr, topStrings } from './model.mjs';
 import { decodeUnit } from './bson.mjs';
-import { canon } from '../ui/canon.js';
+import { canon } from '../../../shared/canon.js';
 import { resolveCommit } from './review.mjs';
 import { makeAnswers, mxcliVersion } from './answers.mjs';
 

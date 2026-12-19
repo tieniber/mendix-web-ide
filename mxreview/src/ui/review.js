@@ -3,9 +3,10 @@
 // URLs the web IDE asks its server for, so the renderers are unchanged. In a review file they were
 // captured by the generator (src/gen/static.mjs) into the block #mxr-data and nothing is fetched;
 // opened from the mxreview command, a local server (src/server.mjs) answers them as they are asked.
-import { setLanguage } from './text.js';
-import { badgeOf } from './kinds.js';
-import { esc, plural } from './util.js';
+import { setLanguage } from '../../../shared/language.js';
+import './device-prefs.js';
+import { badgeOf } from '../../../shared/kinds.js';
+import { esc, plural } from '../../../shared/util.js';
 import { on, sweepActs, sheetOpen } from './act.js';
 import { docBadge, countBadge, budgetNote, commitsHtml, setAsideHtml } from './summary.js';
 import { isSeen, setSeen, foldPref } from './prefs.js';

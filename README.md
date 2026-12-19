@@ -12,6 +12,10 @@ This repository also holds **[MxReview](mxreview/README.md)**, in `mxreview/`: a
 model changes between any two versions, as a GitHub Action, a command, or a Studio Pro extension.
 It has its own dependencies, tests and releases; the IDE needs none of them.
 
+The two draw and compare documents with the same code, in `shared/`: plain ES modules with no build
+step and no dependencies, which the IDE serves as they are and MxReview bundles. After a change there,
+run `npm run build` in `mxreview/` and the tests of both.
+
 ## Quick start
 
 1. In Claude Code, in the project's folder: `/plugin marketplace add tieniber/mendix-web-ide`, then

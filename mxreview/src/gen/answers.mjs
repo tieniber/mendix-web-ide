@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { decodeUnit } from './bson.mjs';
-import { DESCRIBE } from '../ui/kinds.js';
+import { DESCRIBE } from '../../../shared/kinds.js';
 import { compileTheme, designProperties } from './theme.mjs';
 
 const TEXT_LIMIT = 1e6;

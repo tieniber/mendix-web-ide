@@ -1,13 +1,13 @@
 // What a page's widgets are, read from the stored unit: which objects are widgets, their text and
 // kind, and a data type's name. No DOM here: the server and both pages use it.
 
-const short = (qn) => String(qn || '').split('.').pop();
-const humanize = (t) => short(String(t).split('$').pop()).replace(/Action$/, '').replace(/([a-z])([A-Z])/g, '$1 $2');
+import { textOf as translated } from './language.js';
+import { short, humanize } from './util.js';
 
+// a widget's text: a translation (language.js), or the one inside a template or caption
 export function textOf(t) {
-  // Texts$Text → first translation
   if (!t || typeof t !== 'object') return '';
-  if (t.$Type === 'Texts$Text') return t.Items?.[0]?.Text ?? '';
+  if (t.Items) return translated(t);
   if (t.Template) return textOf(t.Template);
   if (t.Caption) return textOf(t.Caption);
   return '';
@@ -59,4 +59,4 @@ export function dataTypeName(t) {
     ?? (k === 'ObjectType' ? t.Entity : k === 'ListType' ? `List of ${t.Entity}` : k === 'EnumerationType' ? t.Enumeration : '');
 }
 
-export { short, humanize, STRUCTURAL };
+export { STRUCTURAL };

@@ -2,8 +2,8 @@
 // src/gen/review.mjs, made smaller (old sides as deltas, gzip) and kept under a size budget.
 import zlib from 'node:zlib';
 import { delta, patch } from '../ui/delta.js';
-import { PREVIEW_KINDS, DESCRIBE, KIND_RANK } from '../ui/kinds.js';
-import { previewDeps } from '../ui/deps.js';
+import { PREVIEW_KINDS, DESCRIBE, KIND_RANK } from '../../../shared/kinds.js';
+import { previewDeps } from '../../../shared/deps.js';
 import { asset, esc, inlineScript, themeHead } from './assets.mjs';
 
 const enc = encodeURIComponent;

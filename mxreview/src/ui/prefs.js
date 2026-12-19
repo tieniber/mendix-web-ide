@@ -3,15 +3,6 @@
 const read = (key) => { try { return localStorage.getItem(key); } catch { return null; } };
 const write = (key, v) => { try { localStorage.setItem(key, v); } catch { /* private mode */ } };
 
-// The device a page preview or structure is drawn for, in Studio Pro's names for the profiles, Web
-// first. Its own key: a phone default stored by the web IDE does not carry over. Web by default.
-export const DEVICES = { phone: [390, 844], tablet: [768, 1024], desktop: [1280, 800] };
-const DEVICE_NAMES = [['desktop', 'Web'], ['tablet', 'Tablet'], ['phone', 'Mobile']];
-const DEVICE_KEY = 'mxreview.pvDevice';
-export const savedDevice = () => { const d = read(DEVICE_KEY); return DEVICES[d] ? d : 'desktop'; };
-export const saveDevice = (d) => write(DEVICE_KEY, d);
-export const deviceButtons = () => DEVICE_NAMES.map(([k, n]) => `<button data-dev="${k}" title="${n} profile">${n}</button>`).join('');
-
 // Folding unchanged flow steps (steps.js foldSteps): on unless switched off.
 const FOLD_KEY = 'mxreview.foldSteps';
 export function foldPref(set) {

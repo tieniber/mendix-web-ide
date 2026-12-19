@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { flagState, toReview, isClosed, notClosed, stalled, attention, wantsPending, agentCount, STUCK_MS, STALL_MS } from '../shared/flag-state.js';
-import { esc } from '../shared/html.js';
+import { esc } from '../shared/util.js';
 
 const now = Date.parse('2026-12-10T12:00:00Z');
 const at = (msAgo) => new Date(now - msAgo).toISOString();

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { foldSteps } from '../src/ui/steps.js';
+import { foldSteps } from '../../shared/steps.js';
 
 const st = (t, depth = 0, op = '') => ({ title: t, depth, op });
 const lab = (l, depth) => ({ label: l, depth });

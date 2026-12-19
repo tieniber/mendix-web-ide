@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { esc } from '../ui/util.js';
+import { esc } from '../../../shared/util.js';
 
 const sea = process.getBuiltinModule?.('node:sea');
 const inSea = !!sea?.isSea?.();

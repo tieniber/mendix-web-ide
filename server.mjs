@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { decodeUnit } from './bson.mjs';
 import { listFlags, readFlag, createFlag, updateFlag, deleteFlag, screenshotPath, feedbackToken, feedbackTokenOk } from './flags.mjs';
 import { MPR, ROOT, PROJECT_NAME, APP_URL, PORT, LAN } from './project.mjs';
-import { stamp, unitFile, unitHash, loadIndex, unitFor, redact, projectTree, refsTo, searchModel } from './model.mjs';
+import { stamp, unitFile, unitHash, loadIndex, language, unitFor, redact, projectTree, refsTo, searchModel } from './model.mjs';
 import * as mendix from './mendix.mjs';
 import { send, readBody, foreign, bad } from './server/http.mjs';
 import { REV, SIDE, unitAtRev, revAt, readAt, dayDiff, commitDiff, recentCommits, pendingDiff, recentDocs, flagCommits, reviewable } from './server/git.mjs';
@@ -51,7 +51,7 @@ const answer = (code, body, type) => ({ [ANSWER]: true, code, body, type });
 const UNIT_PATH = /^mprcontents\/[0-9a-f/]+\/[0-9a-f-]{36}\.mxunit$/;
 const ASSET_TYPES = { css: 'text/css', ttf: 'font/ttf', woff: 'font/woff', woff2: 'font/woff2', eot: 'application/vnd.ms-fontobject', svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
 
-// The page preview (public/preview.js) styles its mock DOM with the app's own built theme: the
+// The page preview (shared/preview.js) styles its mock DOM with the app's own built theme: the
 // CSS, fonts and images under deployment/web, served read-only (no scripts), whether or not the
 // app is running. (A theme may also name its fonts by the app's own absolute path, /resources/…)
 function appAsset({ res, m }) {
@@ -67,7 +67,7 @@ function appAsset({ res, m }) {
 const ROUTES = [
   // ---- the phone, and pairing
   ['*', '/m', ({ res }) => { res.writeHead(302, { location: '/m/' }); res.end(); }],
-  ['*', '/api/m/me', ({ req }) => ({ local: isLoopback(req), paired: isLoopback(req) || !!sessionOf(req), project: path.basename(MPR), appPort: new URL(APP).port || '80', ui: uiStamp() })],
+  ['*', '/api/m/me', ({ req }) => ({ local: isLoopback(req), paired: isLoopback(req) || !!sessionOf(req), project: path.basename(MPR), appPort: new URL(APP).port || '80', ui: uiStamp(), language: language() })],
   ['POST', '/api/m/pair', async ({ req, res, body }) => { await pair(req, res, await body()); }],
   ['POST', '/api/m/code', () => newPairingCode()],
   ['POST', '/api/m/signout-all', () => { saveSessions({}); return { phones: [] }; }],
@@ -125,7 +125,7 @@ const ROUTES = [
   ['POST', '/api/snapshot', async ({ body }) => ({ text: await snapshotFor((await body()).anchor || {}) })],
 
   // ---- the project and the model
-  ['*', '/api/info', () => ({ project: path.basename(MPR), name: PROJECT_NAME, root: ROOT, appUrl: APP, feedbackToken: feedbackToken() })],
+  ['*', '/api/info', () => ({ project: path.basename(MPR), name: PROJECT_NAME, root: ROOT, language: language(), appUrl: APP, feedbackToken: feedbackToken() })],
   ['*', '/api/tree', () => projectTree()],
   // what this IDE can do here: the Mendix CLI is optional, and so is Claude for "Ask about this"
   ['*', '/api/tools', async () => ({ mendix: await mendix.mendixCli() })],

@@ -2,7 +2,7 @@
 // changes): it opens at once and shows how far the server has come reading it, until it is read (or
 // the error that stopped it). url: the server's progress answer, { step, done, total } | { ready } |
 // { error }. steps: what each step is called, and the span of the bar it takes ([from, to] in %).
-import { esc } from './util.js';
+import { esc } from '../../../shared/util.js';
 
 export async function showProgress($app, url, { title, what, steps }) {
   $app.innerHTML = `<div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div class="pg-l">${esc(title)}</div><div class="pg-bar"><i></i></div><div class="pg-s small muted"></div></div>`;

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { diffSteps } from '../src/ui/steps.js';
+import { diffSteps } from '../../shared/steps.js';
 
 const step = (id, props, extra = {}) => ({ id, kind: 'action', title: 'Set $X', detail: '= 1', sig: 'action|Set $X', depth: 0, props, ...extra });
 

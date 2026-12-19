@@ -1,5 +1,5 @@
 // The App Explorer (the tree on the left) and quick open (⌘G).
-import { esc } from '../../shared/html.js';
+import { esc } from '../../shared/util.js';
 import { $, api, ui, store } from './core.js';
 import { openDoc } from './documents.js';
 import { navStack } from './links.js';

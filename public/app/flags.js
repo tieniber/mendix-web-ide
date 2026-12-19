@@ -1,5 +1,5 @@
 // Flags: the dialog that raises one, the pins on a diagram, and the Flags panel.
-import { esc } from '../../shared/html.js';
+import { esc } from '../../shared/util.js';
 import { LIVE, toReview, isClosed, notClosed, stalled, attention, wantsPending, agentCount, flagState as stateOf } from '../../shared/flag-state.js';
 import { $, api, ui, rebuild, store } from './core.js';
 import { DIAGRAM, treeData } from './explorer.js';

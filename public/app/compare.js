@@ -1,8 +1,8 @@
 // Reviewing a flag's change: before and after as diagram, text and on screen, and the verdict.
-import { renderMicroflow, renderDomainModel, renderPage, activityOutputs } from '../diagrams.js';
-import { mountCompare } from '../preview.js';
+import { renderMicroflow, renderDomainModel, renderPage, activityOutputs } from '../../shared/diagrams.js';
+import { mountCompare } from '../../shared/preview.js';
 import { canon } from '../../shared/canon.js';
-import { esc } from '../../shared/html.js';
+import { esc } from '../../shared/util.js';
 import { wantsPending } from '../../shared/flag-state.js';
 import { api, ui } from './core.js';
 import { DIAGRAM } from './explorer.js';
