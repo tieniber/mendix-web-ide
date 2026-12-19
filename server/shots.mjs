@@ -5,7 +5,7 @@ import { decodeUnit } from '../bson.mjs';
 import { listFlags, readFlag, saveAfterShot, saveBeforeShot, FLAG_DIR } from '../flags.mjs';
 import { ROOT, APP_URL } from '../project.mjs';
 import { loadIndex } from '../model.mjs';
-import { changedNames } from '../public/m/pagetree.js';
+import { changedNames } from '../shared/pagetree.js';
 import { flagCommits, commitDiff, readAt } from './git.mjs';
 import { widgetIndex, routesTo } from './widgets.mjs';
 

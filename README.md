@@ -81,7 +81,7 @@ shows what is **on disk**:
 | Page / snippet / layout structure view | the widget tree in the BSON, including pluggable widgets |
 | Properties pane | what you click: an entity's attributes, an activity as the agent reads it (its step, numbered), a widget's outline, and every stored property |
 | Text | the document as text, read-only: the Mendix CLI's notation (the numbered steps the agent reads and writes) when the CLI is installed, else the IDE's own outline of the unit. Before/after diffs always use the IDE's own, which it can make for any revision |
-| Steps (microflows, nanoflows) | the flow as a list, top to bottom, branches indented under their condition, open flags counted per step: the phone's Steps view (`public/m/steps.js`). A click selects the activity for Properties and ⚑ Flag; a double-click shows it on the Diagram |
+| Steps (microflows, nanoflows) | the flow as a list, top to bottom, branches indented under their condition, open flags counted per step: the phone's Steps view (`shared/steps.js`). A click selects the activity for Properties and ⚑ Flag; a double-click shows it on the Diagram |
 | Model JSON | the decoded unit as it is stored |
 
 ### Activity outputs
@@ -97,7 +97,7 @@ Pages, snippets and layouts have a **Preview** view beside Diagram, like Studio 
 - Pluggable widgets: Gallery, Data grid 2, Combo box, Image, Switch, Badge and HTML element are drawn in their usual shape; the rest are a labelled box with their content slots inside.
 - Phone / Tablet / Desktop sizes; the frame scales to fit. Click a widget to select it in Properties. Widgets from the layout cannot be selected; anything inside a snippet selects the snippet call.
 
-**Before / after.** Every before/after view of a page, snippet or layout also has a **Preview**: the flag's Before / after dialog and the Changes-by-day document view on the desktop (side by side), and a commit's Review changes screen on the phone (Structure / Preview / Text, then a Before / After switch). Widgets are matched by `$ID` and compared by content (`m/canon.js`); added ones are outlined green, changed amber, removed dashed red on the before side, and the first one is scrolled into view. Each side draws its layout and snippets as they were at that revision, so a changed top bar shows too (though only the page's own widgets are outlined).
+**Before / after.** Every before/after view of a page, snippet or layout also has a **Preview**: the flag's Before / after dialog and the Changes-by-day document view on the desktop (side by side), and a commit's Review changes screen on the phone (Structure / Preview / Text, then a Before / After switch). Widgets are matched by `$ID` and compared by content (`shared/canon.js`); added ones are outlined green, changed amber, removed dashed red on the before side, and the first one is scrolled into view. Each side draws its layout and snippets as they were at that revision, so a changed top bar shows too (though only the page's own widgets are outlined).
 
 ## Flags: changes for an agent
 

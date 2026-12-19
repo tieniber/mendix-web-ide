@@ -6,13 +6,15 @@ import { fileURLToPath } from 'node:url';
 import { ROOT } from '../project.mjs';
 
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
+// code the pages share with the server, served at /shared/
+const SHARED = path.join(PUBLIC, '..', 'shared');
 
 // the phone page's own code: a page left open on the phone reloads when this changes
 // newest change to the IDE's own code (public/ and public/m/), so open pages can tell they are stale
 const uiStamp = () => {
   const pub = PUBLIC;
   try {
-    const files = [pub, path.join(pub, 'm')].flatMap((dir) => fs.readdirSync(dir).filter((n) => /\.(js|css|html)$/.test(n)).map((n) => path.join(dir, n)));
+    const files = [pub, path.join(pub, 'm'), SHARED].flatMap((dir) => fs.readdirSync(dir).filter((n) => /\.(js|css|html)$/.test(n)).map((n) => path.join(dir, n)));
     return String(Math.max(...files.map((f) => fs.statSync(f).mtimeMs)) | 0);
   } catch { return ''; }
 };
@@ -39,4 +41,4 @@ function previewAssets() {
   return { props, images, css };
 }
 
-export { PUBLIC, uiStamp, previewAssets };
+export { PUBLIC, SHARED, uiStamp, previewAssets };

@@ -1,9 +1,9 @@
 import { renderMicroflow, renderDomainModel, renderPage, activityOutputs } from './diagrams.js';
 import { mountPreview, mountCompare } from './preview.js';
-import { canon } from './m/canon.js';
-import { buildSteps, diffSteps, KINDS as STEP_KINDS, oneLine } from './m/steps.js';
+import { canon } from '../shared/canon.js';
+import { buildSteps, diffSteps, KINDS as STEP_KINDS, oneLine } from '../shared/steps.js';
 import { createEditor } from './editor.js';
-import { widgetOutline } from './text.js';
+import { widgetOutline } from '../shared/text.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -176,7 +176,7 @@ async function openDoc(n, view = null) {
 // ------------------------------------------------------------ steps (the phone's view of a flow)
 //
 // The flow read top to bottom, one row per activity, branches indented under their condition,
-// built by m/steps.js like the phone's Steps tab. A click selects the activity, as on the diagram:
+// built by shared/steps.js like the phone's Steps tab. A click selects the activity, as on the diagram:
 // the Properties panel shows it, and ⚑ Flag anchors to it.
 
 function objectsOf(doc) {
@@ -1068,7 +1068,7 @@ function drawReadOnly(kind, doc) {
 
 const POSITIONAL = new Set(['RelativeMiddlePoint', 'Location', 'Size', 'OriginBezierVector', 'DestinationBezierVector', 'OriginConnectionIndex', 'DestinationConnectionIndex', 'Line']);
 // Same content, whatever order the fields are stored in and whatever $IDs nested parts got (see
-// m/canon.js); other drawn elements are compared on their own.
+// shared/canon.js); other drawn elements are compared on their own.
 function sameObject(x, y, drawn) {
   const skip = (k, v) => POSITIONAL.has(k) || (v && typeof v === 'object' && v.$ID && drawn.has(v.$ID));
   return canon(x, skip) === canon(y, skip);

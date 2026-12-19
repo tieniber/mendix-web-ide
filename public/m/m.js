@@ -1,6 +1,6 @@
 // Phone web IDE: an inbox for flags, a review of what the agent changed, and the model as step
 // lists. It talks to the same server as the desktop IDE; model writes stay on the desktop.
-import { buildSteps, diffSteps, diffLines, domainText, KINDS, oneLine } from './steps.js';
+import { buildSteps, diffSteps, diffLines, domainText, KINDS, oneLine } from '../../shared/steps.js';
 import { flowVisual, domainVisual, pageVisual, enumVisual, OP_WORD } from './visual.js';
 import { mountCompare, mountPreview } from '../preview.js';
 const PV = new Set(['page', 'snippet', 'layout']);

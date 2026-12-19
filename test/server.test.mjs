@@ -49,6 +49,9 @@ test('the pages: served from public/, and nothing above it', async () => {
   assert.equal(home.status, 200);
   assert.match(home.headers['content-type'], /text\/html/);
   assert.equal((await call('/../server.mjs')).status, 404);
+  assert.match((await call('/shared/steps.js')).body, /export function buildSteps/);
+  assert.equal((await call('/shared/../server.mjs')).status, 404);
+  assert.equal((await call('/shared/%2e%2e/flags.mjs')).status, 404);
   assert.equal((await call('/%2e%2e/package.json')).status, 404);
 });
 
@@ -82,6 +85,14 @@ test('a device that is not this machine must pair, and guessing locks pairing', 
   assert.equal(tree.body.pair, true);
   assert.equal((await call('/', { headers: far })).status, 302);
   assert.equal((await call('/m/', { headers: far })).status, 200, 'the pairing page itself is open');
+  // ...and so is every file its code imports, or the pairing form never draws
+  for (const p of ['/m/m.js', '/m/visual.js', '/preview.js', '/diagrams.js', '/shared/steps.js', '/shared/canon.js', '/shared/pagetree.js', '/shared/widgets.js']) {
+    const r = await call(p, { headers: far });
+    assert.equal(r.status, 200, p);
+    assert.match(r.headers['content-type'], /javascript/, p);
+  }
+  assert.equal((await call('/api/info', { headers: far })).status, 401);
+  assert.equal((await call('/appasset/theme.compiled.css', { headers: far })).status, 302, 'the project\'s own files stay closed');
   assert.equal((await call('/api/m/code', { method: 'POST', body: {}, headers: far })).status, 401, 'no codes for a stranger');
   const { code } = (await call('/api/m/code', { method: 'POST', body: {} })).body;
   assert.match(code, /^\d{6}$/);

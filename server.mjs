@@ -27,7 +27,7 @@ import { captureShot, startAutoCapture } from './server/shots.mjs';
 import { inappFeedback, feedbackStatus, inappCors } from './server/feedback.mjs';
 import { startAsk, askView, asks } from './server/ask.mjs';
 import { access } from './server/access.mjs';
-import { PUBLIC, uiStamp, previewAssets } from './server/assets.mjs';
+import { PUBLIC, SHARED, uiStamp, previewAssets } from './server/assets.mjs';
 import { isLoopback, sessionOf, lanUrls, newPairingCode, pair, saveSessions, LOCAL_ONLY } from './server/pairing.mjs';
 
 const APP = APP_URL;
@@ -47,7 +47,9 @@ async function handle(req, res) {
     const why = foreign(req, url);
     if (why) return send(res, 403, { error: why });
     if (!isLoopback(req)) {
-      const open = (req.method === 'GET' && (url.pathname === '/m' || url.pathname.startsWith('/m/'))) || (url.pathname === '/api/m/pair' && req.method === 'POST') || url.pathname === '/api/m/me';
+      // the phone page, and the code it loads (m.js imports from the folder above and from /shared/): none of it is the project's
+      const code = /\.(js|css)$/.test(url.pathname) && !/^\/(api|appasset|resources)\//.test(url.pathname);
+      const open = (req.method === 'GET' && (url.pathname === '/m' || url.pathname.startsWith('/m/') || code)) || (url.pathname === '/api/m/pair' && req.method === 'POST') || url.pathname === '/api/m/me';
       if (!open && !sessionOf(req)) {
         if (url.pathname.startsWith('/api/')) return send(res, 401, { error: 'Pair this device first', pair: true });
         res.writeHead(302, { location: '/m/' }); return res.end();
@@ -198,8 +200,10 @@ async function handle(req, res) {
     }
     // static
     const rel = url.pathname === '/' ? 'index.html' : url.pathname.endsWith('/') ? url.pathname.slice(1) + 'index.html' : url.pathname.slice(1);
-    const file = path.join(PUBLIC, path.normalize(rel));
-    if (!file.startsWith(PUBLIC + path.sep) || !MIME[path.extname(file)] || !fs.statSync(file, { throwIfNoEntry: false })?.isFile()) return send(res, 404, 'not found', 'text/plain');
+    // the pages are in public/; the code they share with the server is beside it, at /shared/
+    const base = rel.startsWith('shared/') ? SHARED : PUBLIC;
+    const file = path.join(base, path.normalize(rel.startsWith('shared/') ? rel.slice('shared/'.length) : rel));
+    if (!file.startsWith(base + path.sep) || !MIME[path.extname(file)] || !fs.statSync(file, { throwIfNoEntry: false })?.isFile()) return send(res, 404, 'not found', 'text/plain');
     return send(res, 200, fs.readFileSync(file, 'utf8'), MIME[path.extname(file)]);
   } catch (e) {
     // the caller's mistake (a bad flag id, a missing note) is a 4xx; anything else is ours
