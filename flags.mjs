@@ -45,10 +45,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
 import { FLAG_DIR, STATE_DIR } from './project.mjs';
-export { FLAG_DIR };
-
-// the caller's mistake: the server answers 400 with the message
-const bad = (message) => Object.assign(new Error(message), { status: 400 });
+import { ID, KINDS, bad, createFlagIn, now, writeFlagFile } from './shared/node/flags.mjs';
+export { FLAG_DIR, KINDS };
 
 // A flag's pictures (what the tester saw, and the before and after the IDE photographs) are
 // kept out of git: .web-ide/pictures/, which ignores itself. A flag made before that has its
@@ -65,10 +63,7 @@ export function picturePath(name, { forWrite = false } = {}) {
 }
 
 export const STATUSES = ['open', 'in-progress', 'needs-info', 'done', 'wontfix'];
-export const KINDS = ['bug', 'change', 'question'];
-const ID = /^F-\d{8}-\d{6}-[a-z0-9]{3}$/;
 
-const now = () => new Date().toISOString().replace(/\.\d+Z$/, 'Z');
 const file = (id) => {
   if (!ID.test(id)) throw bad(`not a flag id: ${id}`);
   return path.join(FLAG_DIR, id + '.json');
@@ -105,16 +100,7 @@ export function readFlag(id) {
   return f;
 }
 
-function write(f) {
-  fs.mkdirSync(FLAG_DIR, { recursive: true });
-  f.updated = now();
-  const p = file(f.id);
-  // its own temp name: two writers must not share one
-  const tmp = `${p}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(f, null, 2) + '\n');
-  fs.renameSync(tmp, p);
-  return f;
-}
+const write = (f) => writeFlagFile(FLAG_DIR, Object.assign(f, { updated: now() }));
 
 // The IDE's server and the flags CLI (the agent) both read a flag, change it and write it back.
 // One at a time per flag, or the later write would drop the earlier one's change: a lock file
@@ -140,31 +126,7 @@ function locked(id, fn) {
   try { return fn(); } finally { fs.rmSync(lock, { force: true }); }
 }
 
-function newId() {
-  const t = now().replace(/[-:]/g, '').replace('T', '-').replace('Z', '');
-  return `F-${t}-${Math.random().toString(36).slice(2, 5).padEnd(3, '0')}`;
-}
-
-export function createFlag({ kind, note, anchor, snapshot, also, context, screenshot }) {
-  if (!KINDS.includes(kind)) throw bad(`kind must be one of ${KINDS.join(', ')}`);
-  if (!String(note || '').trim()) throw bad('a flag needs a note');
-  if (!anchor?.doc?.qn && !anchor?.doc?.type) throw bad('a flag needs a document');
-  const at = now();
-  // an id is a second and three letters: one already taken (a flag or an archived one) is not reused
-  let id = newId();
-  while (fs.existsSync(file(id)) || fs.existsSync(path.join(ARCHIVE_DIR, id + '.json'))) id = newId();
-  return locked(id, () => write({
-    id, created: at, updated: at, status: 'open', kind, note: String(note).trim(),
-    anchor: { doc: anchor.doc, element: anchor.element || null },
-    // more elements the same request is about (selected together in the IDE)
-    ...(Array.isArray(also) && also.length ? { also: also.slice(0, 50) } : {}),
-    // where it was raised from, e.g. a review of a day's changes: { from, commits, before, after }
-    ...(context && typeof context === 'object' ? { context } : {}),
-    snapshot: snapshot || '', thread: [], resolution: null,
-    // a picture of the screen when it was raised (in-app feedback): .web-ide/pictures/<file>
-    ...(screenshot ? { screenshot } : {}),
-  }));
-}
+export const createFlag = (fields) => createFlagIn(FLAG_DIR, fields);
 
 // A screenshot sent with a flag (a data: URL), kept as <id>.png / <id>.jpg in .web-ide/pictures/
 export function saveScreenshot(id, dataUrl) {

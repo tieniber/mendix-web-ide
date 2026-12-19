@@ -125,7 +125,7 @@ export function pageDiff(B, A) {
       else {
         marks.after.set(n.id, 'chg'); marks.before.set(n.was.id, 'chg');
         const rows = propChanges(n.was, n);
-        widgets.push({ key: n.key, name: n.name || '(unnamed)', type: n.type.split('$').pop(), kind: n.kind, rows: rows.slice(0, 40), visible: rows.some(([k]) => VISIBLE.test(k)) });
+        widgets.push({ key: n.key, element: n.name ? { kind: 'widget', name: n.name } : { kind: 'widget', id: n.id, label: n.kind }, name: n.name || '(unnamed)', type: n.type.split('$').pop(), kind: n.kind, rows: rows.slice(0, 40), visible: rows.some(([k]) => VISIBLE.test(k)) });
       }
     }
     n.kids.forEach((k) => walk(k, n.op));

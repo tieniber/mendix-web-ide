@@ -80,8 +80,16 @@ uncommitted review, **Refresh** reads the files again after you save in Studio P
 
 The page is served by MxReview itself on 127.0.0.1, under a random address that only this run
 knows, and only to requests for that host and port. It reads the repository and changes nothing in
-it; Fetch only updates the remote-tracking branches. MxReview stops a minute after its last page
+it, except when you ask: Fetch updates the remote-tracking branches, and **Flag this** adds a note to it. MxReview stops a minute after its last page
 closes, or with Ctrl+C.
+
+### Flagging what you see
+
+In a review opened on your machine, **⚑ Flag this document** on an open card, or **⚑ Flag this** on a step,
+entity or widget you click, leaves a note on it: a change, a bug or a question. It becomes a flag in the
+app's `docs/flags/`, the same kind the [web IDE](../README.md) raises: the IDE lists it with a pin on the
+element, and an agent picks it up with `/work-flags`. The flag file is written to the files on disk, whichever
+versions you compare; commit it or leave it as you like. A saved HTML file and the one made in CI stay read-only.
 
 ## A document's history
 

@@ -12,6 +12,9 @@ import { docBadge, countBadge, budgetNote, commitsHtml, setAsideHtml } from './s
 import { isSeen, setSeen, foldPref } from './prefs.js';
 import { loadData, makeApi } from './data.js';
 import { makeViews, defaultMode, viewFor } from './views.js';
+import { flagSheet } from './sheets.js';
+import { redact } from '../../../shared/redact.js';
+import { unitText } from '../../../shared/text.js';
 import { showProgress } from './progress.js';
 
 const DATA = await loadData();
@@ -147,7 +150,7 @@ function docCardHtml(d, i) {
     ${d.file ? '<span class="dk" style="background:#64748b">F</span>' : docBadge(d.kind)}
     <span class="b"><b>${esc(d.file ? d.path.split('/').pop() : d.qn)}</b><small>${esc(d.file ? d.path : d.kind)} · ${STATUS_WORD[d.status] || d.status}${d.notCaptured ? ' · <span style="color:#b45309">not captured</span>' : d.previewPartial ? ' · <span style="color:#b45309" title="The review hit its size limit: some layouts or snippets this page draws are placeholders">preview partial</span>' : ''}</small></span>
     <span class="cnt">${diff ? diff.count : ''}</span><label class="seenbox" title="Mark seen: kept in this browser, per exact content" onclick="event.stopPropagation()"><input type="checkbox" data-seen="${i}" ${seen ? 'checked' : ''}> Seen</label><span class="chev">${svg(isOpen ? I.up : I.down, 18)}</span></button>
-    ${isOpen ? `<div class="body" id="diff-${i}">${diff ? diff.html : '<div class="loading">Drawing…</div>'}</div>` : ''}
+    ${isOpen ? `<div class="body" id="diff-${i}">${flagger(d) ? `<div class="tools"><button class="btn" title="Leave a note on this document, for an agent or a colleague to act on" ${on(() => flagDoc(d))}>⚑ Flag this document</button></div>` : ''}${diff ? diff.html : '<div class="loading">Drawing…</div>'}</div>` : ''}
   </div>`;
 }
 
@@ -177,7 +180,7 @@ async function loadDiff(d, i) {
     loading.set(i, mode);
     r = await views.draw(d, {
       key: i, mode, before: d.status === 'A' ? null : review.data.parent, after: d.status === 'D' ? null : review.data.hash,
-      unfolded: review.unfolded.get(i), setMode: (m) => setMode(d, i, m), switchFolding,
+      flag: flagger(d), unfolded: review.unfolded.get(i), setMode: (m) => setMode(d, i, m), switchFolding,
       openFold: (key) => { if (!review.unfolded.has(i)) review.unfolded.set(i, new Set()); review.unfolded.get(i).add(key); review.diffs.delete(i); loadDiff(d, i); },
     });
     loading.delete(i);
@@ -186,6 +189,26 @@ async function loadDiff(d, i) {
   if (r.el) review.vis.set(i, r.el); else review.vis.delete(i);
   review.diffs.set(i, { html: r.html, count: countBadge(r.counts), mode });
   renderCard(i);
+}
+
+// ---------------------------------------------------------------- flags
+// Only a review opened on this machine takes flags: its server writes them into the app
+// (src/flag.mjs). A saved file has no server and stays read-only.
+function flagger(d) {
+  if (!DATA.server?.flag || d.file) return undefined;
+  return ({ element = null, label, snapshot }) => flagSheet(`${d.qn}${label ? ` › ${label}` : ''}`, async ({ kind, note }) => {
+    const r = await fetch(DATA.server.flag, { method: 'POST', body: JSON.stringify({ path: d.path, kind, note, element, snapshot: snapshot?.slice(0, 60000) }) })
+      .catch(() => { throw new Error('MxReview is no longer running: start it again'); });
+    const v = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(v.error || `the MxReview server answered ${r.status}`);
+    return v.id;
+  });
+}
+// the whole document: with its text as it is now (as it was, for a deleted one)
+async function flagDoc(d) {
+  const side = d.status === 'D' ? review.data.parent : review.data.hash;
+  const doc = await api(`/api/unitat?path=${encodeURIComponent(d.path)}&side=${side}`).then((r) => r.doc, () => null);
+  flagger(d)({ snapshot: doc ? unitText(redact(doc)) : '' });
 }
 
 // ---------------------------------------------------------------- served locally

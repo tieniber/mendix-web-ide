@@ -4,7 +4,7 @@
 //            where they used to be) marked;
 //   Before   the old version, with what is about to go or change marked;
 //   After    the new version, with what is new or changed marked.
-// Tapping a marked element calls onTap({ title, kind, op, rows:[[label, before, after]…], detail }), or
+// Tapping a marked element calls onTap({ title, kind, op, rows:[[label, before, after]…], detail, element }), or
 // onTap({ step }) for a flow step (a step as diffSteps gives it: op, before, changedProps).
 import { renderMicroflow, renderDomainModel, entityBox, attrType, textOf, entityKind, ENTITY_KINDS } from './diagrams.js';
 import { buildSteps, diffSteps, oneLine } from './steps.js';
@@ -90,6 +90,9 @@ function svgOf(r, extraClass = '') {
     <marker id="arrErr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#d92d20"/></marker></defs>${r.markup}</svg>`;
   return el;
 }
+
+// what a flag on a tapped widget anchors to (`element` above; as the IDE names one): its name, else its id
+const widgetElement = (n) => (n.name ? { kind: 'widget', name: n.name } : n.id ? { kind: 'widget', id: n.id, label: n.kind } : null);
 
 function tapper(el, infoOf, onTap) {
   el.addEventListener('click', (e) => {
@@ -224,7 +227,7 @@ export function flowVisual(B, A, onTap) {
       if (!rows.length && s?.was) rows.push(['', s.was, s.detail || s.title]);
     }
     if (s?.props) return { step: s }; // a step: the same view as in the Steps list
-    return { title: oneLine(s?.title || o?.Name || o?.Caption || shortType(o), 90), kind: s?.kind || shortType(o), op: x, detail: x !== '~' ? s?.detail : '', rows };
+    return { title: oneLine(s?.title || o?.Name || o?.Caption || shortType(o), 90), kind: s?.kind || shortType(o), element: { kind: 'activity', id: o?.$ID }, op: x, detail: x !== '~' ? s?.detail : '', rows };
   }, onTap);
   return { el: root, counts };
 }
@@ -240,7 +243,7 @@ export function domainVisual(B, A, onTap) {
   const sigA = (a) => canon(a);
   for (const [n, e] of ea) {
     const b = eb.get(n);
-    if (!b) { entOp.set(n, '+'); counts['+']++; info.set(n, { title: n, kind: 'Entity', op: '+', rows: (e.Attributes || []).map((a) => [a.Name, undefined, attrType(a)]) }); continue; }
+    if (!b) { entOp.set(n, '+'); counts['+']++; info.set(n, { title: n, kind: 'Entity', element: { kind: 'entity', name: n }, op: '+', rows: (e.Attributes || []).map((a) => [a.Name, undefined, attrType(a)]) }); continue; }
     const am = new Map(), rows = [];
     const ba = new Map((b.Attributes || []).map((a) => [a.Name, a]));
     for (const a of e.Attributes || []) {
@@ -257,9 +260,9 @@ export function domainVisual(B, A, onTap) {
       const label = (k) => k.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().replace(/^./, (c) => c.toUpperCase());
       rows.unshift(...keys.slice(0, 4).map((k) => (typeof (b[k] ?? e[k]) === 'object' ? [label(k), 'as before', 'updated'] : [label(k), show(b[k]), show(e[k])])));
     }
-    if (am.size || own) { entOp.set(n, '~'); attrOps.set(n, am); counts['~']++; info.set(n, { title: n, kind: 'Entity', op: '~', rows }); }
+    if (am.size || own) { entOp.set(n, '~'); attrOps.set(n, am); counts['~']++; info.set(n, { title: n, kind: 'Entity', element: { kind: 'entity', name: n }, op: '~', rows }); }
   }
-  for (const [n, b] of eb) if (!ea.has(n)) { entOp.set(n, '-'); counts['-']++; info.set(n, { title: n, kind: 'Entity', op: '-', rows: (b.Attributes || []).map((a) => [a.Name, attrType(a), undefined]) }); }
+  for (const [n, b] of eb) if (!ea.has(n)) { entOp.set(n, '-'); counts['-']++; info.set(n, { title: n, kind: 'Entity', element: { kind: 'entity', name: n }, op: '-', rows: (b.Attributes || []).map((a) => [a.Name, attrType(a), undefined]) }); }
   const asb = new Map((B?.Associations || []).map((a) => [a.Name, a])), asa = new Map((A?.Associations || []).map((a) => [a.Name, a]));
   const nameOfB = new Map((B?.Entities || []).map((e) => [e.$ID, e.Name])), nameOfA = new Map((A?.Entities || []).map((e) => [e.$ID, e.Name]));
   const assocOp = new Map();
@@ -336,7 +339,7 @@ export function domainVisual(B, A, onTap) {
     const vid = g.closest('[data-vid]')?.dataset.vid;
     if (vid) return info.get(vid.slice(2)) || null;
     const a = [...(A?.Associations || []), ...(B?.Associations || [])].find((x) => x.$ID === id || GONE + x.$ID === id);
-    if (a && assocOp.get(a.Name)) return { title: a.Name, kind: 'Association', op: assocOp.get(a.Name), rows: [] };
+    if (a && assocOp.get(a.Name)) return { title: a.Name, kind: 'Association', element: { kind: 'association', name: a.Name }, op: assocOp.get(a.Name), rows: [] };
     return null;
   }, onTap);
   return { el: root, counts };
@@ -426,7 +429,7 @@ export function pageVisual(B, A, onTap) {
     const n = byKey.get(key);
     if (!n || !n.op) return null;
     const rows = n.op === '~' ? propChanges(n.was, n).map(([k, b, a]) => [k, b, a]) : [];
-    return { title: key === 'root' ? 'Page settings' : n.name || n.kind, kind: key === 'root' ? 'Page' : n.kind, op: n.op, detail: n.op !== '~' ? n.text : '', rows };
+    return { title: key === 'root' ? 'Page settings' : n.name || n.kind, kind: key === 'root' ? 'Page' : n.kind, op: n.op, detail: n.op !== '~' ? n.text : '', rows, element: widgetElement(n) };
   }, onTap);
   return { el: root, counts };
 }
