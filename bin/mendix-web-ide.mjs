@@ -16,4 +16,4 @@ Opens a read-only web IDE on the Mendix project in the given folder (default: th
 Environment: MXIDE_PROJECT, MXIDE_APP_URL, MXIDE_CAPTURE_USER, PW_DIR (a folder with node_modules/playwright).`);
   process.exit(0);
 }
-await import('../server.mjs');
+await (await import('../server.mjs')).main();
