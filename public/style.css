@@ -518,3 +518,25 @@ button.ok { background: #039855; border-color: #039855; color: #fff; }
 .textview { display: flex; flex-direction: column; height: 100%; }
 .textview > .textsrc { flex: none; padding: 4px 10px; font-size: 11px; border-bottom: 1px solid var(--line); }
 .textview > :last-child { flex: 1; min-height: 0; }
+
+/* ---------- a narrow window (Claude Code's side panel is about 500 px wide) ----------
+   The document gets the whole width. The App Explorer and Properties slide over it, from the
+   buttons in the top bar, and the top bar wraps onto two rows. */
+.narrow-only { display: none; }
+.tabs { scrollbar-width: thin; }
+@media (max-width: 820px) {
+  .narrow-only { display: inline-block; }
+  body { display: flex; flex-direction: column; }
+  .topbar { height: auto; min-height: 40px; flex-wrap: wrap; gap: 6px 8px; padding: 6px 8px; }
+  .brand-name, .brand .ro { display: none; }
+  .brand .project { max-width: 34vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .navbar { order: 3; flex: 1 0 100%; max-width: none; margin: 0; }
+  .actions { gap: 4px; margin-left: auto; }
+  .actions button, #btnExplorer { padding: 3px 8px; }
+  .workbench { grid-template-columns: minmax(0, 1fr); flex: 1; min-height: 0; height: auto; position: relative; overflow: hidden; }
+  .explorer, .props { position: absolute; top: 0; bottom: 0; z-index: 30; width: min(320px, 88vw); box-shadow: 0 0 24px rgba(16, 24, 40, .25); transition: transform .15s ease; }
+  .explorer { left: 0; transform: translateX(-105%); }
+  .props { right: 0; transform: translateX(105%); }
+  body.show-explorer .explorer, body.show-props .props { transform: none; }
+  .tab { flex: none; }
+}

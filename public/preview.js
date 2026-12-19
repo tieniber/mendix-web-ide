@@ -144,7 +144,7 @@ function makeRenderer(A, deps, pageDoc, marks = null) {
         return `<${tag} ${at('mx-text')}>${esc(template(w.Content)) || '&nbsp;'}</${tag}>`;
       }
       case 'Text': return `<span ${at('mx-text')}>${esc(textOf(w.Caption) || template(w.Content))}</span>`;
-      case 'Label': return `<span ${at('mx-text')}>${esc(textOf(w.Caption))}</span>`;
+      case 'Label': return `<span ${at('mx-text', 'pv-label')}>${esc(textOf(w.Caption))}</span>`;
       case 'Title': return `<h1 ${at('mx-title')}>${esc(textOf(pageDoc?.Title) || 'Title')}</h1>`;
       case 'ActionButton': case 'LinkButton': case 'SidebarToggleButton': {
         const cap = esc(template(w.CaptionTemplate) || textOf(w.Caption));
@@ -274,6 +274,9 @@ function makeRenderer(A, deps, pageDoc, marks = null) {
 const PV_CSS = `
 html, body { height: 100%; margin: 0; }
 body > .pv-root, .pv-root > .mx-page { height: 100%; }
+/* a Label widget is a label element in the app, which the theme makes an inline block: given a box
+   (an alert class, a width) it takes its own room instead of lying over what follows */
+.pv-label { display: inline-block; max-width: 100%; }
 [data-pv] { cursor: default; }
 .pv-hover { outline: 1px solid rgba(37, 99, 235, .55) !important; outline-offset: -1px; }
 .pv-sel { outline: 2px solid #2563eb !important; outline-offset: -2px; }

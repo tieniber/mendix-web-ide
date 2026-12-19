@@ -27,11 +27,12 @@ function setProblems() {
   if (d) problemsInProps(d);
 }
 
-async function loadProblems() {
+// fresh: run the check again now, also when the last one is still kept ("Check again")
+async function loadProblems(fresh = false) {
   if (problemsBusy) return;
   problemsBusy = true;
   try {
-    const r = await api('/api/problems');
+    const r = await api(`/api/problems${fresh ? '?fresh=1' : ''}`);
     lintProblems = (r.violations || []).map((p) => ({ ...p, source: 'lint' }));
     checkNote = r.unavailable ? `No consistency check: ${r.unavailable}` : '';
   } catch { /* the check is unavailable */ } finally { problemsBusy = false; }
@@ -106,6 +107,7 @@ function frameObjectId(d, f) {
 
 function wireProbTools(p) {
   p.querySelector('[data-a=unhide]')?.addEventListener('click', () => hideRuntime(null));
+  p.querySelector('[data-a=recheck]')?.addEventListener('click', (e) => { e.target.disabled = true; e.target.textContent = 'Checking…'; loadProblems(true); });
 }
 
 function problemsFor(d) {
@@ -209,7 +211,7 @@ function renderProblems() {
   $('#probCount').classList.toggle('pending', warn > 0);
   const p = $('#panel-problems');
   const SRC = { lint: 'check', runtime: 'app log', build: 'build', test: 'test' };
-  const tools = `<div class="probtools">${hiddenRt.n ? `<button data-a="unhide" title="Hidden app-log errors come back when they happen again">Show ${hiddenRt.n} hidden error${hiddenRt.n > 1 ? 's' : ''}</button>` : ''}</div>`;
+  const tools = `<div class="probtools">${checkNote.startsWith('No consistency check') ? '<button data-a="recheck" title="Run the check again now, for instance after installing the Mendix CLI">Check again</button>' : ''}${hiddenRt.n ? `<button data-a="unhide" title="Hidden app-log errors come back when they happen again">Show ${hiddenRt.n} hidden error${hiddenRt.n > 1 ? 's' : ''}</button>` : ''}</div>`;
   if (!d) {
     const others = problems.filter((x) => x.source && (x.source !== 'lint' || x.severity === 'error') && x.severity !== 'info');
     p.innerHTML = tools + `<div class="ok muted">${checkNote ? esc(checkNote) + ' ' : ''}${lintProblems.length ? `${lintProblems.length} findings from the check${others.length ? `; the errors, and those from the app log, are below` : ''}. Open a document to see its own.` : checkNote ? '' : 'The check found nothing.'}</div>${others.length ? `<ul class="probs">${others.slice(0, 80).map((x, i) => `<li class="${x.severity}" data-o="${i}"><span class="sev">${x.severity === 'error' ? '✖' : '⚠'}</span><span class="src">${SRC[x.source]}</span><b>${esc(x.rule)}</b> <code>${esc(x.qn || x.docName || '')}</code> <span>${esc(x.message)}</span>${x.source === 'runtime' ? '<button data-h title="Hide it until it happens again">Hide</button><button data-f title="Flag it for the agent">⚑</button>' : ''}</li>`).join('')}</ul>` : ''}`;

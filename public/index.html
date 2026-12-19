@@ -8,7 +8,7 @@
 </head>
 <body>
 <header class="topbar">
-  <div class="brand"><span class="logo">mx</span> Web IDE <span id="project" class="project"></span> <span class="ro" title="This IDE reads the model; it never changes it">read-only</span></div>
+  <div class="brand"><button id="btnExplorer" class="narrow-only" title="App Explorer" aria-label="App Explorer">☰</button><span class="logo">mx</span> <span class="brand-name">Web IDE</span> <span id="project" class="project"></span> <span class="ro" title="This IDE reads the model; it never changes it">read-only</span></div>
   <div class="navbar">
     <button id="navBack" title="Back (Alt+←)" aria-label="Back" disabled>‹</button><button id="navFwd" title="Forward (Alt+→)" aria-label="Forward" disabled>›</button>
     <input id="search" type="search" placeholder="Search the model: captions, expressions, docs… (⌘⇧F)" autocomplete="off">
@@ -17,6 +17,7 @@
     <button id="btnApp" title="The running app: where it is, open it, flag from it">Running app</button>
     <button id="btnPhone" title="Use the IDE from a phone: pairing code and address">Phone</button>
     <button id="btnDay" title="Everything that changed on a day: its commits, plus what is staged today">Changes by day</button>
+    <button id="btnProps" class="narrow-only" title="Properties of the selected element, and where this document goes" aria-label="Properties">Properties</button>
   </div>
 </header>
 <main class="workbench">
