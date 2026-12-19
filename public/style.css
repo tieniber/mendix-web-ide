@@ -175,7 +175,6 @@ dialog.stmt .grid label:has(textarea) { grid-column: 1 / -1; }
 /* page editing */
 .pagecanvas { position: relative; height: 100%; }
 .pagecanvas .pview { position: absolute; inset: 0; }
-.structure.editable .w[draggable=true] { cursor: grab; }
 .w.drop-before { box-shadow: 0 -3px 0 0 #16a34a; }
 .w.drop-after { box-shadow: 0 3px 0 0 #16a34a; }
 .w.drop-into { outline: 2px solid #16a34a; outline-offset: 1px; background: #f0fdf4; }

@@ -8,9 +8,9 @@
 import { renderMicroflow, renderDomainModel, attrType, textOf } from '../diagrams.js';
 import { buildSteps, diffSteps, oneLine } from '../../shared/steps.js';
 import { canon } from '../../shared/canon.js';
+import { esc } from '../../shared/html.js';
 import { pageTree, mergeTree, propChanges } from '../../shared/pagetree.js';
 
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const clone = (x) => (x == null ? x : JSON.parse(JSON.stringify(x)));
 const pt = (s, d = [0, 0]) => (typeof s === 'string' && s.includes(';') ? s.split(';').map(Number) : d);
 const OPC = { '+': 'v-add', '~': 'v-chg', '-': 'v-del' };

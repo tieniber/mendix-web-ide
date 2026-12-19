@@ -3,6 +3,8 @@
 import { buildSteps, diffSteps, diffLines, domainText, KINDS, oneLine } from '../../shared/steps.js';
 import { flowVisual, domainVisual, pageVisual, enumVisual, OP_WORD } from './visual.js';
 import { mountCompare, mountPreview } from '../preview.js';
+import { esc } from '../../shared/html.js';
+import { STATUS_LABEL, toReview, notClosed, stalled, attention as waiting, wantsPending, agentCount, flagState as sharedState } from '../../shared/flag-state.js';
 const PV = new Set(['page', 'snippet', 'layout']);
 
 const $app = document.getElementById('app');
@@ -10,7 +12,6 @@ const $tabs = document.getElementById('tabs');
 const $sheet = document.getElementById('sheet');
 const $toast = document.getElementById('toast');
 
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const short = (qn) => String(qn || '').split('.').pop();
 const enc = encodeURIComponent;
 
@@ -71,21 +72,10 @@ const I = { back: 'M15 6l-6 6 6 6', chev: 'M9 6l6 6-6 6', flag: 'M5 21V4h11l-2 4
 
 // ---------------------------------------------------------------- state and polling
 
-const state = { paired: null, project: '', flags: [], agent: { running: false }, tree: null, seen: null };
-const STATUS_LABEL = { 'needs-info': 'Needs you', 'in-progress': 'Agent working', open: 'Open', done: 'Done', wontfix: "Won't fix" };
-const toReview = (f) => f.status === 'done' && !f.reviewed;
-// The fix is committed (a `Flag:` trailer) but the agent never ran `done`, so the flag still says
-// it is being worked on. Ten minutes of grace: the agent commits a moment before it closes.
-const STUCK_MS = 10 * 60000;
-const notClosed = (f) => f.status === 'in-progress' && !!f.commit?.at && Date.now() - new Date(f.commit.at).getTime() > STUCK_MS;
-const attention = () => state.flags.filter((f) => f.status === 'needs-info' || toReview(f) || notClosed(f)).length;
-// "In progress" is only what the flag file says: a terminal session can claim a flag and stop.
-// With no run from the IDE on it and nothing written for 20 minutes, say it may be stalled.
-const STALL_MS = 20 * 60000;
-const agentOn = (f) => state.agent.running && (!state.agent.ids?.length || state.agent.ids.includes(f.id));
-const stalled = (f) => f.status === 'in-progress' && !notClosed(f) && !agentOn(f) && Date.now() - Date.parse(f.updated || f.created) > STALL_MS;
+const state = { paired: null, project: '', flags: [], tree: null, seen: null };
+// which state a flag is in is shared with the desktop: shared/flag-state.js
+const attention = () => waiting(state.flags);
 // unread agent messages: how many agent messages each flag had when you last opened it
-const agentCount = (f) => (f.thread || []).filter((m) => m.by === 'agent').length;
 const seenMsgs = (() => { try { return JSON.parse(localStorage.getItem('mxm.seenMsgs')) || {}; } catch { return {}; } })();
 const unread = (f) => seenMsgs && f.id in seenMsgs ? agentCount(f) > seenMsgs[f.id] : false;
 function markRead(f) {
@@ -112,7 +102,7 @@ const anchorHref = (a) => (a?.doc?.qn && a.doc.type !== 'project' ? `#/doc/${enc
 async function refresh() {
   if (!state.paired) return;
   try {
-    const flags = await api('/api/flags'); const agent = { running: false };
+    const flags = await api('/api/flags');
     // tell the user when the agent asks or finishes while they are looking elsewhere
     if (state.seen) {
       for (const f of flags) {
@@ -124,8 +114,8 @@ async function refresh() {
     // first visit on this phone: what is there now counts as read
     if (!localStorage.getItem('mxm.seenMsgs')) { for (const f of flags) seenMsgs[f.id] = agentCount(f); localStorage.setItem('mxm.seenMsgs', JSON.stringify(seenMsgs)); }
     else if (flags.some((f) => !(f.id in seenMsgs))) { for (const f of flags) if (!(f.id in seenMsgs)) seenMsgs[f.id] = 0; localStorage.setItem('mxm.seenMsgs', JSON.stringify(seenMsgs)); }
-    const changed = JSON.stringify(flags) !== JSON.stringify(state.flags) || agent.running !== state.agent.running || (agent.log || []).length !== (state.agent.log || []).length;
-    state.flags = flags; state.agent = agent;
+    const changed = JSON.stringify(flags) !== JSON.stringify(state.flags);
+    state.flags = flags;
     const n = attention();
     document.title = `${n ? `(${n}) ` : ''}Web IDE`;
     renderTabs();
@@ -233,7 +223,8 @@ function viewPair() {
 
 // ---------------------------------------------------------------- inbox
 
-const flagState = (f) => notClosed(f) ? ['needs-info', 'Not closed'] : toReview(f) ? ['review', 'To review'] : f.status === 'done' ? ['reviewed', 'Reviewed'] : stalled(f) ? ['stalled', 'Stalled?'] : [f.status, STATUS_LABEL[f.status]];
+// the phone has no chip colour of its own for "not closed": it wears the one for "needs you"
+const flagState = (f) => { const [key, label] = sharedState(f); return [key === 'notclosed' ? 'needs-info' : key, label]; };
 function flagCard(f) {
   const st = flagState(f);
   const lastAgent = [...(f.thread || [])].reverse().find((m) => m.by === 'agent');
@@ -359,7 +350,6 @@ async function viewFlag(id, my) {
   renderFlag(f);
 }
 // a flag the agent says it fixed (or left half done) with no commit naming it
-const wantsPending = (f) => !f.commit && (f.status === 'done' || stalled(f));
 
 function renderFlag(f) {
   const st = flagState(f);
@@ -369,7 +359,7 @@ function renderFlag(f) {
   const verdict = f.status === 'done' && !f.reviewed;
   const lastAgent = [...(f.thread || [])].reverse().find((m) => m.by === 'agent');
   const thread = (f.thread || []).map((m) => `<div class="msg ${m.by === 'agent' ? 'agent' : 'user'}"><div class="by">${m.by === 'agent' ? 'Agent' : 'You'} · ${esc(ago(m.at))}</div>${esc(m.text)}</div>`).join('');
-  const working = f.status === 'in-progress' || (state.agent.running && state.agent.ids?.includes(f.id));
+  const working = f.status === 'in-progress';
   const shot = f.context?.from === 'app' && (f.afterShot || f.status === 'done') ? screenCard(f)
     : f.screenshot ? `<a href="/api/flags/${f.id}/screenshot" target="_blank"><img src="/api/flags/${f.id}/screenshot" alt="What the tester saw" style="max-width:100%;max-height:60vh;border:1px solid var(--line);border-radius:10px;display:block"></a>` : '';
 
@@ -511,7 +501,7 @@ function renderReview(f) {
   if (f) {
     const last = [...(f.thread || [])].reverse().find((m) => m.by === 'agent');
     h += `<div class="card" style="flex-direction:column;gap:6px"><span class="small muted">Your flag · ${esc(f.kind)}</span><span class="ttl">${esc(f.note)}</span>${last ? `<span class="q">Agent: ${esc(last.text)}</span>` : ''}</div>`;
-    if (f.reviewed) h += `<div class="banner ok" style="margin:0 12px 8px;border-radius:10px;border:0">Reviewed ${esc(ago(f.reviewed))}.</div>`;
+    if (f.reviewed) h += `<div class="banner ok" style="margin:0 12px 8px;border-radius:10px;border:0">Approved ${esc(ago(f.reviewed))}.</div>`;
     if (f.context?.from === 'app') h += `<div class="sec">On screen</div><div style="padding:0 12px">${screenCard(f)}</div>`;
   } else {
     const flagCommit = on(() => {

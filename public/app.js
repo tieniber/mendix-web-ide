@@ -4,9 +4,10 @@ import { canon } from '../shared/canon.js';
 import { buildSteps, diffSteps, KINDS as STEP_KINDS, oneLine } from '../shared/steps.js';
 import { createEditor } from './editor.js';
 import { widgetOutline } from '../shared/text.js';
+import { esc } from '../shared/html.js';
+import { LIVE, toReview, isClosed, notClosed, stalled, attention, wantsPending, agentCount, flagState as stateOf } from '../shared/flag-state.js';
 
 const $ = (s, r = document) => r.querySelector(s);
-const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const pt = (s) => (typeof s === 'string' && s.includes(';') ? s.split(';').map(Number) : [0, 0]);
 const api = async (url, body) => {
   const r = await fetch(url, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {});
@@ -278,7 +279,7 @@ async function showView(d, v) {
     } else if (v === 'preview') {
       const u = await getUnit(d);
       const current = () => u.doc;
-      if (!d.objects) d.objects = renderPage(current(), () => {}, { editable: false }).objects;
+      if (!d.objects) d.objects = renderPage(current(), () => {}).objects;
       d.preview = mountPreview(host, { getDoc: current, kind: n.type, api, onSelect: (id, ev) => { if ((ev?.metaKey || ev?.ctrlKey) && id) { const o = d.objects?.get(id); const t = o && targetsOf(d, o)[0]; if (t) return openAt(t.node, t.via.split('.').length === 3 ? t.via : null); } select(d, id); } });
       d.preview.select(d.sel || null);
       if (d.key === active) linksInProps(d);
@@ -463,7 +464,7 @@ function renderPageView(d) {
   if (d.preview && d.view === 'preview') d.preview.reload(); else if (d.preview) d.loaded.preview = false;
   const st = d.pview.querySelector('.structure');
   const scroll = st ? st.scrollTop : 0;
-  const box = renderPage(doc, (o) => select(d, o ? o.$ID : null), { editable: false });
+  const box = renderPage(doc, (o) => select(d, o ? o.$ID : null));
   d.objects = box.objects;
   d.pview.replaceChildren(box);
   box.scrollTop = scroll;
@@ -642,27 +643,12 @@ let flags = [];
 let flagSig = '';
 let flagFilter = 'open';
 const openFlag = new Set();
-const LIVE = new Set(['open', 'in-progress', 'needs-info']);
-const STATUS_LABEL = { open: 'Open', 'in-progress': 'Agent working', 'needs-info': 'Needs you', done: 'Done', wontfix: "Won't fix" };
-// The review model, shared with the phone: a done flag waits in To review until you say Looks good
-// (the server stamps f.reviewed) or Not quite (it reopens with your note). Closed = approved or won't fix.
-const toReview = (f) => f.status === 'done' && !f.reviewed;
-const isClosed = (f) => (f.status === 'done' && !!f.reviewed) || f.status === 'wontfix';
-// committed (a Flag: trailer) more than 10 minutes ago, but the agent never closed it
-const notClosed = (f) => f.status === 'in-progress' && !!f.commit?.at && Date.now() - Date.parse(f.commit.at) > 10 * 60000;
-const attention = (list) => list.filter((f) => f.status === 'needs-info' || toReview(f) || notClosed(f)).length;
-const stateOf = (f) => notClosed(f) ? ['notclosed', 'Not closed'] : toReview(f) ? ['review', 'To review'] : f.status === 'done' ? ['reviewed', 'Approved'] : stalled(f) ? ['stalled', 'Stalled'] : [f.status, STATUS_LABEL[f.status]];
+// which state a flag is in (To review, Not closed, Stalled…) is shared with the phone: shared/flag-state.js
 const DM_TYPES = new Set(['domainmodel', 'entity', 'association']);
 let projectName = '', appName = 'the app';
 const projectAnchor = () => ({ type: 'project', qn: projectName.replace(/\.mpr$/, ''), module: '' });
 
-// "In progress" is only what the flag file says: a terminal session can claim a flag and stop.
-// With no IDE run on it and nothing written for 20 minutes, it may be stalled (as on the phone).
-const STALL_MS = 20 * 60000;
-const agentOnFlag = (f) => agent.running && (!agent.ids?.length || agent.ids.includes(f.id));
-const stalled = (f) => f.status === 'in-progress' && !notClosed(f) && !agentOnFlag(f) && Date.now() - Date.parse(f.updated || f.created) > STALL_MS;
 // unread agent messages: how many each flag had when you last opened it here
-const agentCount = (f) => (f.thread || []).filter((m) => m.by === 'agent').length;
 const seenMsgs = (() => { try { return JSON.parse(localStorage.getItem('mxide.seenMsgs')) || null; } catch { return null; } })() || {};
 const unread = (f) => f.id in seenMsgs && agentCount(f) > seenMsgs[f.id];
 function seedSeen(list) {
@@ -1055,7 +1041,7 @@ function drawReadOnly(kind, doc) {
   const host = document.createElement('div');
   host.className = 'canvas cmp-canvas';
   if (kind === 'page' || kind === 'snippet') {
-    const box = renderPage(doc, () => {}, { editable: false });
+    const box = renderPage(doc, () => {});
     host.appendChild(box);
     return { host, objects: box.objects };
   }
@@ -1175,7 +1161,6 @@ function mountScreen(host, f, rerender) {
 
 // A done flag with no commit naming it (or one stalled in progress): its change, if any, is in
 // the working tree, as on the phone.
-const wantsPending = (f) => !f.commit && (f.status === 'done' || stalled(f));
 
 async function looksGood(f) {
   try { await api(`/api/flags/${f.id}`, { reviewed: true }); } catch (e) { return alert(e.message); }
@@ -2194,9 +2179,6 @@ async function openPhoneDialog() {
 
 // ------------------------------------------------------------ notifications
 
-// flags are worked by an agent outside the IDE (a Claude Code session running /work-flags)
-
-let agent = { running: false };
 
 
 
