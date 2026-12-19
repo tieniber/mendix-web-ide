@@ -14,7 +14,7 @@ const SHARED = path.join(PUBLIC, '..', 'shared');
 const uiStamp = () => {
   const pub = PUBLIC;
   try {
-    const files = [pub, path.join(pub, 'm'), SHARED].flatMap((dir) => fs.readdirSync(dir).filter((n) => /\.(js|css|html)$/.test(n)).map((n) => path.join(dir, n)));
+    const files = [pub, path.join(pub, 'app'), path.join(pub, 'm'), SHARED].flatMap((dir) => fs.readdirSync(dir).filter((n) => /\.(js|css|html)$/.test(n)).map((n) => path.join(dir, n)));
     return String(Math.max(...files.map((f) => fs.statSync(f).mtimeMs)) | 0);
   } catch { return ''; }
 };

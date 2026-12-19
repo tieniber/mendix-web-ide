@@ -1,0 +1,342 @@
+// Changes by day: every document and file changed on a day or in a commit, to review.
+import { mountCompare } from '../preview.js';
+import { buildSteps, diffSteps } from '../../shared/steps.js';
+import { esc } from '../../shared/html.js';
+import { toReview, flagState as stateOf } from '../../shared/flag-state.js';
+import { $, api } from './core.js';
+import { FLOWS, nodeByQn } from './explorer.js';
+import { stepRowHtml } from './documents.js';
+import { flags, DM_TYPES, flagDialogCore, anchorLabel, ago, findNode } from './flags.js';
+import { diffTable, POSITIONAL, PV_KINDS, renderCompare, hasScreen, mountScreen, looksGood, notQuite } from './compare.js';
+import { openAt } from './links.js';
+import { openAppDialog, openPhoneDialog } from './running.js';
+
+// ------------------------------------------------------------ day diff
+//
+// Everything that changed on a given day: the commits made that day and, for today, what is
+// staged (or staged and unstaged). Before = the last commit before the day began.
+
+const DIFF_KINDS = new Set(['microflow', 'nanoflow', 'page', 'snippet', 'domainmodel']);
+const STATUS = { A: 'added', M: 'changed', D: 'deleted' };
+
+// scalar leaves of an object, by path; arrays of objects are keyed by Name (or id), so a list
+// that grew does not shift every later path; nested drawn objects are left to their own rows
+function flatten(o, drawn, prefix = '', out = new Map(), root = o) {
+  if (o === null || typeof o !== 'object') { out.set(prefix, o); return out; }
+  if (o !== root && o.$ID && drawn?.has(o.$ID)) return out;
+  if (Array.isArray(o)) {
+    o.forEach((x, i) => flatten(x, drawn, `${prefix}[${x && typeof x === 'object' ? x.Name || x.Caption?.Items?.[0]?.Text || String(x.$Type || '').split('$').pop() + '#' + String(x.$ID || i).slice(0, 4) : i}]`, out, root));
+    return out;
+  }
+  for (const [k, v] of Object.entries(o)) {
+    if (k === '$ID' || POSITIONAL.has(k)) continue;
+    flatten(v, drawn, prefix ? `${prefix}.${k}` : k, out, root);
+  }
+  return out;
+}
+
+const objLabel = (o) => {
+  if (!o) return '';
+  const t = o.Action?.$Type ? String(o.Action.$Type).split('$').pop() : String(o.$Type || '').split('$').pop();
+  const v = o.Action?.ResultVariableName || o.Action?.VariableName || o.Action?.OutputVariableName || o.Action?.ChangeVariableName || o.Action?.CommitVariableName || '';
+  const cap = o.Caption?.Items?.[0]?.Text || (typeof o.Caption === 'string' ? o.Caption : '');
+  return `${t}${o.Name ? ' ' + o.Name : v ? ' $' + v : cap ? ' “' + cap + '”' : ''}`;
+};
+
+function propRows(before, after, drawn) {
+  const a = flatten(before, drawn), b = flatten(after, drawn);
+  const rows = [];
+  for (const k of new Set([...a.keys(), ...b.keys()])) {
+    if (k === '$Type' || k.endsWith('.$Type') || k.endsWith(']$Type')) continue;
+    const x = a.get(k), y = b.get(k);
+    if (JSON.stringify(x) !== JSON.stringify(y)) rows.push({ path: k, before: x, after: y });
+  }
+  return rows;
+}
+
+const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+let idLabel = () => null; // set per document: object id → readable label
+const fmtVal = (v) => (v === undefined ? '<span class="muted">—</span>' : typeof v === 'string' && GUID.test(v) && idLabel(v) ? `<span title="${esc(v)}">→ ${esc(idLabel(v))}</span>` : esc(typeof v === 'string' ? v : JSON.stringify(v)));
+
+function propTable(groups) {
+  if (!groups.length) return '<div class="ok muted">No property changes (only positions moved, or nothing stored changed).</div>';
+  return groups.map((g, gi) => `<div class="pg-h" ${g.id ? `data-id="${esc(g.id)}"` : ''}>${esc(g.label)} <span class="muted">${g.what}</span>${g.id ? ` <button class="gflag" data-g="${gi}" title="Flag this change for the agent">⚑</button>` : ''}</div>
+    <table class="difft props-d"><tr><th>Property</th><th>Before</th><th>After</th></tr>${g.rows.slice(0, 200).map((r) => `<tr class="${r.before === undefined ? 'add' : r.after === undefined ? 'del' : 'chg'}"><td>${esc(r.path)}</td><td>${fmtVal(r.before)}</td><td>${fmtVal(r.after)}</td></tr>`).join('')}</table>${g.rows.length > 200 ? `<p class="muted">+${g.rows.length - 200} more</p>` : ''}`).join('');
+}
+
+// review marks: per file and exact content (git blob id), so a document the agent changes again
+// shows up unreviewed again
+const reviewed = JSON.parse(localStorage.getItem('mxide.reviewed') || '{}');
+const revKey = (x) => `${x.path}@${x.blob || ''}`;
+const isReviewed = (x) => !!reviewed[revKey(x)];
+function setReviewed(x, on) {
+  if (on) reviewed[revKey(x)] = new Date().toISOString(); else delete reviewed[revKey(x)];
+  localStorage.setItem('mxide.reviewed', JSON.stringify(reviewed));
+}
+
+const localDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+// Also reviews one range that is not a day: a commit ({ commit }), or the working tree against
+// HEAD ({ pending }), optionally for a flag ({ flag }): its note, fix and verdict sit on top.
+async function openDayDiff(opts = {}) {
+  if (opts instanceof Event) opts = {};
+  const range = !!(opts.commit || opts.pending), fl = opts.flag || null;
+  const dlg = document.createElement('dialog');
+  dlg.className = 'cmpdlg daydlg';
+  const today = localDay(new Date());
+  dlg.innerHTML = `<div class="cmp-head"><h3>${range ? (opts.commit ? `Commit <code>${esc(opts.commit.slice(0, 7))}</code>` : 'Not committed yet') : 'Changes by day'}</h3>
+      <span class="day-ctl"${range ? ' hidden' : ''}><label>Day <input type="date" name="day" value="${today}" max="${today}"></label>
+      <button data-a="prev" title="Previous day">‹</button><button data-a="next" title="Next day">›</button>
+      <label>Include <select name="mode"><option value="worktree">commits + staged + unstaged</option><option value="staged">commits + staged</option><option value="commits">commits only</option></select></label></span>
+      <button data-a="close">Close</button></div>
+    ${fl ? `<div class="rv-flag"></div>` : ''}
+    <div class="cmp-sub day-sub muted"></div>
+    <div class="day-main"><div class="day-list"></div><div class="day-view"><div class="empty">Pick a document on the left.</div></div></div>`;
+  document.body.appendChild(dlg);
+  const close = () => { dlg.close(); dlg.remove(); };
+  dlg.querySelector('[data-a=close]').addEventListener('click', close);
+  dlg.addEventListener('cancel', close);
+  const dayIn = dlg.querySelector('[name=day]'), modeIn = dlg.querySelector('[name=mode]');
+  modeIn.value = localStorage.getItem('mxide.dayMode') || 'worktree';
+  const shift = (n) => { const d = new Date(dayIn.value + 'T12:00'); d.setDate(d.getDate() + n); const v = localDay(d); if (v <= today) { dayIn.value = v; load(); } };
+  dlg.querySelector('[data-a=prev]').addEventListener('click', () => shift(-1));
+  dlg.querySelector('[data-a=next]').addEventListener('click', () => shift(1));
+  dayIn.addEventListener('change', load);
+  modeIn.addEventListener('change', () => { localStorage.setItem('mxide.dayMode', modeIn.value); load(); });
+  dlg.showModal();
+  let data = null, seq = 0;
+
+  function drawFlag() {
+    const box = dlg.querySelector('.rv-flag');
+    if (!box) return;
+    const f = flags.find((x) => x.id === fl.id) || fl;
+    box.innerHTML = `<div class="rvf-h"><span class="chip">${esc(stateOf(f)[1])}</span> <b>${esc(anchorLabel(f.anchor))}</b> <span class="muted">${esc(f.kind)} · ${esc(f.id)}</span></div>
+      <div class="rvf-note">${esc(f.note)}</div>
+      ${f.resolution?.summary ? `<div class="rvf-fix"><b>The fix</b> ${esc(f.resolution.summary)}</div>` : ''}
+      ${opts.pending ? '<div class="rvf-warn">No commit names this flag, so this is everything changed or added in the working tree against the last commit: other work in progress shows too.</div>' : ''}
+      <div class="rvf-acts">${toReview(f) ? '<button data-a="good" class="ok">✓ Looks good</button><button data-a="nq">Not quite…</button>' : f.reviewed ? `<span class="muted">You approved this ${ago(f.reviewed)}.</span>` : `<span class="muted">${esc(stateOf(f)[1])}</span>`}</div>`;
+    box.querySelector('[data-a=good]')?.addEventListener('click', async () => { await looksGood(f); drawFlag(); });
+    box.querySelector('[data-a=nq]')?.addEventListener('click', async () => { if (await notQuite(f)) close(); });
+  }
+
+  async function loadRange() {
+    const list = dlg.querySelector('.day-list'), sub = dlg.querySelector('.day-sub');
+    list.innerHTML = '<div class="empty spin">Loading</div>';
+    try {
+      const r = await api(opts.commit ? `/api/m/commit?hash=${encodeURIComponent(opts.commit)}` : '/api/m/pending');
+      data = { ...r, base: r.parent?.slice(0, 12) || null, before: r.parent || null, after: r.hash, commits: opts.commit ? [{ hash: r.short, at: r.at, subject: r.subject }] : [] };
+    } catch (e) { list.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+    for (const d of data.docs) d.commits ||= [];
+    for (const f of data.files) f.commits ||= [];
+    // the flag's own files and machine bookkeeping are not part of the change (as in Changes by day)
+    data.files = data.files.filter((f) => !/^(\.claude\/loop\/|\.claude\/\.doctor|architecture\/progress-report|docs\/flags\/|tests\/e2e\/artifacts\/)/.test(f.path));
+    sub.innerHTML = opts.commit ? `${esc(data.subject)} <span class="muted">· ${esc(new Date(data.at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }))} · before: its parent <code>${esc(data.base || 'none')}</code></span>${data.flags?.length ? ` <span class="muted">· resolves ${data.flags.map(esc).join(', ')}</span>` : ''}`
+      : `Before: the last commit <code>${esc(data.base || '?')}</code>. After: the working tree (staged, unstaged and new files).`;
+    drawList();
+  }
+
+  async function load() {
+    if (range) return loadRange();
+    const my = ++seq;
+    const isToday = dayIn.value === today;
+    modeIn.disabled = !isToday;
+    const from = new Date(dayIn.value + 'T00:00'), to = new Date(from); to.setDate(to.getDate() + 1);
+    const list = dlg.querySelector('.day-list'), view = dlg.querySelector('.day-view'), sub = dlg.querySelector('.day-sub');
+    list.innerHTML = '<div class="empty spin">Loading</div>';
+    view.innerHTML = '<div class="empty">Pick a document on the left.</div>';
+    try {
+      data = await api(`/api/daydiff?from=${encodeURIComponent(from.toISOString())}${isToday ? '' : `&to=${encodeURIComponent(to.toISOString())}`}&mode=${modeIn.value}`);
+    } catch (e) { list.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+    if (my !== seq) return;
+    const afterText = data.after === 'INDEX' ? 'staged (the index)' : data.after === 'WORKTREE' ? 'the working tree (staged and unstaged)' : isToday ? 'the last commit' : 'the end of the day';
+    sub.innerHTML = `Before: ${data.base ? `<code>${esc(data.base)}</code>, the last commit before ${esc(dayIn.value)}` : 'nothing (no earlier commit)'}. After: ${afterText}.
+      <details><summary>${data.commits.length} commit${data.commits.length === 1 ? '' : 's'} that day</summary>${data.commits.map((c) => `<div><a href="#" data-commit="${esc(c.hash)}" title="Review this commit on its own"><code>${esc(c.hash)}</code></a> ${esc(new Date(c.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))} ${esc(c.subject)}</div>`).join('')}</details>`;
+    sub.querySelectorAll('[data-commit]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); openDayDiff({ commit: a.dataset.commit }); }));
+    drawList();
+  }
+
+  function drawList() {
+    const list = dlg.querySelector('.day-list');
+    const byMod = new Map();
+    for (const d of data.docs) (byMod.get(d.module) || byMod.set(d.module, []).get(d.module)).push(d);
+    const screenRow = fl && hasScreen(fl) ? '<div class="dl-m">The flag</div><div class="dl-i dl-screen" data-s="1"><span class="st st-S">▣</span>On screen <span class="muted">before / after</span></div>' : '';
+    list.innerHTML = `<div class="dl-count"></div>` + screenRow + (data.docs.length ? [...byMod].map(([m, ds]) => `<div class="dl-m">${esc(m)}</div>${ds.map((d) => `<div class="dl-i${isReviewed(d) ? ' rv' : ''}" data-i="${data.docs.indexOf(d)}" title="${esc(d.path)}"><span class="st st-${d.status}">${d.status}</span>${esc(d.kind === 'domainmodel' ? 'Domain model' : d.qn.split('.').pop())} <span class="muted">${esc(d.kind)}${d.commits.length ? ` · ${d.commits.length}c` : ''}</span></div>`).join('')}`).join('') : '<div class="ok muted">No model documents changed.</div>')
+      + (data.files.length ? `<div class="dl-m">Other files</div>${data.files.map((f, i) => `<div class="dl-i${isReviewed(f) ? ' rv' : ''}" data-f="${i}" title="${esc(f.path)}"><span class="st st-${f.status}">${f.status}</span>${esc(f.path.split('/').pop())} <span class="muted">${esc(f.path.split('/').slice(0, -1).join('/'))}</span></div>`).join('')}` : '');
+    list.querySelectorAll('.dl-i').forEach((el) => el.addEventListener('click', () => pick(el)));
+    countReviewed();
+    // a flag's review opens on the flagged document
+    if (fl) {
+      const a = fl.anchor.doc;
+      const i = data.docs.findIndex((d) => DM_TYPES.has(a.type) ? d.kind === 'domainmodel' && d.module === a.module : d.qn === a.qn);
+      const el = list.querySelector('.dl-screen') || list.querySelector(i >= 0 ? `.dl-i[data-i="${i}"]` : '.dl-i');
+      if (el) pick(el);
+    }
+  }
+
+  const itemOf = (el) => (el.dataset.s ? null : el.dataset.i ? data.docs[+el.dataset.i] : data.files[+el.dataset.f]);
+  function showScreen() {
+    const view = dlg.querySelector('.day-view');
+    const draw = (f) => {
+      if (!dlg.querySelector('.dl-screen.on')) return;
+      view.innerHTML = `<div class="dv-head"><b>On screen</b> <span class="muted">the app where the flag was raised, before and after the fix</span></div><div class="cmp-body on shot-host"></div>`;
+      mountScreen(view.querySelector('.shot-host'), f, draw);
+    };
+    draw(flags.find((x) => x.id === fl.id) || fl);
+  }
+  function pick(el) {
+    const list = dlg.querySelector('.day-list');
+    list.querySelectorAll('.dl-i.on').forEach((x) => x.classList.remove('on'));
+    el.classList.add('on');
+    el.scrollIntoView({ block: 'nearest' });
+    if (el.dataset.s) showScreen(); else if (el.dataset.i) showDoc(data.docs[+el.dataset.i]); else showFile(data.files[+el.dataset.f]);
+  }
+  function countReviewed() {
+    const all = [...data.docs, ...data.files];
+    const n = all.filter(isReviewed).length;
+    const c = dlg.querySelector('.dl-count');
+    if (c) c.innerHTML = all.length ? `Seen <b>${n}</b> of ${all.length} <span class="muted">· R marks seen, N next</span>` : '';
+  }
+  function toggleReviewed(x, next = true) {
+    const on = !isReviewed(x);
+    setReviewed(x, on);
+    const el = [...dlg.querySelectorAll('.dl-i')].find((e) => itemOf(e) === x);
+    el?.classList.toggle('rv', on);
+    countReviewed();
+    const b = dlg.querySelector('.dv-head [data-a=rv]');
+    if (b) b.textContent = on ? '✓ Seen' : 'Mark seen';
+    if (on && next) nextUnreviewed();
+  }
+  function nextUnreviewed() {
+    const items = [...dlg.querySelectorAll('.dl-i:not(.dl-screen)')];
+    const cur = items.findIndex((e) => e.classList.contains('on'));
+    const nxt = [...items.slice(cur + 1), ...items.slice(0, cur + 1)].find((e) => !e.classList.contains('rv'));
+    if (nxt) pick(nxt);
+  }
+  dlg.addEventListener('keydown', (e) => {
+    if (e.target.closest('input, select, textarea') || e.metaKey || e.ctrlKey || e.altKey) return;
+    const cur = dlg.querySelector('.dl-i.on');
+    if (e.key.toLowerCase() === 'r' && cur && itemOf(cur)) { e.preventDefault(); toggleReviewed(itemOf(cur)); }
+    if (e.key.toLowerCase() === 'n') { e.preventDefault(); nextUnreviewed(); }
+  });
+
+  // the same shape the phone sends for a flag raised from a review
+  const ctx = () => ({ from: 'review', ...(range ? {} : { day: dayIn.value }), ...(fl ? { flag: fl.id } : {}), before: data.base, after: /^[0-9a-f]+$/.test(data.after) ? data.after.slice(0, 12) : data.after });
+  const rangeName = () => (range ? (opts.commit ? `commit ${opts.commit.slice(0, 7)}` : 'the uncommitted changes') : dayIn.value);
+
+  function flagFromDiff(d, o, what, rows, label = null) {
+    const kind = d.kind === 'domainmodel' ? 'domainmodel' : d.kind;
+    const doc = { type: kind, qn: d.kind === 'domainmodel' ? d.module : d.qn, module: d.module };
+    let element = null;
+    if (o) {
+      const t = String(o.$Type || '');
+      if (t === 'DomainModels$EntityImpl') element = { kind: 'entity', name: o.Name, id: o.$ID };
+      else if (/Association$/.test(t)) element = { kind: 'association', name: o.Name, id: o.$ID };
+      else if (d.kind === 'page' || d.kind === 'snippet') element = { kind: 'widget', name: o.Name || undefined, id: o.Name ? undefined : o.$ID, label: objLabel(o) };
+      else element = { kind: 'activity', id: o.$ID, label: objLabel(o) };
+    }
+    const snap = rows?.length ? rows.map((r) => `${r.path}: ${JSON.stringify(r.before)} → ${JSON.stringify(r.after)}`).join('\n') : '';
+    flagDialogCore({
+      doc, sel: element ? { element } : null, context: { ...ctx(), commits: d.commits }, snapshot: snap,
+      where: `${element ? `${label || objLabel(o)} (${what}) in ` : ''}${doc.qn} · review of ${rangeName()}`,
+      prefill: { note: `Reviewing ${rangeName()}: ${element ? (label || objLabel(o)) + ' was ' + what : d.qn + ' was ' + (STATUS[d.status] || 'changed')}.\n\n`, kind: 'change' },
+    });
+  }
+
+  async function showDoc(d) {
+    const view = dlg.querySelector('.day-view');
+    view.innerHTML = '<div class="empty spin">Loading</div>';
+    const get = (side) => (side ? api(`/api/unitat?path=${encodeURIComponent(d.path)}&side=${side}`).then((r) => r.doc).catch(() => null) : Promise.resolve(null));
+    const [b, a] = await Promise.all([d.status === 'A' ? null : get(data.before), d.status === 'D' ? null : get(data.after)]);
+    const node = nodeByQn.get(d.qn) || (d.kind === 'domainmodel' ? findNode('domainmodel', d.module) : null);
+    const diagram = DIFF_KINDS.has(d.kind) && (a || b);
+    const describable = true;
+    view.innerHTML = `<div class="dv-head"><b>${esc(d.qn)}</b> <span class="muted">${esc(d.kind)} · ${STATUS[d.status] || d.status}${d.commits.length ? ` · commits ${d.commits.map(esc).join(', ')}` : ''}</span>
+        <span class="seg">${diagram && PV_KINDS.has(d.kind) ? '<button data-v="preview">Preview</button>' : ''}${diagram ? '<button data-v="diagram">Diagram</button>' : ''}${FLOWS.has(d.kind) ? '<button data-v="steps" title="The flow as a list, with the steps added, removed or changed marked">Steps</button>' : ''}<button data-v="props">Properties</button>${describable ? '<button data-v="mdl">Text</button>' : ''}</span>${node && d.status !== 'D' ? '<button data-a="open">Open</button>' : ''}</div>
+      <div class="dv-acts"><button data-a="rv">${isReviewed(d) ? '✓ Seen' : 'Mark seen'}</button><button data-a="flag">⚑ Flag</button></div>
+      <div class="cmp-body" data-v="diagram"></div><div class="cmp-body cmp-pv" data-v="preview"></div><div class="cmp-body" data-v="steps"></div><div class="cmp-body" data-v="props"></div><div class="cmp-body" data-v="mdl"><div class="empty">Loading</div></div>`;
+    view.querySelector('[data-a=rv]').addEventListener('click', () => toggleReviewed(d));
+    view.querySelector('[data-a=flag]').addEventListener('click', () => flagFromDiff(d, null));
+    if (describable) {
+      const mdlHost = view.querySelector('.cmp-body[data-v=mdl]');
+      const side = (s2) => (s2 ? api(`/api/describeat?side=${s2}&kind=${encodeURIComponent(d.kind)}&qn=${encodeURIComponent(d.qn)}&path=${encodeURIComponent(d.path)}`).then((r) => (r.ok ? r.text : '')).catch(() => '') : Promise.resolve(''));
+      Promise.all([d.status === 'A' ? '' : side(data.before), d.status === 'D' ? '' : side(data.after)])
+        .then(([x, y]) => { mdlHost.innerHTML = diffTable(x, y).replace('When flagged', 'Before').replace('<th>Now</th>', '<th>After</th>'); });
+    }
+    const showV = (v) => { view.querySelectorAll('.seg button').forEach((x) => x.classList.toggle('on', x.dataset.v === v)); view.querySelectorAll('.cmp-body').forEach((x) => x.classList.toggle('on', x.dataset.v === v)); };
+    view.querySelector('.seg').addEventListener('click', (e) => e.target.dataset.v && showV(e.target.dataset.v));
+    view.querySelector('[data-a=open]')?.addEventListener('click', () => { close(); openAt(node); });
+    let groups;
+    if (diagram) {
+      if (PV_KINDS.has(d.kind)) mountCompare(view.querySelector('.cmp-body[data-v=preview]'), { before: b, after: a, kind: d.kind, api, revBefore: data.before, revAfter: data.after });
+      const res = renderCompare(view.querySelector('.cmp-body[data-v=diagram]'), d.kind, b, a);
+      groups = [];
+      const objOf = (id) => res.A?.objects.get(id) || res.B?.objects.get(id);
+      const base = (id) => { const o = objOf(id); return o && !/Flow$/.test(o.$Type) ? objLabel(o) : null; };
+      idLabel = base;
+      const label = (id) => { const o = objOf(id); return /Flow$/.test(o?.$Type || '') ? `${String(o.$Type).split('$').pop()} ${base(o.OriginPointer) || '?'} → ${base(o.DestinationPointer) || '?'}` : objLabel(o); };
+      for (const id of res.changed) groups.push({ id, obj: objOf(id), label: label(id), what: 'changed', rows: propRows(res.B.objects.get(id), res.A.objects.get(id), res.drawn) });
+      for (const id of res.added) groups.push({ id, obj: objOf(id), label: label(id), what: 'added', rows: propRows({}, res.A.objects.get(id), res.drawn) });
+      for (const id of res.removed) groups.push({ id, obj: objOf(id), label: label(id), what: 'removed', rows: propRows(res.B.objects.get(id), {}, res.drawn) });
+      // document-level properties (name, documentation, parameters, return type, security…)
+      const docRows = a && b ? propRows(b, a, new Set([...res.drawn, ...[...(res.A?.objects.keys() || [])]])).filter((r) => !/^(ObjectCollection|Widgets|Entities|Associations|CrossAssociations|Flows|LayoutCall)\b/.test(r.path)) : [];
+      if (docRows.length) groups.unshift({ id: null, label: 'Document', what: 'properties', rows: docRows });
+      const host = view.querySelector('.cmp-body[data-v=diagram]');
+      host.querySelectorAll('.cmp-new, .cmp-chg, .cmp-del').forEach((el) => el.addEventListener('click', () => {
+        showV('props');
+        view.querySelector(`.pg-h[data-id="${CSS.escape(el.dataset.id)}"]`)?.scrollIntoView({ block: 'start' });
+      }));
+    } else {
+      groups = [{ id: null, label: d.qn, what: STATUS[d.status] || '', rows: propRows(b || {}, a || {}, null) }];
+    }
+    if (FLOWS.has(d.kind)) {
+      // the phone's Steps comparison: the new flow, with removed steps put back where they were
+      const ds = diffSteps(buildSteps(b), buildSteps(a));
+      const k = (o) => ds.filter((x) => x.op === o).length;
+      const sum = [k('+') && `<span class="plus">+${k('+')} added</span>`, k('-') && `<span class="minus">−${k('-')} removed</span>`, k('~') && `<span class="tilde">~${k('~')} changed</span>`].filter(Boolean).join(' · ');
+      const host = view.querySelector('.cmp-body[data-v=steps]');
+      host.innerHTML = `<div class="steps-view"><div class="st-doc">${sum || 'No step differs: only positions or layout changed.'} <span class="muted">· click a step to see it on the diagram</span></div>${ds.map((x) => stepRowHtml(x)).join('')}</div>`;
+      host.addEventListener('click', (e) => {
+        const r = e.target.closest('.st-row');
+        if (!r) return;
+        showV('diagram');
+        const el = view.querySelector(`.cmp-body[data-v=diagram] .cmp-pane:${r.classList.contains('op-del') ? 'first' : 'last'}-child [data-id="${CSS.escape(r.dataset.id)}"]`)
+          || view.querySelector(`.cmp-body[data-v=diagram] [data-id="${CSS.escape(r.dataset.id)}"]`);
+        el?.scrollIntoView({ block: 'center', inline: 'center' });
+      });
+    }
+    const shown = groups.filter((g) => g.rows.length || g.what !== 'changed');
+    view.querySelector('.cmp-body[data-v=props]').innerHTML = propTable(shown);
+    view.querySelectorAll('.gflag').forEach((b) => b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const g = shown[+b.dataset.g];
+      flagFromDiff(d, g.obj, g.what, g.rows, g.label);
+    }));
+    view.querySelectorAll('.pg-h[data-id]').forEach((h) => h.addEventListener('click', () => {
+      showV('diagram');
+      view.querySelector(`.cmp-body[data-v=diagram] [data-id="${CSS.escape(h.dataset.id)}"]`)?.scrollIntoView({ block: 'center', inline: 'center' });
+    }));
+    showV(diagram ? (PV_KINDS.has(d.kind) ? 'preview' : 'diagram') : 'props');
+    // drawn while hidden, so scroll to the first change now that it is laid out
+    const host = view.querySelector('.cmp-body[data-v=diagram]');
+    (host.querySelector('.cmp-pane:last-child .cmp-new, .cmp-pane:last-child .cmp-chg') || host.querySelector('.cmp-del'))?.scrollIntoView({ block: 'center', inline: 'center' });
+  }
+
+  async function showFile(f) {
+    const view = dlg.querySelector('.day-view');
+    view.innerHTML = '<div class="empty spin">Loading</div>';
+    const get = (side) => (side ? api(`/api/fileat?path=${encodeURIComponent(f.path)}&side=${side}`) : Promise.resolve({ text: '' }));
+    const [b, a] = await Promise.all([f.status === 'A' ? { text: '' } : get(data.before), f.status === 'D' ? { text: '' } : get(data.after)]);
+    view.innerHTML = `<div class="dv-head"><b>${esc(f.path)}</b> <span class="muted">${STATUS[f.status] || f.status}${f.commits.length ? ` · commits ${f.commits.map(esc).join(', ')}` : ''}</span><span class="dv-acts" style="margin-left:auto"><button data-a="rv">${isReviewed(f) ? '✓ Seen' : 'Mark seen'}</button></span></div>
+      <div class="cmp-body on" style="display:block;overflow:auto">${a.binary || b.binary ? '<div class="empty">Binary file.</div>' : diffTable(b.text ?? '', a.text ?? '').replace('When flagged', 'Before').replace('<th>Now</th>', '<th>After</th>')}</div>`;
+    view.querySelector('[data-a=rv]').addEventListener('click', () => toggleReviewed(f));
+  }
+
+  if (fl) drawFlag();
+  load();
+}
+
+$('#btnDay').addEventListener('click', () => openDayDiff());
+$('#btnApp').addEventListener('click', openAppDialog);
+$('#btnPhone').addEventListener('click', openPhoneDialog);
+
+export { openDayDiff };
