@@ -1,0 +1,121 @@
+name: MxReview
+description: Visual review of Mendix model changes (microflows, domain models, pages, settings) in a pull request, as one HTML file.
+branding: { icon: eye, color: blue }
+inputs:
+  base:
+    description: 'Base revision. Default: the pull request''s base commit.'
+    default: ${{ github.event.pull_request.base.sha }}
+  head:
+    description: 'Head revision. Default: the pull request''s head commit.'
+    default: ${{ github.event.pull_request.head.sha }}
+  mpr:
+    description: 'Path of the .mpr in the repository, when there is more than one.'
+    default: ''
+  mxcli-version:
+    description: 'mxcli release tag to download for the MDL view (e.g. v0.35.0). Empty means no MDL view.'
+    default: ''
+  theme:
+    description: 'Compile the app''s theme SCSS for page previews (true/false).'
+    default: 'true'
+  comment:
+    description: 'Post or update a summary comment on the pull request (true/false).'
+    default: 'true'
+  max-size-mb:
+    description: 'Most data the review page carries, in MB before compression. Past it, the least important documents are listed without contents (domain model, pages and flows come first).'
+    default: '50'
+  token:
+    description: 'Token to fetch the two commits with (contents: read). The workflow''s own token by default.'
+    default: ${{ github.token }}
+  retention-days:
+    description: 'Days to keep the review artifact.'
+    default: '14'
+outputs:
+  artifact-url:
+    description: 'Download URL of the review artifact.'
+    value: ${{ steps.upload.outputs.artifact-url }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v5
+      with: { node-version: '22' }
+    - name: Install MxReview
+      shell: bash
+      run: cd "$GITHUB_ACTION_PATH" && npm ci --omit=dev --no-audit --no-fund --loglevel=error
+    - name: Download mxcli
+      if: inputs.mxcli-version != ''
+      shell: bash
+      run: |
+        url="https://github.com/mendixlabs/mxcli/releases/download/${{ inputs.mxcli-version }}/mxcli-linux-amd64"
+        if curl -fsSL -o "$RUNNER_TEMP/mxcli" "$url"; then chmod +x "$RUNNER_TEMP/mxcli"; echo "MXREVIEW_MXCLI=$RUNNER_TEMP/mxcli" >> "$GITHUB_ENV";
+        else echo "::warning::Could not download mxcli from $url; the review has no MDL view."; fi
+    - name: Fetch the two commits
+      # A full checkout (fetch-depth: 0) is used as it is. Otherwise only the merge base and the head
+      # are fetched, without history, and of their files only those MxReview reads: src/ci/fetch.sh.
+      shell: bash
+      env:
+        BASE: ${{ inputs.base }}
+        HEAD: ${{ inputs.head }}
+        TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+        [ -n "$BASE" ] && [ -n "$HEAD" ] || { echo "::error::No base/head: run on pull_request, or set the base and head inputs."; exit 1; }
+        ws="$GITHUB_WORKSPACE"
+        if git -C "$ws" rev-parse -q --verify "$HEAD^{commit}" >/dev/null 2>&1 && git -C "$ws" merge-base "$BASE" "$HEAD" >/dev/null 2>&1; then
+          echo "MXREVIEW_REPO=$ws" >> "$GITHUB_ENV"
+          echo "Using the checkout in the workspace."
+        else
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          dir="$RUNNER_TEMP/mxreview-git"
+          mb=$(MXREVIEW_GIT_AUTH="AUTHORIZATION: basic $auth" bash "$GITHUB_ACTION_PATH/src/ci/fetch.sh" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$BASE" "$HEAD" "$dir")
+          echo "MXREVIEW_REPO=$dir/snap" >> "$GITHUB_ENV"
+          echo "MXREVIEW_MERGE_BASE=$mb" >> "$GITHUB_ENV"
+        fi
+    - name: Generate the review
+      shell: bash
+      env:
+        BASE: ${{ inputs.base }}
+        HEAD: ${{ inputs.head }}
+        MPR: ${{ inputs.mpr }}
+        TITLE: ${{ github.event.pull_request.title }}
+        BASE_REF: ${{ github.event.pull_request.base.ref }}
+        HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        THEME: ${{ inputs.theme }}
+        TOKEN: ${{ inputs.token }}
+        MAX_MB: ${{ inputs.max-size-mb }}
+      run: |
+        set -euo pipefail
+        args=(--repo "$MXREVIEW_REPO" --base "$BASE" --head "$HEAD" --out "$RUNNER_TEMP/mxreview/mxreview.html" --json "$RUNNER_TEMP/mxreview-summary.json" --repo-name "$GITHUB_REPOSITORY")
+        [ -n "$MPR" ] && args+=(--mpr "$MPR")
+        [ -n "$TITLE" ] && args+=(--title "$TITLE")
+        [ -n "$BASE_REF" ] && args+=(--base-ref "$BASE_REF")
+        [ -n "$HEAD_REF" ] && args+=(--head-ref "$HEAD_REF")
+        [ "$THEME" = "false" ] && args+=(--no-theme)
+        [ -n "$MAX_MB" ] && args+=(--max-mb "$MAX_MB")
+        [ -n "${MXREVIEW_MXCLI:-}" ] && args+=(--mxcli "$MXREVIEW_MXCLI")
+        if [ -n "${MXREVIEW_MERGE_BASE:-}" ]; then
+          args+=(--merge-base "$MXREVIEW_MERGE_BASE")
+          # a file the fetch left on the server is fetched on demand: git needs the token for that too
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+        fi
+        mkdir -p "$RUNNER_TEMP/mxreview"
+        node --disable-warning=ExperimentalWarning "$GITHUB_ACTION_PATH/src/gen/generate.mjs" "${args[@]}"
+    - name: Upload the review
+      id: upload
+      uses: actions/upload-artifact@v6
+      with:
+        name: mxreview-${{ github.event.pull_request.number || github.run_id }}
+        path: ${{ runner.temp }}/mxreview/mxreview.html
+        retention-days: ${{ inputs.retention-days }}
+    - name: Comment on the pull request
+      if: inputs.comment == 'true' && github.event.pull_request.number
+      uses: actions/github-script@v8
+      env:
+        SUMMARY: ${{ runner.temp }}/mxreview-summary.json
+        ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+        MXREVIEW_PATH: ${{ github.action_path }}   # GITHUB_ACTION_PATH here is github-script's own
+      with:
+        script: |
+          const { comment } = require(process.env.MXREVIEW_PATH + '/src/gen/comment.cjs');
+          await comment({ github, context, summaryFile: process.env.SUMMARY, artifactUrl: process.env.ARTIFACT_URL, runUrl: `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}` });

@@ -1,0 +1,66 @@
+/* Dark mode, for every page MxReview draws. theme.js sets data-theme="dark" on <html>: from the
+   computer's setting, or from the ?theme= the Studio Pro extension puts on an address. The app's own
+   page previews (the iframes) keep the app's theme. */
+:root[data-theme=dark] {
+  color-scheme: dark;
+  --navy: #1b2230; --accent: #5b9bff; --accent-d: #9cc1ff; --ink: #e4e7ec; --ink2: #c8ced8; --muted: #98a2b3;
+  --line: #353c48; --line2: #2a303a; --bg: #111418; --card: #1a1e24; --stage: #15181d; --dots: #2c323c;
+  --add-bg: #10281b; --add: #2fbf76; --add-ink: #7ddca8; --del-bg: #331715; --del: #f97066; --del-ink: #fda29b;
+  --chg-bg: #312410; --chg: #f7a531; --chg-ink: #fcc36b; --warn-bg: #312410; --warn: #fcc36b; --on: #1b2c47;
+}
+
+/* filled accent keeps white text readable */
+:root[data-theme=dark] :is(.btn.primary, .msg.user, .fl, .chip.unread, .mk-btn.pri, .logo) { background: #146ff4; border-color: #146ff4; color: #fff; }
+:root[data-theme=dark] .btn.primary:hover:not(:disabled) { background: #0b5fd6; }
+:root[data-theme=dark] .vis-dev button[aria-pressed="true"] { background: #3b4556; border-color: #64748b; }
+:root[data-theme=dark] #toast { border: 1px solid var(--line); }
+
+/* tinted surfaces */
+:root[data-theme=dark] .banner.warn { background: var(--chg-bg); border-color: #6b4a12; color: var(--chg-ink); }
+:root[data-theme=dark] .banner.info { background: var(--on); border-color: #2c4a7c; }
+:root[data-theme=dark] .banner.ok { background: var(--add-bg); border-color: #1f5c3c; }
+:root[data-theme=dark] :is(.card:active, .step:active, .card .q, .msg.agent, .mk-snip, .cf-grid tr:first-child th, .mk-btn:not(.pri)) { background-color: #222833; }
+:root[data-theme=dark] :is(.step.sel, .chip.in-progress) { background-color: var(--on); }
+:root[data-theme=dark] :is(.chip.needs-info, .cf-tag.c-chg) { background: var(--chg-bg); color: var(--chg-ink); }
+:root[data-theme=dark] :is(.chip.done, .chip.review, .cf-tag.c-add, .cf-chip.c-add) { background: var(--add-bg); color: var(--add-ink); }
+:root[data-theme=dark] :is(.chip.stalled, .cf-tag.c-del, .cf-chip.c-del) { background: var(--del-bg); color: var(--del-ink); }
+:root[data-theme=dark] :is(.chip.open, .chip.wontfix, .chip.reviewed, .mk-img) { background: var(--line2); }
+:root[data-theme=dark] .step-fold { background: repeating-linear-gradient(-45deg, var(--stage) 0 6px, var(--card) 6px 12px); }
+:root[data-theme=dark] .warn { border-color: #6b4a12; }
+
+/* coloured text */
+:root[data-theme=dark] :is(.plus, .op-add-t, text.t-v-add) { color: var(--add-ink); fill: var(--add-ink) !important; }
+:root[data-theme=dark] :is(.minus, .op-del-t, text.t-v-del) { color: var(--del-ink); fill: var(--del-ink) !important; }
+:root[data-theme=dark] :is(.tilde, .op-chg-t, text.t-v-chg) { color: var(--chg-ink); fill: var(--chg-ink) !important; }
+:root[data-theme=dark] :is(.k-chg, .ev.v-chg .ev-tag, .lab) { color: var(--chg-ink); }
+/* set inline by summary.js */
+:root[data-theme=dark] .small[style*="color:#b45309"] { color: var(--chg-ink) !important; }
+
+/* the page before / after compare (preview.js): around the previews, not in them */
+:root[data-theme=dark] .pv-cmp .pv-seg button { background: var(--card); border-color: var(--line); color: var(--ink2); }
+:root[data-theme=dark] .pv-cmp .pv-seg button.on { background: var(--on); border-color: var(--accent); color: var(--accent-d); }
+:root[data-theme=dark] :is(.pv-cmp .pv-sides, .docpv .pv-stage) { background: var(--bg); }
+:root[data-theme=dark] :is(.pv-cmp .pv-t, .pv-cmp .hint) { color: var(--muted); }
+
+/* diagrams (diagrams.js, visual.js): their colours are SVG attributes, which these override */
+:root[data-theme=dark] .vis-canvas :is([fill="#fff"], [fill="#f8fafc"], [fill="#f1f5f9"]) { fill: #222833; }
+:root[data-theme=dark] .vis-canvas [fill="#101828"] { fill: #000; }
+:root[data-theme=dark] .vis-canvas [fill="#eef4ff"] { fill: #1d2b45; }
+:root[data-theme=dark] .vis-canvas :is([fill="#dbeafe"], [fill="#e0e7ff"]) { fill: #1c3356; }
+:root[data-theme=dark] .vis-canvas [fill="#ede9fe"] { fill: #2e2650; }
+:root[data-theme=dark] .vis-canvas :is([fill="#dcfce7"], [fill="#ecfdf3"]) { fill: #143322; }
+:root[data-theme=dark] .vis-canvas :is([fill="#fef3c7"], [fill="#fef9c3"], [fill="#fffbe6"], [fill="#fffbeb"], [fill="#fff7ed"]) { fill: #38300f; }
+:root[data-theme=dark] .vis-canvas [fill="#fce7f3"] { fill: #401c33; }
+:root[data-theme=dark] .vis-canvas :is([fill="#fee2e2"], [fill="#fef2f2"]) { fill: #3d1a1a; }
+:root[data-theme=dark] .vis-canvas :is([fill="#cfe6fc"]) { fill: #1d3a5c; }
+:root[data-theme=dark] .vis-canvas [fill="#fde6a8"] { fill: #4a3810; }
+:root[data-theme=dark] .vis-canvas [fill="#ded4fb"] { fill: #362b5e; }
+:root[data-theme=dark] .vis-canvas [fill="#c9f2c5"] { fill: #1c4220; }
+:root[data-theme=dark] .vis-canvas :is([fill="#5b6675"], [fill="#4b5563"]) { fill: #a5adba; }
+:root[data-theme=dark] .vis-canvas :is([stroke="#5b6675"], [stroke="#4b5563"], [stroke="#6b7280"], [stroke="#999"]) { stroke: #a5adba; }
+:root[data-theme=dark] .vis-canvas [stroke="#c3ccd8"] { stroke: #48515f; }
+:root[data-theme=dark] .vis-canvas .dm-badge circle { stroke: var(--stage); }
+/* text colours set inline on the SVG */
+:root[data-theme=dark] .vis-canvas :is([style*="fill:#1f2937"], [style*="fill:#374151"]) { fill: var(--ink) !important; }
+:root[data-theme=dark] .vis-canvas :is([style*="fill:#475467"], [style*="fill:#4b5563"], [style*="fill:#667085"], [style*="fill:#8a94a6"]) { fill: var(--muted) !important; }
+:root[data-theme=dark] .vis-canvas [style*="fill:#6d3fd1"] { fill: #b9a2f5 !important; }

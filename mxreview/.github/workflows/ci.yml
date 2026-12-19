@@ -1,0 +1,40 @@
+name: CI
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: '22' }
+      - run: npm ci --no-audit --no-fund
+      - name: dist/ is up to date with src/ui
+        run: npm run build && git diff --exit-code dist/
+      - name: A browser for the UI tests (test/ui.test.mjs)
+        run: npm i --no-save --no-audit --no-fund playwright && npx playwright install --with-deps chromium
+      - run: npm test
+      - name: The single executable builds and runs
+        run: |
+          node scripts/build-exe.mjs
+          git clone -q test/fixtures/testapp.bundle "$RUNNER_TEMP/app" && cd "$RUNNER_TEMP/app" && git branch -q feature origin/feature
+          "$GITHUB_WORKSPACE/build/mxreview" main feature --out review.html --json summary.json
+          test "$(node -p "require('./summary.json').documents.length")" = 5
+  studio-pro:
+    # The Studio Pro extension builds for both API lines, and drives mxreview serve as it would in Studio Pro.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: '22' }
+      - uses: actions/setup-dotnet@v5
+        with: { dotnet-version: "8.0.x\n10.0.x" }
+      - run: npm ci --no-audit --no-fund
+      - name: Build the extension zips
+        run: studio-pro/pack.sh
+      - name: Show history and review uncommitted changes, without Studio Pro
+        # the mxreview the zips carry (build/mxreview-js), on this node in place of Studio Pro's
+        run: |
+          git clone -q test/fixtures/testapp.bundle "$RUNNER_TEMP/app"
+          MXREVIEW_NODE="$(command -v node)" dotnet run --project studio-pro/check -- "$RUNNER_TEMP/app" MyFirstModule
+      - uses: actions/upload-artifact@v6
+        with: { name: studio-pro-extension, path: build/mxreview-studio-pro-*.zip }
