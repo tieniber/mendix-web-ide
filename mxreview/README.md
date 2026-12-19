@@ -27,7 +27,6 @@ A reviewer downloads the artifact, unzips it and opens `mxreview.html`.
 |---|---|---|
 | `base`, `head` | the PR's base and head commits | any two revisions |
 | `mpr` | the one `.mpr` in the repository | when there are several |
-| `mxcli-version` | empty | an [mxcli](https://github.com/mendixlabs/mxcli) release tag; adds the MDL text view |
 | `theme` | `true` | compile the app's theme SCSS (Dart Sass) for page previews |
 | `comment` | `true` | the PR summary comment |
 | `max-size-mb` | `50` | most data the page carries before compression; past it, the least important documents are listed without contents |
@@ -131,7 +130,7 @@ JSON line with its address and takes `POST open/history` and `open/review`). To 
 | Anything else | Text |
 | Other files | Line diff |
 
-**Text** is MDL when mxcli is available (on the PATH, or `--mxcli`), else the same readable text the web IDE shows, made from the model alone: a flow as its steps, a page as its widgets, the rest as an outline. Either leaves out details, so a changed document also lists every stored property that differs. Project security's passwords are left out of it.
+**Text** is the same readable text the web IDE shows, made from the model alone: a flow as its steps, a page as its widgets, the rest as an outline. It leaves out details, so a changed document also lists every stored property that differs. Project security's passwords are left out of it.
 
 Every picture offers **Before / Changes / After**; the Steps list does too. Each card has a **Seen** box, kept in the browser per exact content: a document that changes again comes back unticked.
 
@@ -140,7 +139,7 @@ Every picture offers **Before / Changes / After**; the Steps list does too. Each
 `src/gen/review.mjs` reads the `.mpr` unit index and the `.mxunit` blobs at both sides with
 `git cat-file` (or, for uncommitted changes, from disk: `src/gen/source.mjs`), works out the changed
 documents, and answers every question the UI asks (units at each side, the layouts and snippets a
-page draws, design properties, the compiled theme, MDL) under the same `/api/...` URLs the web IDE's
+page draws, design properties, the compiled theme) under the same `/api/...` URLs the web IDE's
 server answers. For a file, `src/gen/static.mjs` captures all the answers into a block inside the
 page; locally, `src/server.mjs` answers them as they are asked. `src/ui/review.js` is the review UI,
 `src/ui/picker.js` the version picker; `dist/` holds both prebuilt (`npm run build`).

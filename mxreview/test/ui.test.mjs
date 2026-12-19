@@ -68,7 +68,7 @@ test('a page has Preview, Structure and Text, and they agree on the counts', { s
   await tab(c, 'Text').click();
   await c.locator('.ld').first().waitFor();
   assert.ok(await c.locator('.ld .a, .ld .d').count(), 'the text shows changed lines');
-  assert.doesNotMatch(await c.locator('.ld').first().textContent(), /"\$Type"/, 'readable text without mxcli, not stored JSON');
+  assert.doesNotMatch(await c.locator('.ld').first().textContent(), /"\$Type"/, 'readable text, not stored JSON');
   assert.equal(await c.locator('details.stored').count(), 1, 'with every stored property that differs behind it');
 });
 

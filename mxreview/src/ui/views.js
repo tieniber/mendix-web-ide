@@ -43,33 +43,24 @@ export function tabsHtml(d, c) {
   return `<div class="seg seg-top" role="tablist" style="position:static">${PV.has(d.kind) ? tab('preview', 'Preview') : ''}${tab('picture', picture)}${tab('diff', FLOWS.has(d.kind) ? 'Steps' : 'Text', c.mode !== 'picture' && c.mode !== 'preview')}</div>`;
 }
 
-// mdl(): whether documents can be asked for as MDL (mxcli ran)
-export function makeViews({ api, mdl = () => true }) {
+export function makeViews({ api }) {
   async function unitAt(path, side) {
     try { return (await api(`/api/unitat?path=${enc(path)}&side=${side}`)).doc; } catch { return null; }
   }
   const unitsOf = (d, c) => Promise.all([c.before ? unitAt(d.path, c.before) : null, c.after ? unitAt(d.path, c.after) : null]);
 
-  // Both versions of a document as text: MDL when mxcli was there to write it, else the text made
-  // from the stored unit (shared/text.js), as the web IDE shows it. The two sides always come from
-  // the same source. Either leaves out details, so `stored` has every stored property as well, and
+  // Both versions of a document as text, made from the stored unit (shared/text.js), as the
+  // web IDE shows it. It leaves out details, so `stored` has every stored property as well, and
   // is all there is (a, b null) when the text shows no difference.
   async function textsOf(d, c) {
     const raw = await unitsOf(d, c), units = raw.map(redact);
     // the same stable form that decides what changed, so a re-save that only reorders fields shows none
     const stored = units.map((u) => (u ? JSON.stringify(stable(u), null, 1) : ''));
     const secret = !!(raw[0] && raw[1]) && stored[0] === stored[1] && canon(raw[0]) !== canon(raw[1]); // only a password differs
-    const tries = [];
-    if (d.kind !== 'domainmodel' && mdl()) tries.push(() => Promise.all([c.before, c.after].map(async (side, i) => {
-      if (!side || !units[i]) return '';
-      const r = await api(`/api/describeat?side=${side}&kind=${enc(d.kind)}&qn=${enc(d.qn)}`);
-      if (!r.ok || !r.text.trim()) throw new Error('no MDL');
-      return r.text;
-    })));
-    tries.push(async () => units.map((u) => unitText(u)));
-    for (const t of tries) {
-      try { const [a, b] = await t(); if (a !== b || stored[0] === stored[1]) return { a, b, stored, secret }; } catch { /* the next one */ }
-    }
+    try {
+      const [a, b] = units.map((u) => unitText(u));
+      if (a !== b || stored[0] === stored[1]) return { a, b, stored, secret };
+    } catch { /* a document the text cannot be made from: its stored properties */ }
     return { a: null, b: null, stored, secret };
   }
 

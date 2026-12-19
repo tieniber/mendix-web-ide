@@ -5,7 +5,7 @@
 //
 //   node src/gen/generate.mjs --base origin/main --head HEAD [--repo .] [--out mxreview.html]
 //        [--working-tree] [--mpr App.mpr] [--title "PR title"] [--base-ref main] [--head-ref feature]
-//        [--repo-name owner/app] [--mxcli ./mxcli] [--no-theme] [--show-resaved] [--max-mb 50]
+//        [--repo-name owner/app] [--no-theme] [--show-resaved] [--max-mb 50]
 //        [--no-compress] [--json summary.json] [--merge-base SHA]
 import './quiet.mjs';
 import fs from 'node:fs';
@@ -30,7 +30,6 @@ export function parseGenerateArgs(argv) {
     else if (a === '--base-ref') o.baseRef = next();
     else if (a === '--head-ref') o.headRef = next();
     else if (a === '--repo-name') o.repoName = next();
-    else if (a === '--mxcli') o.mxcli = next();
     else if (a === '--json') o.json = next();
     else if (a === '--no-theme') o.theme = false;
     else if (a === '--show-resaved') o.showResaved = true;

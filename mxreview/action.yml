@@ -11,9 +11,6 @@ inputs:
   mpr:
     description: 'Path of the .mpr in the repository, when there is more than one.'
     default: ''
-  mxcli-version:
-    description: 'mxcli release tag to download for the MDL view (e.g. v0.35.0). Empty means no MDL view.'
-    default: ''
   theme:
     description: 'Compile the app''s theme SCSS for page previews (true/false).'
     default: 'true'
@@ -41,13 +38,6 @@ runs:
     - name: Install MxReview
       shell: bash
       run: cd "$GITHUB_ACTION_PATH" && npm ci --omit=dev --no-audit --no-fund --loglevel=error
-    - name: Download mxcli
-      if: inputs.mxcli-version != ''
-      shell: bash
-      run: |
-        url="https://github.com/mendixlabs/mxcli/releases/download/${{ inputs.mxcli-version }}/mxcli-linux-amd64"
-        if curl -fsSL -o "$RUNNER_TEMP/mxcli" "$url"; then chmod +x "$RUNNER_TEMP/mxcli"; echo "MXREVIEW_MXCLI=$RUNNER_TEMP/mxcli" >> "$GITHUB_ENV";
-        else echo "::warning::Could not download mxcli from $url; the review has no MDL view."; fi
     - name: Fetch the two commits
       # A full checkout (fetch-depth: 0) is used as it is. Otherwise only the merge base and the head
       # are fetched, without history, and of their files only those MxReview reads: src/ci/fetch.sh.
@@ -92,7 +82,6 @@ runs:
         [ -n "$HEAD_REF" ] && args+=(--head-ref "$HEAD_REF")
         [ "$THEME" = "false" ] && args+=(--no-theme)
         [ -n "$MAX_MB" ] && args+=(--max-mb "$MAX_MB")
-        [ -n "${MXREVIEW_MXCLI:-}" ] && args+=(--mxcli "$MXREVIEW_MXCLI")
         if [ -n "${MXREVIEW_MERGE_BASE:-}" ]; then
           args+=(--merge-base "$MXREVIEW_MERGE_BASE")
           # a file the fetch left on the server is fetched on demand: git needs the token for that too

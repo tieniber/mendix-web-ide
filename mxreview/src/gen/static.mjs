@@ -2,7 +2,7 @@
 // src/gen/review.mjs, made smaller (old sides as deltas, gzip) and kept under a size budget.
 import zlib from 'node:zlib';
 import { delta, patch } from '../ui/delta.js';
-import { PREVIEW_KINDS, DESCRIBE, KIND_RANK } from '../../../shared/kinds.js';
+import { PREVIEW_KINDS, KIND_RANK } from '../../../shared/kinds.js';
 import { previewDeps } from '../../../shared/deps.js';
 import { asset, esc, inlineScript, themeHead } from './assets.mjs';
 
@@ -29,10 +29,6 @@ export async function staticReview(r, { maxMb = 50, compress = true, log = () =>
       const v = await get(key);
       keys.add(key);
       if (PREVIEW_KINDS.has(d.kind) && v?.doc) await capturePreviewDeps(get, v.doc, rev, extras);
-      if (review.mxcli && DESCRIBE[d.kind]) {
-        const dk = `/api/describeat?side=${rev}&kind=${enc(d.kind)}&qn=${enc(d.qn)}`;
-        if ((await get(dk)) !== undefined) keys.add(dk);
-      }
     }
   }
   for (const f of files) {

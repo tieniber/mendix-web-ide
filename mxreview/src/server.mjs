@@ -17,7 +17,7 @@ import { repoRoot, repoState, listRefs, listCommits, previewComparison, fetchRem
 
 const KEEP_REVIEWS = 4;
 
-// opts: { repo (or null: the picker asks), reviewOptions (mpr, mxcli, theme, showResaved, maxMb),
+// opts: { repo (or null: the picker asks), reviewOptions (mpr, theme, showResaved, maxMb),
 //         port, log, exitWhenClosed }
 export async function startServer(opts) {
   const log = opts.log || (() => {});

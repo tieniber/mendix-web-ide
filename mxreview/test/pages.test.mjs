@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { pageDiff } from '../../shared/pagetree.js';
 import { textOf, setLanguage } from '../../shared/language.js';
-import { kindOfType, FLOW_KINDS, PREVIEW_KINDS, PAGE_KINDS, DESCRIBE, KIND_RANK, badgeOf, DOC_KINDS } from '../../shared/kinds.js';
+import { kindOfType, FLOW_KINDS, PREVIEW_KINDS, PAGE_KINDS, KIND_RANK, badgeOf, DOC_KINDS } from '../../shared/kinds.js';
 
 let n = 0;
 const id = () => `id-${++n}`;
@@ -41,11 +41,11 @@ test('translations: the app language, else English, else the first', () => {
   setLanguage('en_US');
 });
 
-test('the kind table: types, views and keywords line up', () => {
+test('the kind table: types, views and ranks line up', () => {
   assert.equal(kindOfType('Microflows$Rule'), 'rule');
   assert.equal(kindOfType('JavaActions$JavaAction'), 'javaaction');
   assert.ok(FLOW_KINDS.has('rule') && PREVIEW_KINDS.has('pagetemplate') && PAGE_KINDS.has('pagetemplate') && !PAGE_KINDS.has('snippet'));
-  assert.equal(DESCRIBE.microflow, 'MICROFLOW');
+  assert.ok(KIND_RANK.includes('workflow'), 'a kind with neither a type nor a picture of its own is a document too');
   assert.ok(KIND_RANK.indexOf('domainmodel') < KIND_RANK.indexOf('constant'));
   assert.ok(!KIND_RANK.includes('entity'), 'badge-only kinds are not documents');
   const badges = [...DOC_KINDS].filter(([k]) => KIND_RANK.includes(k)).map(([k]) => badgeOf(k)[0]);
