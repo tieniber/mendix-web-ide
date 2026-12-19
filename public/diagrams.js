@@ -1,13 +1,13 @@
 // Read-only renderers for decoded .mxunit documents.
 // Each render* returns a DOM element and calls onSelect(obj) when an element is clicked.
 
+import { esc } from '../shared/html.js';
 import { textOf, short, humanize, STRUCTURAL, childWidgets, widgetText, widgetKind, dataTypeName } from '../shared/widgets.js';
 
 // kept here for the pages that import them from the renderers
 export { textOf, childWidgets, widgetText, widgetKind, dataTypeName };
 
 const SVGNS = 'http://www.w3.org/2000/svg';
-const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const pt = (s, d = [0, 0]) => (typeof s === 'string' && s.includes(';') ? s.split(';').map(Number) : d);
 
 function wrap(text, max) {
@@ -268,12 +268,11 @@ export function renderDomainModel(doc) {
 const INTO_TYPES = /^(Forms\$(DivContainer|DataView|GroupBox|TabPage)|Pending\$(container|dataview|groupbox|tabpage))$/i;
 export const takesChildren = (o) => INTO_TYPES.test(o?.$Type || '');
 
-// Structure view. Named widgets carry data-name and are draggable when `editable`; pending edits
-// show as p-new / p-edit / p-drop.
-export function renderPage(doc, onSelect, { editable = false } = {}) {
+// Structure view. Named widgets carry data-name; a before/after marks them p-new / p-edit / p-drop.
+export function renderPage(doc, onSelect) {
   const objects = new Map();
   const box = document.createElement('div');
-  box.className = 'structure' + (editable ? ' editable' : '');
+  box.className = 'structure';
   const title = doc.__title ?? textOf(doc.Title);
   const build = (o) => {
     objects.set(o.$ID, o);
@@ -283,7 +282,6 @@ export function renderPage(doc, onSelect, { editable = false } = {}) {
     if (o.Name && !STRUCTURAL.has(o.$Type)) {
       d.dataset.name = o.Name;
       if (takesChildren(o)) d.dataset.into = '1';
-      if (editable && o.__pending !== 'drop' && !o.__pending?.startsWith?.('new')) d.draggable = true;
     }
     const txt = widgetText(o);
     d.innerHTML = `<div class="wh"><b>${esc(widgetKind(o))}</b><span>${esc(o.Name || '')}</span>${o.Appearance?.Class ? `<span>.${esc(o.Appearance.Class.split(' ').join(' .'))}</span>` : ''}</div>${txt ? `<div class="wt">${esc(txt.slice(0, 160))}</div>` : ''}`;
@@ -308,7 +306,7 @@ export function renderPage(doc, onSelect, { editable = false } = {}) {
   box.addEventListener('click', (e) => {
     const w = e.target.closest('[data-id]');
     box.querySelectorAll('.sel').forEach((n) => n.classList.remove('sel'));
-    if (!w) { if (editable) onSelect(null); return; }
+    if (!w) return;
     e.stopPropagation();
     w.classList.add('sel');
     onSelect(objects.get(w.dataset.id));

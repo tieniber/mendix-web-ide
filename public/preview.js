@@ -10,8 +10,8 @@
 // box with their content slots inside).
 
 import { canon } from '../shared/canon.js';
+import { esc } from '../shared/html.js';
 
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const DEVICES = { phone: [390, 844], tablet: [768, 1024], desktop: [1280, 800] };
 
 let assetsP = null;

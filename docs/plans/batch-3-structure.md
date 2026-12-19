@@ -74,13 +74,24 @@ rewrites thousands of units at once; `loadIndex` is called synchronously from ab
 places, so making it asynchronous is a large change for that one case. Revisit if a project of
 5,000 units or more shows it.
 
-## Step 3: one flag model for both pages
+## Step 3: one flag model for both pages (done)
 
-Move the flag state machine (`toReview`, `notClosed`, `stalled`, `attention`, labels), `ago`,
-`esc`, the line diff and the anchor label into `shared/flags-view.js`; both pages import it.
-Settle the wording that has drifted ("Approved" or "Reviewed"). Then remove the editable-IDE
-leftovers from `app.js` (`basket` if batch 1 does not revive it, `editable`, `__pending`, the
-constant `agent = { running: false }`).
+- `shared/flag-state.js`: which state a flag is in for the reviewer (`flagState`, `toReview`,
+  `isClosed`, `notClosed`, `stalled`, `attention`, `wantsPending`, the labels). Both pages import
+  it; the two copies are gone. The phone now says "Approved" and "Stalled", as the desktop and
+  the README do (it said "Reviewed" and "Stalled?").
+- `shared/html.js`: one `esc`, safe inside either kind of quote. The desktop's and the
+  renderers' copies did not escape `'`.
+- Removed: the `agent = { running: false }` constant on both pages, which made "an agent is on
+  this flag" always false, and the `editable` option of `renderPage`, which nothing turned on.
+
+Left as they are, and why:
+- `__pending` is not a leftover: the phone's before/after marks added, changed and removed
+  objects with it.
+- The two line diffs (`lineDiff` on the desktop, `diffLines` on the phone) give different
+  things: rows paired side by side, and one folded column. Likewise the anchor label (the phone's
+  leaves the element's kind out) and `ago` (the phone says "yesterday" and then the date).
+- `basket` and `toggleBasket`: batch 1 gives them their key (Shift+F).
 
 ## Step 4: flag lifecycle
 
