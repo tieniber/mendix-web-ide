@@ -10,6 +10,23 @@ const ui = {
 };
 
 
+// Which project this page shows. Asked once, before any other part of the page runs, because
+// what the page remembers is kept per project.
+const info = await fetch('/api/info').then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
+
+// What the page remembers across reloads (localStorage). Two IDEs on one address, one after the
+// other, are two projects: open tabs, the tree, read marks and the app's address are kept per
+// project; how the page is laid out is kept once. A value saved before this was per project is
+// still read, until the project saves its own.
+const PER_PROJECT = new Set(['tabs', 'expanded', 'seenMsgs', 'reviewed', 'hiddenErrors', 'appBase']);
+const store = {
+  key: (k) => (PER_PROJECT.has(k) ? `mxide.${k}:${info.root || ''}` : `mxide.${k}`),
+  get(k) { try { return localStorage.getItem(this.key(k)) ?? (PER_PROJECT.has(k) ? localStorage.getItem(`mxide.${k}`) : null); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(this.key(k), v); } catch { /* storage full or off: the page still works */ } },
+  // a stored value that is not what was expected (hand-edited, cut short) counts as none
+  json(k, fallback) { try { const v = JSON.parse(this.get(k)); return v == null || typeof v !== typeof fallback || Array.isArray(v) !== Array.isArray(fallback) ? fallback : v; } catch { return fallback; } },
+};
+
 const $ = (s, r = document) => r.querySelector(s);
 const pt = (s) => (typeof s === 'string' && s.includes(';') ? s.split(';').map(Number) : [0, 0]);
 const api = async (url, body) => {
@@ -44,4 +61,4 @@ function rebuild(el, html, keyOf) {
   el.scrollTop = scroll;
 }
 
-export { $, pt, api, ui, rebuild };
+export { $, pt, api, ui, rebuild, info, store };

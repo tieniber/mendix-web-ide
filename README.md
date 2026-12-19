@@ -37,7 +37,7 @@ It finds the one `.mpr` in the folder (or takes an `.mpr`, `--project <App.mpr>`
 | | |
 |---|---|
 | Reads | `<App>.mpr` and `mprcontents/` directly, for everything it draws, lists, searches and compares; git for history; the Mendix CLI, when installed, for the agent's notation and the consistency check (dry runs only) |
-| Writes | never the model. Flags in `docs/flags/`; its own state (phone pairings) in `.web-ide/`, which ignores itself in git |
+| Writes | never the model. Flags in `docs/flags/`; its own state (phone pairings, flag pictures, the feedback token) in `.web-ide/`, which ignores itself in git |
 
 ### What it expects in the project
 
@@ -108,6 +108,7 @@ Most changes are better asked for than made by hand. Select an element (an entit
 - A flag holds a kind (change, bug, question), your note, an anchor and the element as text at that moment.
   - Anchors are what the agent can find again: entities, attributes and associations by name, widgets by name, activities by model id, with the Mendix CLI's step number when the IDE knew it.
   - Each flag is one JSON file in `docs/flags/`, so flags are committed with the project.
+  - A flag's pictures (the tester's screenshot, and the before and after the IDE photographs) are **not** in git: they are kept in `.web-ide/pictures/` on the machine that took them. A flag made by an older version has its pictures beside it in `docs/flags/`; they still show, and `git rm docs/flags/*.png docs/flags/*.jpg` takes them out of the project if you want that.
 - Flagged elements carry a pin: amber for open, red when the agent asked you something, green for done in the last week. The **Flags** tab lists them.
   - Answer a question there. Answering reopens the flag.
   - Close or reopen a flag, delete it, or click its anchor to open the element.
@@ -119,7 +120,7 @@ Most changes are better asked for than made by hand. Select an element (an entit
   - It commits one flag per commit, with a `Flag: <id>` trailer. The IDE finds the commit by that trailer and shows it on the flag.
   - Its status updates go through `mendix-web-ide-flags` (`bin/mendix-web-ide-flags.mjs`), never hand-edited JSON.
 - The IDE and the agent can write the same flag at the same moment: each write takes a lock for that flag (in `.web-ide/locks/`, never in git), so neither drops the other's change.
-- **Archiving.** `mendix-web-ide-flags archive` moves closed flags (approved, or won't fix) not touched for 30 days, with their pictures, to `docs/flags/archive/`, which the IDE does not list. `archive --before <date>` picks another cut-off, `list --archived` shows what is there, and `unarchive <id>` brings one back. Nothing is deleted, and you commit the move yourself.
+- **Archiving.** `mendix-web-ide-flags archive` moves closed flags (approved, or won't fix) not touched for 30 days, with any pictures an older flag has beside it, to `docs/flags/archive/`, which the IDE does not list. `archive --before <date>` picks another cut-off, `list --archived` shows what is there, and `unarchive <id>` brings one back. Nothing is deleted, and you commit the move yourself.
 - The IDE polls `docs/flags/` every 4 seconds, so the agent's answers and status changes appear while you work.
 - **Review the change** on a flag with a fix shows what the phone shows: the commit that carries the flag's `Flag:` trailer, every document and file it touched (parent → commit, so later work does not leak in), opening on the flagged document, with the flag's note, the agent's fix and the verdict buttons on top. A done flag that no commit names (or one stalled in progress) shows the working tree against the last commit instead, with a warning that other work in progress shows too. It is the Changes by day viewer on one commit: Preview, Diagram, Properties and MDL per document, ⚑ on any change.
   - **On screen** comes first for a flag raised from the running app, as on the phone: the screen before the fix against the screen after it, wiped with a slider (or by dragging across the picture), the flagged widget boxed dashed blue and what the fix added or changed boxed green. Before is the real-browser photo taken when the flag arrived, or the tester's own screenshot; the tester's screenshot is one click away either way. With no after picture yet it says why, and **Capture now** / **Try again** takes one (`POST /api/flags/<id>/capture`); **Photograph it as it is now** takes a before for a flag not done yet.
@@ -194,6 +195,8 @@ down, the module keeps the note in the app's database and sends it later.
 
 What the module is built against. JSON in and out; only the `/api/inapp/` routes answer other
 origins (CORS), and only local or LAN ones.
+
+**The feedback token.** By default these routes answer anything that can reach the IDE: the app's server, but also another page open in the same browser, or another machine when the IDE runs with `--lan`. `mendix-web-ide-flags feedback-token` makes a token (kept in `.web-ide/feedback-token`) and prints it; from then on every `/api/inapp/` request must send it in an `X-Ide-Token` header or is answered 403. Put it in the module's `IdeToken` constant for local runs. The bookmarklet carries it, so drag it to the bookmarks bar again after making one. `feedback-token off` goes back to no token.
 
 | Request | Body / query | Answer |
 |---|---|---|

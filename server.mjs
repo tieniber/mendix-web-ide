@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decodeUnit } from './bson.mjs';
-import { listFlags, readFlag, createFlag, updateFlag, deleteFlag, screenshotPath } from './flags.mjs';
+import { listFlags, readFlag, createFlag, updateFlag, deleteFlag, screenshotPath, feedbackToken, feedbackTokenOk } from './flags.mjs';
 import { MPR, ROOT, PROJECT_NAME, APP_URL, PORT, LAN } from './project.mjs';
 import { stamp, unitFile, unitHash, loadIndex, unitFor, redact, projectTree, refsTo, searchModel } from './model.mjs';
 import * as mendix from './mendix.mjs';
@@ -69,6 +69,8 @@ async function handle(req, res) {
       const ok = inappCors(req, res);
       if (req.method === 'OPTIONS') { res.writeHead(ok ? 204 : 403); return res.end(); }
       if (req.headers.origin && !ok) return send(res, 403, { error: 'origin not allowed' });
+      // once the project has a feedback token, only who sends it may leave feedback
+      if (!feedbackTokenOk(req.headers['x-ide-token'])) return send(res, 403, { error: 'This IDE wants its feedback token (X-Ide-Token). Get it with: mendix-web-ide-flags feedback-token' });
       if (url.pathname === '/api/inapp/resolve' && req.method === 'POST') return send(res, 200, resolveWidget(await readBody(req)));
       if (url.pathname === '/api/inapp/flag' && req.method === 'POST') {
         const b = await readBody(req);
@@ -119,7 +121,7 @@ async function handle(req, res) {
     }
     if (url.pathname === '/api/preview-assets') return send(res, 200, previewAssets());
     if (url.pathname === '/api/info') {
-      return send(res, 200, { project: path.basename(MPR), name: PROJECT_NAME, root: ROOT, appUrl: APP });
+      return send(res, 200, { project: path.basename(MPR), name: PROJECT_NAME, root: ROOT, appUrl: APP, feedbackToken: feedbackToken() });
     }
     if (url.pathname === '/api/tree') return send(res, 200, projectTree());
     // what this IDE can do here: the Mendix CLI is optional, and so is Claude for "Ask about this"
@@ -207,7 +209,7 @@ async function handle(req, res) {
     return send(res, 200, fs.readFileSync(file, 'utf8'), MIME[path.extname(file)]);
   } catch (e) {
     // the caller's mistake (a bad flag id, a missing note) is a 4xx; anything else is ours
-    const status = e?.status || (e?.code === 'ENOENT' ? 404 : /^(not a flag id|kind must be|a flag needs|bad (kind|status))/.test(e?.message || '') ? 400 : 500);
+    const status = e?.status || (e?.code === 'ENOENT' ? 404 : 500);
     if (status === 500) console.error(`${req.method} ${url.pathname}: ${e?.stack || e}`);
     if (res.headersSent) return res.end();
     return send(res, status, { error: String(e?.message || e) });

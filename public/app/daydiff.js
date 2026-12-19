@@ -3,7 +3,7 @@ import { mountCompare } from '../preview.js';
 import { buildSteps, diffSteps } from '../../shared/steps.js';
 import { esc } from '../../shared/html.js';
 import { toReview, flagState as stateOf } from '../../shared/flag-state.js';
-import { $, api } from './core.js';
+import { $, api, store } from './core.js';
 import { FLOWS, nodeByQn } from './explorer.js';
 import { stepRowHtml } from './documents.js';
 import { flags, DM_TYPES, flagDialogCore, anchorLabel, ago, findNode } from './flags.js';
@@ -66,12 +66,15 @@ function propTable(groups) {
 
 // review marks: per file and exact content (git blob id), so a document the agent changes again
 // shows up unreviewed again
-const reviewed = JSON.parse(localStorage.getItem('mxide.reviewed') || '{}');
+const reviewed = store.json('reviewed', {});
 const revKey = (x) => `${x.path}@${x.blob || ''}`;
 const isReviewed = (x) => !!reviewed[revKey(x)];
 function setReviewed(x, on) {
   if (on) reviewed[revKey(x)] = new Date().toISOString(); else delete reviewed[revKey(x)];
-  localStorage.setItem('mxide.reviewed', JSON.stringify(reviewed));
+  // a mark is per content, so they only pile up: keep the newest 2,000
+  const keys = Object.keys(reviewed);
+  if (keys.length > 2000) for (const k of keys.sort((a, b) => String(reviewed[a]).localeCompare(String(reviewed[b]))).slice(0, keys.length - 2000)) delete reviewed[k];
+  store.set('reviewed', JSON.stringify(reviewed));
 }
 
 const localDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -97,12 +100,12 @@ async function openDayDiff(opts = {}) {
   dlg.querySelector('[data-a=close]').addEventListener('click', close);
   dlg.addEventListener('cancel', close);
   const dayIn = dlg.querySelector('[name=day]'), modeIn = dlg.querySelector('[name=mode]');
-  modeIn.value = localStorage.getItem('mxide.dayMode') || 'worktree';
+  modeIn.value = store.get('dayMode') || 'worktree';
   const shift = (n) => { const d = new Date(dayIn.value + 'T12:00'); d.setDate(d.getDate() + n); const v = localDay(d); if (v <= today) { dayIn.value = v; load(); } };
   dlg.querySelector('[data-a=prev]').addEventListener('click', () => shift(-1));
   dlg.querySelector('[data-a=next]').addEventListener('click', () => shift(1));
   dayIn.addEventListener('change', load);
-  modeIn.addEventListener('change', () => { localStorage.setItem('mxide.dayMode', modeIn.value); load(); });
+  modeIn.addEventListener('change', () => { store.set('dayMode', modeIn.value); load(); });
   dlg.showModal();
   let data = null, seq = 0;
 
@@ -174,7 +177,11 @@ async function openDayDiff(opts = {}) {
   }
 
   const itemOf = (el) => (el.dataset.s ? null : el.dataset.i ? data.docs[+el.dataset.i] : data.files[+el.dataset.f]);
+  // which view was asked for last: an answer that arrives after the user moved on is dropped
+  let viewSeq = 0;
+
   function showScreen() {
+    viewSeq++;
     const view = dlg.querySelector('.day-view');
     const draw = (f) => {
       if (!dlg.querySelector('.dl-screen.on')) return;
@@ -246,7 +253,9 @@ async function openDayDiff(opts = {}) {
     const view = dlg.querySelector('.day-view');
     view.innerHTML = '<div class="empty spin">Loading</div>';
     const get = (side) => (side ? api(`/api/unitat?path=${encodeURIComponent(d.path)}&side=${side}`).then((r) => r.doc).catch(() => null) : Promise.resolve(null));
+    const seq = ++viewSeq;
     const [b, a] = await Promise.all([d.status === 'A' ? null : get(data.before), d.status === 'D' ? null : get(data.after)]);
+    if (seq !== viewSeq) return;
     const node = nodeByQn.get(d.qn) || (d.kind === 'domainmodel' ? findNode('domainmodel', d.module) : null);
     const diagram = DIFF_KINDS.has(d.kind) && (a || b);
     const describable = true;
@@ -325,7 +334,13 @@ async function openDayDiff(opts = {}) {
     const view = dlg.querySelector('.day-view');
     view.innerHTML = '<div class="empty spin">Loading</div>';
     const get = (side) => (side ? api(`/api/fileat?path=${encodeURIComponent(f.path)}&side=${side}`) : Promise.resolve({ text: '' }));
-    const [b, a] = await Promise.all([f.status === 'A' ? { text: '' } : get(data.before), f.status === 'D' ? { text: '' } : get(data.after)]);
+    const seq = ++viewSeq;
+    let b, a;
+    try { [b, a] = await Promise.all([f.status === 'A' ? { text: '' } : get(data.before), f.status === 'D' ? { text: '' } : get(data.after)]); } catch (e) {
+      if (seq === viewSeq) view.innerHTML = `<div class="empty">Could not read ${esc(f.path)}: ${esc(e.message)}</div>`;
+      return;
+    }
+    if (seq !== viewSeq) return;
     view.innerHTML = `<div class="dv-head"><b>${esc(f.path)}</b> <span class="muted">${STATUS[f.status] || f.status}${f.commits.length ? ` · commits ${f.commits.map(esc).join(', ')}` : ''}</span><span class="dv-acts" style="margin-left:auto"><button data-a="rv">${isReviewed(f) ? '✓ Seen' : 'Mark seen'}</button></span></div>
       <div class="cmp-body on" style="display:block;overflow:auto">${a.binary || b.binary ? '<div class="empty">Binary file.</div>' : diffTable(b.text ?? '', a.text ?? '').replace('When flagged', 'Before').replace('<th>Now</th>', '<th>After</th>')}</div>`;
     view.querySelector('[data-a=rv]').addEventListener('click', () => toggleReviewed(f));

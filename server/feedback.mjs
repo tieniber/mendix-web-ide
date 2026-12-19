@@ -2,6 +2,7 @@
 
 import { createFlag, readFlag, saveScreenshot } from '../flags.mjs';
 import { resolveWidget } from './widgets.mjs';
+import { bad } from './http.mjs';
 import { snapshotFor } from './describe.mjs';
 import { captureShot } from './shots.mjs';
 
@@ -21,7 +22,7 @@ function cleanView(v) {
 
 async function inappFeedback(b) {
   const note = String(b.note || '').trim().slice(0, 8000);
-  if (!note) throw new Error('a note is needed');
+  if (!note) throw bad('a note is needed');
   const kind = ['bug', 'change', 'question'].includes(b.kind) ? b.kind : 'change';
   const names = Array.isArray(b.names) ? b.names : [];
   const r = resolveWidget({ names, path: String(b.href || '') });
@@ -63,7 +64,7 @@ function inappCors(req, res) {
   res.setHeader('access-control-allow-origin', o);
   res.setHeader('vary', 'origin');
   res.setHeader('access-control-allow-methods', 'POST, GET, OPTIONS');
-  res.setHeader('access-control-allow-headers', 'content-type');
+  res.setHeader('access-control-allow-headers', 'content-type, x-ide-token');
   res.setHeader('access-control-allow-private-network', 'true');
   return true;
 }

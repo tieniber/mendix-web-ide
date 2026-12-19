@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { decodeUnit } from '../bson.mjs';
 import { MPR, ROOT } from '../project.mjs';
+import { bad } from './http.mjs';
 import { unitFile, loadIndex, kindOfType, isContainer, isHidden } from '../model.mjs';
 
 // git's own id for a file's content, so a review mark follows the exact version reviewed
@@ -61,7 +62,7 @@ function readAt(rel, side) {
 const NOISE = /^(\.mendix-cache\/|\.web-ide\/|docs\/flags\/|tests\/e2e\/artifacts\/)/;
 
 async function dayDiff({ from, to, mode }) {
-  if (!ISO.test(from) || (to && !ISO.test(to))) throw new Error('from/to must be ISO times');
+  if (!ISO.test(from) || (to && !ISO.test(to))) throw bad('from/to must be ISO times');
   const rev1 = async (before) => (await run('git', ['rev-list', '-1', `--before=${before}`, 'HEAD'])).stdout.trim();
   const base = (await rev1(from)) || EMPTY_TREE;
   const headRev = to ? await rev1(to) : (await run('git', ['rev-parse', 'HEAD'])).stdout.trim();
@@ -124,9 +125,9 @@ async function rawDocs(raw, base, after, byFile = new Map()) {
 
 // One commit: what it changed, before = its parent. The phone's review screen.
 async function commitDiff(hash) {
-  if (!/^[0-9a-f]{7,40}$/.test(hash)) throw new Error('bad commit');
+  if (!/^[0-9a-f]{7,40}$/.test(hash)) throw bad('not a commit hash');
   const meta = await run('git', ['show', '-s', '--format=%H%x09%P%x09%cI%x09%s%x09%b', hash]);
-  if (meta.code !== 0) throw new Error(`no commit ${hash}`);
+  if (meta.code !== 0) throw bad(`no commit ${hash}`, 404);
   const [full, parents, at, subject, body = ''] = meta.stdout.trim().split('\t');
   const parent = parents.split(' ')[0] || EMPTY_TREE;
   const names = await run('git', ['diff', '--raw', '--no-abbrev', '--no-renames', parent, full], { timeout: 60000 });

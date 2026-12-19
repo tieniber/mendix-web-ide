@@ -1,6 +1,6 @@
 // Links to the running app, and pairing a phone.
 import { esc } from '../../shared/html.js';
-import { api, ui } from './core.js';
+import { api, ui, store, info } from './core.js';
 
 // ------------------------------------------------------------ the running app
 //
@@ -8,7 +8,7 @@ import { api, ui } from './core.js';
 // since Mendix pages without a URL can only be reached by navigating), and flag from the app with
 // a bookmarklet that loads /inapp.js from this IDE into the app's page.
 
-const appBase = () => (localStorage.getItem('mxide.appBase') || ui.defaultAppBase).replace(/\/+$/, '');
+const appBase = () => (store.get('appBase') || ui.defaultAppBase).replace(/\/+$/, '');
 
 async function openInApp(d) {
   let doc = d.finalDoc || d.unit?.doc;
@@ -25,7 +25,7 @@ async function openInApp(d) {
 function openAppDialog() {
   const dlg = document.createElement('dialog');
   dlg.className = 'appdlg';
-  const bm = `javascript:(()=>{const s=document.createElement('script');s.src='${location.origin}/inapp.js?'+Date.now();document.body.appendChild(s)})()`;
+  const bm = `javascript:(()=>{const s=document.createElement('script');s.src='${location.origin}/inapp.js?${info.feedbackToken ? `t=${info.feedbackToken}&` : ''}'+Date.now();document.body.appendChild(s)})()`;
   dlg.innerHTML = `<form method="dialog">
     <h3>Running app</h3>
     <label>App address <input name="base" value="${esc(appBase())}" size="34"></label>
@@ -38,7 +38,7 @@ function openAppDialog() {
     <p class="r"><button value="ok" class="primary">Done</button></p></form>`;
   document.body.appendChild(dlg);
   const inp = dlg.querySelector('[name=base]');
-  const save = () => { const v = inp.value.trim(); if (/^https?:\/\//.test(v)) localStorage.setItem('mxide.appBase', v); };
+  const save = () => { const v = inp.value.trim(); if (/^https?:\/\//.test(v)) store.set('appBase', v); };
   inp.addEventListener('change', save);
   dlg.querySelector('[data-a=open]').addEventListener('click', () => { save(); window.open(appBase() + '/', 'mxapp'); });
   dlg.querySelector('.bmk').addEventListener('click', (e) => { e.preventDefault(); alert('Drag it to the bookmarks bar, then click it while the app is open.'); });

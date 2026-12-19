@@ -72,6 +72,8 @@ test('archive: closed flags and their pictures move out of the list, and come ba
   flags.updateFlag(done.id, { status: 'done' });
   flags.updateFlag(ok.id, { status: 'done', reviewed: true });
   flags.saveScreenshot(ok.id, 'data:image/png;base64,iVBORw0KGgo=');
+  // a flag from before pictures left git has its picture beside it
+  fs.renameSync(path.join(flags.PICTURE_DIR, ok.id + '.png'), path.join(flags.FLAG_DIR, ok.id + '.png'));
   assert.deepEqual(flags.archiveFlags(), [], 'nothing is 30 days old yet');
   const moved = flags.archiveFlags({ before: '2100-01-01' }).sort();
   assert.deepEqual(moved, [wont.id, ok.id].sort(), 'only what is closed: approved, or won\'t fix');

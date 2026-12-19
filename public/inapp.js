@@ -3,7 +3,10 @@
 // and a small form sends the note to the IDE as a flag on that widget. Esc cancels.
 (() => {
   if (window.__mxideFlag) return window.__mxideFlag.start();
-  const IDE = new URL(document.currentScript?.src || 'http://localhost:4317/inapp.js').origin;
+  const SRC = new URL(document.currentScript?.src || 'http://localhost:4317/inapp.js');
+  const IDE = SRC.origin;
+  // the IDE's feedback token, when the project has one: the bookmarklet carries it
+  const TOKEN = SRC.searchParams.get('t') || '';
   const css = `
     .mxide-hl { outline: 2px solid #d92d20 !important; outline-offset: 1px !important; cursor: crosshair !important; }
     .mxide-bar, .mxide-box { position: fixed; z-index: 2147483647; font: 13px/1.4 system-ui, sans-serif; color: #1d2939; }
@@ -27,7 +30,7 @@
     return out;
   };
   const setHl = (el) => { hl?.classList.remove('mxide-hl'); hl = el; hl?.classList.add('mxide-hl'); };
-  const post = (p, body) => fetch(IDE + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error || r.status); return j; });
+  const post = (p, body) => fetch(IDE + p, { method: 'POST', headers: { 'content-type': 'application/json', ...(TOKEN ? { 'x-ide-token': TOKEN } : {}) }, body: JSON.stringify(body) }).then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error || r.status); return j; });
 
   function stop() {
     on = false;

@@ -80,6 +80,9 @@ Every name below is in that module.
   microflows below create and change notes.
 - String constant **`IdeUrl`**, default **empty**. Empty means feedback is off: the ⚑ never
   appears and the server answers `off` to everything.
+- String constant **`IdeToken`**, default **empty**. When it is not empty, every call to the IDE
+  below carries the header `X-Ide-Token: <IdeToken>`. The IDE refuses calls without it once the
+  project has a token (section 5).
 
 ### 2. The server microflow: `ACT_Feedback_Handle`
 
@@ -171,6 +174,10 @@ pages use**, not on pages. Find the layouts by asking which layouts the app's pa
   configuration, or however the project overrides a constant for a local run. Leave the default
   empty, so a deployed app has the button off without anyone remembering to turn it off. If the
   IDE runs on another port, use that one.
+- Run `mendix-web-ide-flags feedback-token` in the project (`node <ide>/bin/mendix-web-ide-flags.mjs
+  feedback-token`): it makes the project's feedback token and prints it. Set **`IdeToken`** to it
+  the same way as `IdeUrl`, for local runs only; never as the constant's default, which is
+  committed. Without this step anything that can reach the IDE can leave feedback.
 - The web IDE must run with `--app-url` pointing at the app (and `--lan` if testers use phones),
   and the app server must be able to reach the IDE on loopback. See the `web-ide` skill.
 
@@ -193,8 +200,9 @@ Do all of these, and say what each showed:
 3. Send a note on a widget. It appears as a flag in the IDE (`docs/flags/F-*.json`), anchored to
    that widget's page or snippet, with `context.user` = the tester. "My feedback" lists it as
    Waiting.
-   The flag has the tester's screenshot (`docs/flags/<id>.jpg`, the widget boxed in red) and,
-   with demo users on, a *before* picture (`<id>.before.jpg`) within a few seconds.
+   The flag has the tester's screenshot (`.web-ide/pictures/<id>.jpg`, the widget boxed in red)
+   and, with demo users on, a *before* picture (`<id>.before.jpg`) within a few seconds.
+   With `IdeToken` emptied, sending a note fails: the IDE answers 403.
 4. Stop the IDE, send another: the toast says it was saved; restart the IDE, open "My
    feedback": it is sent now.
 5. Ask a question on a flag (`mendix-web-ide-flags ask <id> "…"`): "My feedback" shows it with an
@@ -207,7 +215,7 @@ wherever `IdeUrl` is empty.
 
 Point each layout's snippet call back at `Atlas_Core.FeedbackWidget` (or delete the one you
 added), remove `DevFeedback.User` from the user roles, delete the `DevFeedback` module and
-`theme/web/js/html2canvas.min.js`, and remove the constant override from the run configuration.
+`theme/web/js/html2canvas.min.js`, and remove the constant overrides from the run configuration.
 Deleting the module drops the `FeedbackNote` table and its rows: say so before doing it.
 
 ## The IDE's side

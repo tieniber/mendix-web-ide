@@ -1,6 +1,6 @@
 // What is open (the address, the tabs) kept across reloads, and the watch for model changes.
 import { isClosed } from '../../shared/flag-state.js';
-import { $, api, ui } from './core.js';
+import { $, api, ui, store } from './core.js';
 import { loadTree } from './explorer.js';
 import { docs, active, activeDoc, openDoc, reloadDoc, activate } from './documents.js';
 import { showPanel, loadTypes } from './panels.js';
@@ -24,8 +24,9 @@ async function watchModel() {
   if (s === modelStamp) { settling = null; return; }
   if (settling !== s) { settling = s; return; }
   settling = null;
-  modelStamp = s;
-  await modelChanged();
+  // only a change that was taken in counts as seen: if the server does not answer now, the next
+  // tick finds the stamp still different and tries again
+  try { await modelChanged(); modelStamp = s; } catch { /* next tick */ }
 }
 
 async function modelChanged() {
@@ -78,7 +79,7 @@ function setHash() {
 }
 function saveTabs() {
   if (ui.restoring) return;
-  localStorage.setItem('mxide.tabs', JSON.stringify({ tabs: [...docs.values()].map((d) => ({ type: d.node.type, qn: d.node.qualifiedName || d.node.label, view: d.view })), active }));
+  store.set('tabs', JSON.stringify({ tabs: [...docs.values()].map((d) => ({ type: d.node.type, qn: d.node.qualifiedName || d.node.label, view: d.view })), active }));
   setHash();
 }
 async function openFromHash() {
@@ -102,7 +103,7 @@ async function openFromHash() {
 }
 async function restoreWorkspace() {
   let saved = null;
-  try { saved = JSON.parse(localStorage.getItem('mxide.tabs')); } catch { /* none */ }
+  try { saved = JSON.parse(store.get('tabs')); } catch { /* none */ }
   ui.restoring = true;
   try {
     for (const t of saved?.tabs || []) { const n = findNode(t.type, t.qn); if (n) await openDoc(n, t.view); }

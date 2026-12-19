@@ -2,7 +2,7 @@
 import { attention } from '../../shared/flag-state.js';
 import { showPanel } from './panels.js';
 import { openFlag, anchorLabel, renderFlags } from './flags.js';
-import { ui } from './core.js';
+import { ui, store } from './core.js';
 
 // ------------------------------------------------------------ notifications
 
@@ -10,10 +10,10 @@ import { ui } from './core.js';
 
 
 
-const notifyOn = () => localStorage.getItem('mxide.notify') === '1' && 'Notification' in window && Notification.permission === 'granted';
+const notifyOn = () => store.get('notify') === '1' && 'Notification' in window && Notification.permission === 'granted';
 async function toggleNotify() {
-  if (notifyOn()) localStorage.setItem('mxide.notify', '0');
-  else if ('Notification' in window && (await Notification.requestPermission()) === 'granted') localStorage.setItem('mxide.notify', '1');
+  if (notifyOn()) store.set('notify', '0');
+  else if ('Notification' in window && (await Notification.requestPermission()) === 'granted') store.set('notify', '1');
   else alert('This browser did not allow notifications. The tab title still shows how many flags wait on you.');
   renderFlags();
 }
