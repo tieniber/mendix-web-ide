@@ -173,7 +173,7 @@ async function handle(req, res) {
     if (url.pathname === '/api/ask' && req.method === 'POST') return send(res, 200, startAsk(await readBody(req)));
     const am = /^\/api\/ask\/(\d+)$/.exec(url.pathname);
     if (am) { const r = asks.get(am[1]); return r ? send(res, 200, askView(r)) : send(res, 404, { error: 'no such question' }); }
-    if (url.pathname === '/api/problems') return send(res, 200, await problems());
+    if (url.pathname === '/api/problems') return send(res, 200, await problems({ fresh: q.fresh === '1' }));
     if (url.pathname === '/api/refs') return send(res, 200, refsTo(String(q.qn || '')));
     if (url.pathname === '/api/search') return send(res, 200, searchModel(String(q.q || '').slice(0, 200)));
     if (url.pathname === '/api/revat') return send(res, 200, { rev: await revAt(String(q.time || '')) });

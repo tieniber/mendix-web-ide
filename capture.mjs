@@ -12,18 +12,17 @@
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
+import { fileURLToPath } from 'node:url';
 
 // Playwright is not a dependency of the IDE: use whichever copy this machine already has.
 function loadPlaywright() {
-  const home = os.homedir();
-  // the server runs this with the project folder as cwd, so a project's own tests/e2e Playwright is found
-  const tries = [process.env.PW_DIR, path.resolve(process.cwd(), 'tests', 'e2e')].filter(Boolean);
-  try { for (const d of fs.readdirSync(path.join(home, 'Projects'))) tries.push(path.join(home, 'Projects', d)); } catch { /* none */ }
+  // In this order, and nowhere else: PW_DIR, the project's tests/e2e, the project (the server runs
+  // this with the project folder as cwd), the IDE's own folder.
+  const tries = [process.env.PW_DIR, path.resolve(process.cwd(), 'tests', 'e2e'), process.cwd(), path.dirname(fileURLToPath(import.meta.url))].filter(Boolean);
   for (const dir of tries) {
     try { return createRequire(path.join(dir, 'noop.js'))('playwright'); } catch { /* next */ }
   }
-  throw new Error('Playwright is not installed anywhere this script looks (set PW_DIR to a folder with node_modules/playwright).');
+  throw new Error('No picture: Playwright was not found. Set PW_DIR to a folder that has node_modules/playwright (or install it in the project\'s tests/e2e) and start the IDE again.');
 }
 
 const job = JSON.parse(fs.readFileSync(0, 'utf8'));

@@ -27,13 +27,23 @@ async function slot(fn) {
   try { return await fn(); } finally { running--; waiting.shift()?.(); }
 }
 
-let probed = null;
+// A failure is not kept for good: the CLI may be installed, or its path fixed, while the IDE runs.
+export const RETRY_MS = 30000;
+let probed = null, probedAt = 0, probeFailed = false;
 // { ok, version } or { ok: false, why }
 export function mendixCli() {
   if (!MENDIX) return Promise.resolve({ ok: false, why: 'The Mendix CLI is switched off (MXIDE_MENDIX=off).' });
-  return (probed ||= exec(['--version'], { timeout: 15000 }).then((r) => (r.code === 0
-    ? { ok: true, version: r.stdout.trim().split('\n')[0] }
-    : { ok: false, why: r.missing ? 'The Mendix CLI (mendix) is not installed, or not on PATH.' : `mendix --version failed: ${(r.stderr || r.stdout).trim().split('\n')[0]}` })));
+  if (probed && probeFailed && Date.now() - probedAt > RETRY_MS) probed = null;
+  if (!probed) {
+    probeFailed = false;
+    probed = exec(['--version'], { timeout: 15000 }).then((r) => {
+      probedAt = Date.now();
+      if (r.code === 0) return { ok: true, version: r.stdout.trim().split('\n')[0] };
+      probeFailed = true;
+      return { ok: false, why: r.missing ? `The Mendix CLI (${MENDIX}) is not installed, or not on PATH.` : `mendix --version failed: ${(r.stderr || r.stdout).trim().split('\n')[0]}` };
+    });
+  }
+  return probed;
 }
 
 // ---------- s-expressions ----------
@@ -119,7 +129,7 @@ export function view(kind, qn, { mpr = MPR, stamp = 0 } = {}) {
   const key = `${stamp}|${mpr}|${kind}|${qn}`;
   if (!views.has(key)) {
     if (views.size > 300) views.clear();
-    views.set(key, (async () => {
+    const p = (async () => {
       if (!(await mendixCli()).ok) return null;
       const body = VIEW[kind](qn);
       const script = STEPS[kind] ? `(list ${body} (map element-id (microflow-steps ${ref(qn, STEPS[kind])})))` : body;
@@ -135,7 +145,10 @@ export function view(kind, qn, { mpr = MPR, stamp = 0 } = {}) {
         for (const x of d[0]) if (Array.isArray(x) && /^\d+$/.test(x[0])) stepText[x[0]] = pretty(x);
         return { text: pretty(d[0]) + '\n', steps, stepText };
       } catch { return null; }
-    })());
+    })();
+    views.set(key, p);
+    // "it cannot" is not kept: the next request asks again (the CLI may be back, a busy project free)
+    p.then((v) => { if (!v && views.get(key) === p) views.delete(key); });
   }
   return views.get(key);
 }
