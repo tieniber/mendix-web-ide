@@ -84,6 +84,26 @@ export function makeProject() {
       { $ID: id(), $Type: 'Forms$ActionButton', Name: 'btnSave', CaptionTemplate: { $ID: id(), $Type: 'Forms$ClientTemplate', Template: text('Save the order') },
         Action: { $ID: id(), $Type: 'Forms$MicroflowAction', MicroflowSettings: { $ID: id(), $Type: 'Forms$MicroflowSettings', Microflow: 'Shop.ACT_Save' } } },
     ] }] } }, M, 'Documents');
+  // how Order_Edit is reached by tapping: straight from Home (btnOpen), through a flow that calls
+  // the flow that shows it (btnGo), and Home itself from a snippet (btnHome)
+  const shows = (name, page) => ({ $ID: id(), $Type: 'Microflows$Microflow', Name: name, AllowedModuleRoles: [], MicroflowReturnType: { $ID: id(), $Type: 'DataTypes$VoidType' },
+    ObjectCollection: { $ID: id(), $Type: 'Microflows$MicroflowObjectCollection', Objects: [
+      { $ID: id(), $Type: 'Microflows$ActionActivity', RelativeMiddlePoint: '300;200', Size: '120;60', Caption: '',
+        Action: page.includes('SUB_') ? { $ID: id(), $Type: 'Microflows$MicroflowCallAction', MicroflowCall: { $ID: id(), $Type: 'Microflows$MicroflowCall', Microflow: page, ParameterMappings: [] } }
+          : { $ID: id(), $Type: 'Microflows$ShowFormAction', FormSettings: { $ID: id(), $Type: 'Forms$FormSettings', Form: page } } },
+    ] }, Flows: [] });
+  add(shows('SUB_Show', 'Shop.Order_Edit'), M, 'Documents');
+  add(shows('ACT_Go', 'Shop.SUB_Show'), M, 'Documents');
+  const button = (name, action) => ({ $ID: id(), $Type: 'Forms$ActionButton', Name: name, CaptionTemplate: { $ID: id(), $Type: 'Forms$ClientTemplate', Template: text(name) }, Action: { $ID: id(), ...action } });
+  const opens = (page) => ({ $Type: 'Forms$FormAction', FormSettings: { $ID: id(), $Type: 'Forms$FormSettings', Form: page } });
+  add({ $ID: id(), $Type: 'Forms$Page', Name: 'Home', Url: 'home', Title: text('Home'), AllowedModuleRoles: ['Shop.User'],
+    FormCall: { $ID: id(), $Type: 'Forms$LayoutCall', Form: 'Shop.Main', Arguments: [{ $ID: id(), $Type: 'Forms$FormCallArgument', Parameter: 'Shop.Main.Content', Widgets: [
+      { $ID: id(), $Type: 'Forms$DivContainer', Name: 'boxNav', Widgets: [
+        button('btnOpen', opens('Shop.Order_Edit')),
+        button('btnGo', { $Type: 'Forms$MicroflowAction', MicroflowSettings: { $ID: id(), $Type: 'Forms$MicroflowSettings', Microflow: 'Shop.ACT_Go' } }),
+      ] },
+    ] }] } }, M, 'Documents');
+  add({ $ID: id(), $Type: 'Forms$Snippet', Name: 'Menu', Widgets: [button('btnHome', opens('Shop.Home'))] }, M, 'Documents');
   add({ $ID: id(), $Type: 'Security$ProjectSecurity', EnableDemoUsers: true, AdminPassword: 'adminsecret', SecurityLevel: 'CheckEverything',
     UserRoles: [{ $ID: id(), $Type: 'Security$UserRole', Name: 'Clerk', ModuleRoles: ['Shop.User'] }],
     DemoUsers: [{ $ID: id(), $Type: 'Security$DemoUserImpl', UserName: 'demo_clerk', Password: 'demosecret', UserRoles: ['Clerk'] }] }, P, 'ProjectDocuments');

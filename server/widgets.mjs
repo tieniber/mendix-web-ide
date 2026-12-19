@@ -1,6 +1,4 @@
-import fs from 'node:fs';
-import { decodeUnit } from '../bson.mjs';
-import { loadIndex, unitFile } from '../model.mjs';
+import { loadIndex } from '../model.mjs';
 
 // ---------- flagging from the running app ----------
 //
@@ -29,35 +27,18 @@ let openIx = { stamp: null, byPage: new Map(), docOf: new Map() };
 function openerIndex() {
   const ix = loadIndex();
   if (openIx.stamp === ix.stamp) return openIx;
+  // the index already holds each flow's shows and calls and each widget that opens something
+  // (model.mjs, summarize): no document is read here
   const flowShows = new Map(), flowCalls = new Map(), widgets = [], docOf = new Map();
-  const add = (m, k, v) => { if (!m.has(k)) m.set(k, new Set()); m.get(k).add(v); };
   for (const u of ix.units.values()) {
-    const isFlow = u.type === 'Microflows$Microflow' || u.type === 'Microflows$Nanoflow';
-    const isForm = u.type === 'Forms$Page' || u.type === 'Forms$Snippet' || u.type === 'Forms$Layout';
-    if (!isFlow && !isForm) continue;
-    let doc; try { doc = decodeUnit(fs.readFileSync(unitFile(u.id))); } catch { continue; }
     const qn = `${u.module}.${u.name}`;
-    if (isForm) docOf.set(qn, u.type === 'Forms$Page' ? 'page' : 'part');
-    const walk = (o, owner) => {
-      if (!o || typeof o !== 'object') return;
-      if (Array.isArray(o)) return o.forEach((x) => walk(x, owner));
-      const t = String(o.$Type || '');
-      const form = o.FormSettings?.Form || (typeof o.Form === 'string' ? o.Form : null);
-      if (isFlow) {
-        if (t === 'Microflows$ShowFormAction' && form) add(flowShows, qn, form);
-        const sub = o.MicroflowCall?.Microflow || o.NanoflowCall?.Nanoflow;
-        if (/CallAction$/.test(t) && typeof sub === 'string') add(flowCalls, qn, sub);
-      } else if (owner && /Action$/.test(t)) {
-        const flow = o.Nanoflow || o.MicroflowSettings?.Microflow || null;
-        if (form) widgets.push({ name: owner, doc: qn, page: form });
-        else if (typeof flow === 'string') widgets.push({ name: owner, doc: qn, flow });
-      }
-      const next = isForm && o.Name && o.$Type && o !== doc ? o.Name : owner;
-      for (const [k, v] of Object.entries(o)) if (k !== '$ID') walk(v, next);
-    };
-    walk(doc, null);
+    if (u.shows) flowShows.set(qn, u.shows);
+    if (u.calls) flowCalls.set(qn, u.calls);
+    if (!u.opens) continue;
+    docOf.set(qn, u.type === 'Forms$Page' ? 'page' : 'part');
+    for (const w of u.opens) widgets.push({ ...w, doc: qn });
   }
-  const shows = (f) => new Set([...(flowShows.get(f) || []), ...[...(flowCalls.get(f) || [])].flatMap((g) => [...(flowShows.get(g) || [])])]);
+  const shows = (f) => new Set([...(flowShows.get(f) || []), ...(flowCalls.get(f) || []).flatMap((g) => flowShows.get(g) || [])]);
   const byPage = new Map();
   for (const w of widgets) for (const pg of w.page ? [w.page] : shows(w.flow)) {
     if (pg === w.doc) continue;

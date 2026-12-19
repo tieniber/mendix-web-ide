@@ -14,7 +14,6 @@ import { decodeUnit, uuidFromLE } from './bson.mjs';
 import { MPR, ROOT } from './project.mjs';
 
 export const CONTENTS = path.join(ROOT, 'mprcontents');
-export const stamp = () => fs.statSync(MPR).mtimeMs;
 export const unitFile = (id) => path.join(CONTENTS, id.slice(0, 2), id.slice(2, 4), id + '.mxunit');
 export const unitHash = (buf) => crypto.createHash('sha1').update(buf).digest('hex');
 
@@ -96,17 +95,44 @@ function summarize(doc) {
     case 'Navigation$NavigationDocument':
       u.profiles = (doc.Profiles || []).map((p) => ({ name: p.Name || p.Kind, home: p.HomePage?.Page || p.HomePage?.Microflow || '', menu: menuItems(p.Menu?.Items) }));
       break;
+    case 'Microflows$Microflow': case 'Microflows$Nanoflow': {
+      // the pages it shows and the flows it calls: how a page is reached by tapping (server/widgets.mjs)
+      const shows = new Set(), calls = new Set();
+      const edges = (o) => {
+        if (!o || typeof o !== 'object') return;
+        if (Array.isArray(o)) return o.forEach(edges);
+        const t = String(o.$Type || '');
+        const form = o.FormSettings?.Form || (typeof o.Form === 'string' ? o.Form : null);
+        if (t === 'Microflows$ShowFormAction' && form) shows.add(form);
+        const sub = o.MicroflowCall?.Microflow || o.NanoflowCall?.Nanoflow;
+        if (/CallAction$/.test(t) && typeof sub === 'string') calls.add(sub);
+        for (const [k, v] of Object.entries(o)) if (k !== '$ID') edges(v);
+      };
+      edges(doc);
+      if (shows.size) u.shows = [...shows];
+      if (calls.size) u.calls = [...calls];
+      break;
+    }
     case 'Forms$Page': case 'Forms$Snippet': case 'Forms$Layout': {
-      // the names of its widgets: a click in the running app is matched against these
+      // the names of its widgets: a click in the running app is matched against these.
+      // `opens`: which of them open a page, directly or through a flow, for the same tap routes
       u.url = doc.Url || '';
       u.widgets = new Map();
-      const names = (o) => {
+      u.opens = [];
+      const names = (o, owner) => {
         if (!o || typeof o !== 'object') return;
-        if (Array.isArray(o)) return o.forEach(names);
+        if (Array.isArray(o)) return o.forEach((x) => names(x, owner));
         if (o.Name && o.$Type && o !== doc) u.widgets.set(o.Name, String(o.$Type).split('$').pop());
-        for (const [k, v] of Object.entries(o)) if (k !== '$ID') names(v);
+        if (owner && /Action$/.test(String(o.$Type || ''))) {
+          const form = o.FormSettings?.Form || (typeof o.Form === 'string' ? o.Form : null);
+          const flow = o.Nanoflow || o.MicroflowSettings?.Microflow || null;
+          if (form) u.opens.push({ name: owner, page: form });
+          else if (typeof flow === 'string') u.opens.push({ name: owner, flow });
+        }
+        const next = o.Name && o.$Type && o !== doc ? o.Name : owner;
+        for (const [k, v] of Object.entries(o)) if (k !== '$ID') names(v, next);
       };
-      names(doc);
+      names(doc, null);
       break;
     }
     default:
@@ -116,7 +142,17 @@ function summarize(doc) {
 
 // ---------- index ----------
 
-let index = null; // { stamp, units: Map<id, unit>, byKey: Map<'kind:qn', id>, types, retryAt, retries }
+let index = null; // { mtime, rev, stamp, units: Map<id, unit>, byKey: Map<'kind:qn', id>, types, retryAt, retries }
+
+// When the .mpr was last written. While it is being replaced it may not be there for an instant:
+// then the model is what it was.
+function mprTime() {
+  try { return fs.statSync(MPR).mtimeMs; } catch (e) { if (index) return index.mtime; throw e; }
+}
+
+// The model's version, for "has it changed?": the .mpr's write time, plus a count of the times
+// units turned out to have changed without it (see the second look in loadIndex).
+export const stamp = () => loadIndex().stamp;
 
 function moduleOf(units, u) {
   let cur = u;
@@ -132,8 +168,8 @@ const PROJECT_QN = { 'Navigation$NavigationDocument': 'Navigation', 'Settings$Pr
 export const qnOf = (u) => (u.type === 'DomainModels$DomainModel' ? u.module : u.module && u.name ? `${u.module}.${u.name}` : u.name || PROJECT_QN[u.type] || null);
 
 export function loadIndex() {
-  const s = stamp();
-  if (index && index.stamp === s && !(index.retryAt && Date.now() >= index.retryAt)) return index;
+  const s = mprTime();
+  if (index && index.mtime === s && !(index.retryAt && Date.now() >= index.retryAt)) return index;
   const t0 = Date.now();
   let rows;
   try {
@@ -173,9 +209,16 @@ export function loadIndex() {
     else if (qn && u.module) byKey.set(`${u.kind}:${qn}`, u.id);
     else if (['navigation', 'settings', 'projectsecurity'].includes(u.kind)) byKey.set(u.kind, u.id);
   }
-  const retries = failed ? (index?.stamp === s ? (index.retries || 0) + 1 : 1) : 0;
-  index = { stamp: s, units, byKey, types: buildTypes(units), tree: null, retries, retryAt: failed && retries <= 5 ? Date.now() + 1500 : null };
-  console.log(`indexed ${units.size} units (${read} read${failed ? `, ${failed} unreadable` : ''}) in ${Date.now() - t0} ms`);
+  const same = index?.mtime === s;
+  const retries = failed ? (same ? (index.retries || 0) + 1 : 1) : 0;
+  // A second look, a moment after every change: a unit file written after the .mpr (a save or a
+  // checkout still going) was read too early, or not at all. What that look finds counts as a
+  // change of its own (rev), so open pages refresh, and it looks once more until nothing moves.
+  const moved = same && (read > 0 || units.size !== index.units.size);
+  const rev = same ? index.rev + (moved ? 1 : 0) : 0;
+  const again = (failed && retries <= 5) || !same || moved;
+  if (!same || moved || failed) console.log(`indexed ${units.size} units (${read} read${failed ? `, ${failed} unreadable` : ''}) in ${Date.now() - t0} ms`);
+  index = { mtime: s, rev, stamp: `${s}.${rev}`, units, byKey, types: buildTypes(units), tree: same && !moved && !failed ? index.tree : null, retries, retryAt: again ? Date.now() + 1500 : null };
   return index;
 }
 

@@ -77,6 +77,20 @@ test('steps: a decision nothing leaves yet ends the flow instead of throwing', a
   assert.ok(steps.some((x) => x.id === 'd'), 'the decision is listed');
 });
 
+test('tap routes: which widgets open a page, straight or through a flow, read from the index alone', async () => {
+  const ix = model.loadIndex();
+  const sum = (kind, qn) => ix.units.get(model.unitFor(kind, qn).id);
+  assert.deepEqual(sum('page', 'Shop.Home').opens, [{ name: 'btnOpen', page: 'Shop.Order_Edit' }, { name: 'btnGo', flow: 'Shop.ACT_Go' }]);
+  assert.deepEqual(sum('microflow', 'Shop.SUB_Show').shows, ['Shop.Order_Edit']);
+  assert.deepEqual(sum('microflow', 'Shop.ACT_Go').calls, ['Shop.SUB_Show']);
+  const { routesTo, resolveWidget } = await import('../server/widgets.mjs');
+  // shortest first; a widget on another page needs that page reached first (btnHome, on a snippet)
+  assert.deepEqual(routesTo('Shop.Order_Edit'), [['btnOpen'], ['btnGo'], ['btnHome', 'btnOpen'], ['btnHome', 'btnGo']]);
+  assert.deepEqual(routesTo('Shop.Home'), [['btnHome']]);
+  assert.deepEqual(routesTo('Shop.Nowhere'), []);
+  assert.equal(resolveWidget({ names: ['btnGo', 'boxNav'], path: '/p/home' }).doc.qn, 'Shop.Home');
+});
+
 test('the index re-reads only what changed, and tries a half-written unit again', async () => {
   const bump = () => { const t = new Date(Date.now() + 5000 + Math.random() * 1e6); fs.utimesSync(fx.mpr, t, t); };
   const file = fx.files.SUB_Check;
@@ -93,4 +107,24 @@ test('the index re-reads only what changed, and tries a half-written unit again'
   fs.writeFileSync(file, good);
   await new Promise((r) => setTimeout(r, 1600));
   assert.ok(model.unitFor('microflow', 'Shop.SUB_Check'), 'read again without the model stamp changing');
+});
+
+test('a unit written after the .mpr is found on the second look, and counts as a change', async () => {
+  const file = fx.files.SUB_Check;
+  const good = fs.readFileSync(file);
+  const t = new Date(Date.now() + 2e7); fs.utimesSync(fx.mpr, t, t); // the .mpr is written first...
+  const first = model.stamp();
+  assert.ok(model.loadIndex().retryAt, 'a second look is planned after every change');
+  const doc = decodeUnit(good);
+  fs.writeFileSync(file, encodeUnit({ ...doc, Documentation: 'Written late, after the index looked.' })); // ...its unit a moment later
+  assert.equal(model.stamp(), first, 'not noticed before the second look');
+  assert.deepEqual(model.searchModel('written late'), []);
+  await new Promise((r) => setTimeout(r, 1600));
+  assert.notEqual(model.stamp(), first, 'open pages are told the model changed');
+  assert.equal(model.searchModel('written late')[0].qn, 'Shop.SUB_Check');
+  const settled = model.stamp();
+  await new Promise((r) => setTimeout(r, 1600));
+  assert.equal(model.stamp(), settled, 'and it comes to rest');
+  assert.equal(model.loadIndex().retryAt, null);
+  fs.writeFileSync(file, good);
 });
