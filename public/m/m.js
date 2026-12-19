@@ -758,7 +758,7 @@ function stepSheet(s, ctx) {
     ${opWord ? `<div class="small" style="font-weight:600;color:${s.op === '+' ? 'var(--add-ink)' : s.op === '-' ? 'var(--del-ink)' : '#b54708'}">${opWord}</div>` : ''}
     ${s.detail ? `<div class="mono" style="color:var(--ink);white-space:pre-wrap">${esc(s.detail)}</div>` : ''}
     ${goes ? `<a class="btn" href="${goes}" ${on(() => { closeSheet(); location.hash = goes; })}>Go to ${esc(short(s.goes))} ${svg(I.chev, 16)}</a>` : s.goes ? `<div class="small muted">Goes to ${esc(s.goes)}</div>` : ''}
-    ${flags.map((f) => `<a class="card" style="margin:0;width:100%" href="#/flag/${f.id}" ${on(() => { closeSheet(); location.hash = `#/flag/${f.id}`; })}><span class="b"><span class="meta"><span class="chip ${f.status}">${STATUS_LABEL[f.status]}</span></span><span class="ttl">${esc(f.note)}</span></span></a>`).join('')}
+    ${flags.map((f) => `<a class="card" style="margin:0;width:100%" href="#/flag/${f.id}" ${on(() => { closeSheet(); location.hash = `#/flag/${f.id}`; })}><span class="b"><span class="meta"><span class="chip ${esc(f.status)}">${esc(STATUS_LABEL[f.status])}</span></span><span class="ttl">${esc(f.note)}</span></span></a>`).join('')}
     ${props ? `<details${s.op === '~' ? ' open' : ''}><summary class="small" style="min-height:32px">Properties</summary>${props}</details>` : ''}
     <div id="askout"></div>
     <div class="row">

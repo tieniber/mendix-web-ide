@@ -50,17 +50,35 @@ const file = (id) => {
   return path.join(FLAG_DIR, id + '.json');
 };
 
+// A flag file is data from the repository (a pull, a hand edit), not something to trust: only a
+// file that has a flag's shape is a flag, and the fields the pages put into markup are held to
+// their known values. Anything else in docs/flags/ is left alone and not listed.
+function valid(f, name) {
+  if (!f || typeof f !== 'object' || typeof f.id !== 'string' || !ID.test(f.id) || f.id + '.json' !== name) return null;
+  if (!STATUSES.includes(f.status) || !KINDS.includes(f.kind) || typeof f.created !== 'string') return null;
+  if (!f.anchor || typeof f.anchor !== 'object' || !f.anchor.doc || typeof f.anchor.doc !== 'object') return null;
+  f.note = String(f.note ?? '');
+  f.snapshot = String(f.snapshot ?? '');
+  f.anchor.element = f.anchor.element && typeof f.anchor.element === 'object' ? f.anchor.element : null;
+  f.thread = (Array.isArray(f.thread) ? f.thread : []).filter((m) => m && typeof m === 'object')
+    .map((m) => ({ ...m, by: m.by === 'agent' ? 'agent' : 'user', text: String(m.text ?? '') }));
+  if (f.screenshot != null && !/^F-[\w-]+\.(png|jpg)$/.test(f.screenshot)) delete f.screenshot;
+  return f;
+}
+
 export function listFlags() {
   if (!fs.existsSync(FLAG_DIR)) return [];
   return fs.readdirSync(FLAG_DIR)
     .filter((f) => f.endsWith('.json'))
-    .map((f) => { try { return JSON.parse(fs.readFileSync(path.join(FLAG_DIR, f), 'utf8')); } catch { return null; } })
+    .map((f) => { try { return valid(JSON.parse(fs.readFileSync(path.join(FLAG_DIR, f), 'utf8')), f); } catch { return null; } })
     .filter(Boolean)
     .sort((a, b) => a.created.localeCompare(b.created));
 }
 
 export function readFlag(id) {
-  return JSON.parse(fs.readFileSync(file(id), 'utf8'));
+  const f = valid(JSON.parse(fs.readFileSync(file(id), 'utf8')), id + '.json');
+  if (!f) throw Object.assign(new Error(`${id} is not a readable flag (its file in docs/flags/ does not have a flag's shape)`), { status: 400 });
+  return f;
 }
 
 function write(f) {

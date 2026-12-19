@@ -870,7 +870,7 @@ function flagsInProps(d) {
   const here = flags.filter((f) => flagOnDoc(f, d) && (sel ? f.anchor.element && anchorObjectId(d, f.anchor.element) === id : !f.anchor.element));
   const box = document.createElement('div');
   box.className = 'flagbox';
-  box.innerHTML = `<div class="sub">Flags</div>${here.map((f) => `<div class="fl s-${f.status}" data-id="${f.id}"><span class="chip">${esc(stateOf(f)[1])}</span> ${esc(firstLine(f.note))}</div>`).join('') || '<p class="muted" style="margin:2px 0 6px">None.</p>'}
+  box.innerHTML = `<div class="sub">Flags</div>${here.map((f) => `<div class="fl s-${esc(f.status)}" data-id="${esc(f.id)}"><span class="chip">${esc(stateOf(f)[1])}</span> ${esc(firstLine(f.note))}</div>`).join('') || '<p class="muted" style="margin:2px 0 6px">None.</p>'}
     <button data-a="flag">⚑ Flag ${sel ? 'this ' + esc(sel.element.kind) : 'this document'}…</button>`;
   box.querySelector('[data-a=flag]').addEventListener('click', () => flagDialog(d, sel));
   box.querySelectorAll('.fl').forEach((x) => x.addEventListener('click', () => { openFlag.add(x.dataset.id); flagFilter = 'all'; showPanel('flags'); renderFlags(x.dataset.id); }));
@@ -907,17 +907,26 @@ function renderFlags(focusId) {
   const heads = new Map(grouped.filter(([h]) => h).map(([h, l]) => [l[0].id, `${h} (${l.length})`]));
   const p = $('#panel-flags');
   const keepScroll = p.scrollTop;
+  // the panel is rebuilt whenever a flag changes: carry over a reply being typed, and the caret
+  const drafts = new Map();
+  let typing = null;
+  p.querySelectorAll('li.flag').forEach((li) => {
+    const t = li.querySelector('form.reply textarea');
+    if (!t) return;
+    if (t.value) drafts.set(li.dataset.id, t.value);
+    if (document.activeElement === t) typing = { id: li.dataset.id, start: t.selectionStart, end: t.selectionEnd };
+  });
   p.innerHTML = `<div class="chg-bar"><span class="seg">${[['open', `Open (${live.length})`], ['closed', 'Closed'], ['all', 'All']].map(([k, l]) => `<button data-filter="${k}" class="${flagFilter === k ? 'on' : ''}">${l}</button>`).join('')}</span>
       <button data-a="flag-app" title="A flag on the app as a whole, not on one document">⚑ Flag the app</button>
       <button data-a="notify" title="Desktop notifications when the agent asks something or finishes a flag">${notifyOn() ? '🔔 On' : '🔕 Notify me'}</button>
       <span class="muted" style="align-self:center">F flags the selection; Shift+F groups.</span></div>
-    ${shown.length ? `<ul class="flags">${shown.map((f) => `${heads.has(f.id) ? `<li class="fgroup">${esc(heads.get(f.id))}</li>` : ''}<li class="flag s-${f.status} st-${stateOf(f)[0]}${openFlag.has(f.id) ? ' open' : ''}" data-id="${f.id}">
+    ${shown.length ? `<ul class="flags">${shown.map((f) => `${heads.has(f.id) ? `<li class="fgroup">${esc(heads.get(f.id))}</li>` : ''}<li class="flag s-${esc(f.status)} st-${esc(stateOf(f)[0])}${openFlag.has(f.id) ? ' open' : ''}" data-id="${esc(f.id)}">
       <div class="fh"><span class="chip">${esc(stateOf(f)[1])}</span>${unread(f) ? '<span class="chip unread">New reply</span>' : ''}<span class="kind">${esc(f.kind)}</span>
         <a href="#" data-a="goto" title="Open it">${esc(anchorLabel(f.anchor))}</a><span class="note1">${esc(firstLine(f.note))}</span><span class="muted when">${ago(f.updated)}</span></div>
       <div class="fb">
         ${stalled(f) ? `<div class="stallbar">It says in progress, but nothing has been written for ${ago(f.updated || f.created).replace(' ago', '')}. A terminal session may have claimed it and stopped. <button data-s="open">Put back to open</button></div>` : ''}
         <div class="note">${esc(f.note)}</div>${f.screenshot ? `<a href="/api/flags/${f.id}/screenshot" target="_blank" title="What the tester saw"><img src="/api/flags/${f.id}/screenshot" alt="Screenshot from the app" style="max-width:100%;max-height:220px;border:1px solid #d0d5dd;border-radius:6px;margin:4px 0"></a>` : ''}${f.context?.via === 'feedback button' ? `<div class="muted">From the in-app Feedback button${f.context.user ? ` · ${esc(f.context.user)}` : ''}${f.context.title ? ` · on “${esc(f.context.title)}”` : ''}</div>` : ''}
-        ${f.thread.map((m) => `<div class="msg ${m.by}"><b>${m.by === 'agent' ? 'Agent' : 'You'}</b> <span class="muted">${ago(m.at)}</span><div>${esc(m.text)}</div></div>`).join('')}
+        ${f.thread.map((m) => `<div class="msg ${m.by === 'agent' ? 'agent' : 'user'}"><b>${m.by === 'agent' ? 'Agent' : 'You'}</b> <span class="muted">${ago(m.at)}</span><div>${esc(m.text)}</div></div>`).join('')}
         ${f.resolution?.summary ? `<div class="msg agent fix"><b>The fix</b> <span class="muted">${ago(f.resolution.at)}</span><div>${esc(f.resolution.summary)}</div></div>` : ''}
         ${f.commit ? `<div class="msg agent"><b>Commit</b> <code>${esc(f.commit.hash)}</code> ${esc(f.commit.subject)}</div>` : ''}
         ${f.snapshot ? `<details><summary>As it was when flagged</summary><pre class="mdlsnip">${esc(f.snapshot)}</pre></details>` : ''}
@@ -944,8 +953,17 @@ function renderFlags(focusId) {
     li.querySelectorAll('[data-a=cmp]').forEach((b) => b.addEventListener('click', () => compareFlag(f)));
     li.querySelector('[data-a=good]')?.addEventListener('click', () => looksGood(f));
     li.querySelector('[data-a=nq]')?.addEventListener('click', () => notQuite(f));
-    const upd = async (body) => { try { await api(`/api/flags/${id}`, body); flagSig = ''; await pollFlags(); } catch (err) { alert(err.message); } };
-    li.querySelector('form.reply').addEventListener('submit', (e) => { e.preventDefault(); const t = new FormData(e.target).get('t'); if (String(t).trim()) upd({ reply: t }); });
+    const upd = async (body) => { try { await api(`/api/flags/${id}`, body); flagSig = ''; await pollFlags(); return true; } catch (err) { alert(err.message); return false; } };
+    const ta = li.querySelector('form.reply textarea');
+    if (drafts.has(id)) ta.value = drafts.get(id);
+    if (typing?.id === id) { ta.focus(); ta.setSelectionRange(typing.start, typing.end); }
+    li.querySelector('form.reply').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const t = ta.value;
+      if (!t.trim()) return;
+      ta.value = ''; // sent: the rebuilt panel must not bring it back
+      if (!(await upd({ reply: t })) && ta.isConnected) ta.value = t;
+    });
     li.querySelectorAll('[data-s]').forEach((b) => b.addEventListener('click', () => upd({ status: b.dataset.s })));
     li.querySelector('[data-a=del]').addEventListener('click', () => { if (confirm('Delete this flag? Its file in docs/flags/ is removed (git still has it if it was committed).')) upd({ delete: true }); });
   });

@@ -166,6 +166,7 @@ export function buildSteps(doc) {
   const branches = (id, depth, list, stop) => {
     // where the branches meet again; if they never do, the branch that goes on longest is the
     // flow's continuation and the others are shown as branches that end
+    if (!list.length) return null; // a decision nothing leaves yet: the flow ends here
     const sets = list.map((f) => reach(f.DestinationPointer, stop));
     let join = sets[0].find((n) => sets.every((s) => s.includes(n))) ?? null;
     let main = null;
