@@ -1,5 +1,5 @@
 // The bottom panels (which one shows) and the project's types.
-import { api, ui } from './core.js';
+import { api, ui, store } from './core.js';
 import { docs, renderDiagram } from './documents.js';
 import { setHash } from './workspace.js';
 
@@ -23,7 +23,7 @@ function setBottomMin(min) {
   if (area.classList.contains('bmin') === min) return;
   area.classList.toggle('bmin', min);
   if (min) setBottom(false);
-  localStorage.setItem('mxide.bottomMin', min ? '1' : '0');
+  store.set('bottomMin', min ? '1' : '0');
   const b = document.querySelector('.bt-min');
   b.textContent = min ? '▴' : '▾';
   b.title = min ? 'Open the panel' : 'Collapse the panel to its tabs';
@@ -55,15 +55,15 @@ function setBottom(max) {
   b.textContent = max ? '⤡' : '⤢';
   b.title = max ? 'Restore the panel (or double-click a tab)' : 'Maximize the panel (or double-click a tab)';
 }
-bottomHeight(+localStorage.getItem('mxide.bottomH') || 200);
+bottomHeight(+store.get('bottomH') || 200);
 document.querySelector('.bt-min').addEventListener('click', () => setBottomMin(!document.querySelector('.editor-area').classList.contains('bmin')));
-setBottomMin(localStorage.getItem('mxide.bottomMin') !== '0');
+setBottomMin(store.get('bottomMin') !== '0');
 document.querySelector('.bt-size').addEventListener('click', () => setBottom(!document.querySelector('.editor-area').classList.contains('bmax')));
 document.querySelector('.bt-grip').addEventListener('pointerdown', (e) => {
   const grip = e.currentTarget, area = document.querySelector('.editor-area');
   const bottom = area.getBoundingClientRect().bottom;
   grip.setPointerCapture(e.pointerId); grip.classList.add('drag');
-  const move = (ev) => localStorage.setItem('mxide.bottomH', bottomHeight(bottom - ev.clientY));
+  const move = (ev) => store.set('bottomH', bottomHeight(bottom - ev.clientY));
   const up = () => { grip.classList.remove('drag'); grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); };
   grip.addEventListener('pointermove', move); grip.addEventListener('pointerup', up);
 });

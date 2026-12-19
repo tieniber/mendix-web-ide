@@ -1,6 +1,6 @@
 // The Problems panel: the Mendix CLI's check, the app's log, and their pins on a diagram.
 import { esc } from '../../shared/html.js';
-import { $, api } from './core.js';
+import { $, api, store } from './core.js';
 import { nodeByQn } from './explorer.js';
 import { docs, active, activeDoc, moduleOf, openDoc, select } from './documents.js';
 import { showPanel } from './panels.js';
@@ -47,10 +47,10 @@ let rtSig = '';
 // Hidden app-log errors (kept per browser): keyed by message, innermost frame and last time,
 // so one that happens again comes back.
 const rtSigOf = (e) => `${e.message}|${e.frames?.[0]?.qn || ''}|${e.lastAt}`;
-const hiddenRt = { set: new Set(JSON.parse(localStorage.getItem('mxide.hiddenErrors') || '[]')), n: 0 };
+const hiddenRt = { set: new Set(store.json('hiddenErrors', [])), n: 0 };
 function hideRuntime(sig) {
   if (sig === null) hiddenRt.set.clear(); else hiddenRt.set.add(sig);
-  localStorage.setItem('mxide.hiddenErrors', JSON.stringify([...hiddenRt.set].slice(-200)));
+  store.set('hiddenErrors', JSON.stringify([...hiddenRt.set].slice(-200)));
   rtSig = '';
   loadRuntimeErrors();
 }

@@ -1,4 +1,4 @@
-# Batch 1: medium bugs and the flag shortcut
+# Batch 1: medium bugs and the flag shortcut (done)
 
 Small, independent fixes from the December 2026 review. One PR; each item gets a test where the
 code can be reached without a browser.
@@ -18,3 +18,18 @@ Order: 5 and 7 first (server, testable), then 2, 3, 4, 6 (one file), then 1, the
 changes the `/add-feedback` contract and needs the skill and README updated with it.
 
 Not in this batch: anything that moves code between files (batch 3).
+
+## As done
+
+All eight are in. Where the change differs from the table:
+
+- 6: the key carries the project's folder, not its name, so two checkouts of one app are apart.
+  Layout (panel height, the day view's mode, notifications) stays shared. A value saved before
+  the change is still read until the project saves its own.
+- 7 was done in batch 3 step 4: a new flag picks another id when one is in use.
+- 8: the token is opt-in (`mendix-web-ide-flags feedback-token`), sent as an `X-Ide-Token` header,
+  and once it exists every `/api/inapp/` request needs it, with or without an `Origin`. The
+  bookmarklet carries it.
+
+Also here, decided with batch 3: **flag pictures are no longer in git.** New ones go to
+`.web-ide/pictures/`; ones already in `docs/flags/` are still found there.

@@ -2,7 +2,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { decodeUnit } from '../bson.mjs';
-import { listFlags, readFlag, saveAfterShot, saveBeforeShot, FLAG_DIR } from '../flags.mjs';
+import { listFlags, readFlag, saveAfterShot, saveBeforeShot, picturePath } from '../flags.mjs';
 import { ROOT, APP_URL } from '../project.mjs';
 import { loadIndex } from '../model.mjs';
 import { changedNames } from '../shared/pagetree.js';
@@ -34,7 +34,7 @@ async function captureShot(id, which = 'after') {
   if (capturing.has(key)) throw Object.assign(new Error('A capture for this flag is already running.'), { code: 409 });
   const f = readFlag(id);
   const c = f.context || {};
-  if (c.from !== 'app') throw new Error('Only flags sent from the running app have an address to photograph.');
+  if (c.from !== 'app') throw Object.assign(new Error('Only flags sent from the running app have an address to photograph.'), { status: 400 });
   capturing.add(key);
   const before = which === 'before';
   const save = before ? saveBeforeShot : saveAfterShot;
@@ -75,7 +75,7 @@ async function captureShot(id, which = 'after') {
     const targets = [...new Set([c.page, f.anchor?.doc?.type === 'page' ? f.anchor.doc.qn : null].filter(Boolean))];
     const routes = targets.flatMap((qn) => routesTo(qn));
     const job = { app: APP, urls: [...new Set(urls)], user: who.u, pass: who.p, width: +w, height: +h, scale: +sc, mobile: +w < 768, view: c.view || null, title: c.title || null,
-      names: [...names], anchor: f.anchor?.element?.name || (c.chain || [])[0] || null, routes, out: path.join(FLAG_DIR, file) };
+      names: [...names], anchor: f.anchor?.element?.name || (c.chain || [])[0] || null, routes, out: picturePath(file, { forWrite: true }) };
     const r = await new Promise((resolve) => {
       const ch = spawn(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'capture.mjs')], { cwd: ROOT, stdio: ['pipe', 'pipe', 'pipe'] });
       let out = '', err = '';

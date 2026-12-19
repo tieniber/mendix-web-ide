@@ -1,6 +1,6 @@
 // The App Explorer (the tree on the left) and quick open (⌘G).
 import { esc } from '../../shared/html.js';
-import { $, api, ui } from './core.js';
+import { $, api, ui, store } from './core.js';
 import { openDoc } from './documents.js';
 import { navStack } from './links.js';
 
@@ -19,7 +19,7 @@ const FLOWS = new Set(['microflow', 'nanoflow']);
 const DIAGRAM = new Set(['microflow', 'nanoflow', 'domainmodel', 'entity', 'association', 'page', 'snippet', 'layout']);
 
 let treeData = [];
-const expanded = new Set(JSON.parse(localStorage.getItem('mxide.expanded') || '[]'));
+const expanded = new Set(store.json('expanded', []));
 let selectedKey = null;
 
 const keyOf = (n, path) => (n.qualifiedName ? n.type + ':' + n.qualifiedName : path);
@@ -73,7 +73,7 @@ $('#tree').addEventListener('click', (e) => {
   const n = nodeByPath.get(row.dataset.path);
   if ((n.children || []).length && (e.target.closest('.tw') || !openable(n))) {
     expanded.has(row.dataset.path) ? expanded.delete(row.dataset.path) : expanded.add(row.dataset.path);
-    localStorage.setItem('mxide.expanded', JSON.stringify([...expanded]));
+    store.set('expanded', JSON.stringify([...expanded]));
   }
   selectedKey = row.dataset.k;
   renderTree();

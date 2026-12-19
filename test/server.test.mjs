@@ -149,3 +149,42 @@ test('the app log: read as it grows, a trace cut in two counted once', async () 
   r = (await call('/api/runtime-errors')).body;
   assert.deepEqual([r.runs, r.errors.length], [1, 0], 'a log that got shorter is read from the start');
 });
+
+test('the caller\'s mistakes answer 400 or 404, not 500', async () => {
+  assert.equal((await call('/api/daydiff?from=yesterday')).status, 400);
+  assert.equal((await call('/api/m/commit?hash=zzz')).status, 400);
+  assert.equal((await call('/api/m/commit?hash=0123456789abcdef')).status, 404);
+  assert.equal((await call('/api/inapp/feedback', { method: 'POST', body: { note: '', widgets: [] } })).status, 400);
+  assert.equal((await call('/api/flags', { method: 'POST', body: { kind: 'nonsense', note: 'x', anchor: { doc: { type: 'page', qn: 'Shop.Home' } } } })).status, 400);
+});
+
+test('in-app feedback: once the project has a token, only who sends it gets in', async () => {
+  const flags = await import('../flags.mjs');
+  const body = { text: 'hello' };
+  const before = await call('/api/inapp/feedback/F-20260101-000000-zzz/reply', { method: 'POST', body });
+  assert.equal(before.status, 404, 'no token yet: the route answers (no such flag)');
+  const token = flags.setFeedbackToken(true);
+  assert.match(token, /^[0-9a-f]{48}$/);
+  assert.equal(flags.setFeedbackToken(true), token, 'asking again gives the same one');
+  try {
+    assert.equal((await call('/api/inapp/feedback/F-20260101-000000-zzz/reply', { method: 'POST', body: body })).status, 403);
+    assert.equal((await call('/api/inapp/feedback/F-20260101-000000-zzz/reply', { method: 'POST', body: body, headers: { 'x-ide-token': 'wrong' } })).status, 403);
+    assert.equal((await call('/api/inapp/feedback/F-20260101-000000-zzz/reply', { method: 'POST', body: body, headers: { 'x-ide-token': token } })).status, 404);
+    assert.equal((await call('/api/info')).body.feedbackToken, token, 'the IDE\'s own page can read it, for the bookmarklet');
+  } finally { flags.setFeedbackToken(false); }
+  assert.equal((await call('/api/inapp/feedback/F-20260101-000000-zzz/reply', { method: 'POST', body: body })).status, 404);
+});
+
+test('a flag\'s picture is kept out of docs/flags/, and one already there is still served', async () => {
+  const flags = await import('../flags.mjs');
+  const f = flags.createFlag({ kind: 'bug', note: 'with a picture', anchor: { doc: { type: 'page', qn: 'Shop.Home' } } });
+  flags.saveScreenshot(f.id, 'data:image/png;base64,iVBORw0KGgo=');
+  assert.ok(fs.existsSync(path.join(flags.PICTURE_DIR, f.id + '.png')));
+  assert.ok(!fs.existsSync(path.join(flags.FLAG_DIR, f.id + '.png')));
+  assert.equal((await call(`/api/flags/${f.id}/screenshot`)).status, 200);
+  // a flag from before: its picture sits beside it
+  fs.renameSync(path.join(flags.PICTURE_DIR, f.id + '.png'), path.join(flags.FLAG_DIR, f.id + '.png'));
+  assert.equal((await call(`/api/flags/${f.id}/screenshot`)).status, 200);
+  flags.deleteFlag(f.id);
+  assert.ok(!fs.existsSync(path.join(flags.FLAG_DIR, f.id + '.png')));
+});

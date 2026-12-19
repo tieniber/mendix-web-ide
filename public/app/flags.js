@@ -1,7 +1,7 @@
 // Flags: the dialog that raises one, the pins on a diagram, and the Flags panel.
 import { esc } from '../../shared/html.js';
 import { LIVE, toReview, isClosed, notClosed, stalled, attention, wantsPending, agentCount, flagState as stateOf } from '../../shared/flag-state.js';
-import { $, api, ui, rebuild } from './core.js';
+import { $, api, ui, rebuild, store } from './core.js';
 import { DIAGRAM, treeData } from './explorer.js';
 import { docs, active, activeDoc, moduleOf, openDoc, showView, activate, select, ownStep } from './documents.js';
 import { showPanel } from './panels.js';
@@ -23,18 +23,18 @@ const DM_TYPES = new Set(['domainmodel', 'entity', 'association']);
 const projectAnchor = () => ({ type: 'project', qn: ui.projectName.replace(/\.mpr$/, ''), module: '' });
 
 // unread agent messages: how many each flag had when you last opened it here
-const seenMsgs = (() => { try { return JSON.parse(localStorage.getItem('mxide.seenMsgs')) || null; } catch { return null; } })() || {};
+const seenMsgs = store.json('seenMsgs', {});
 const unread = (f) => f.id in seenMsgs && agentCount(f) > seenMsgs[f.id];
 function seedSeen(list) {
-  const first = !localStorage.getItem('mxide.seenMsgs');
+  const first = !store.get('seenMsgs');
   let changed = first;
   for (const f of list) if (!(f.id in seenMsgs)) { seenMsgs[f.id] = first ? agentCount(f) : 0; changed = true; }
-  if (changed) localStorage.setItem('mxide.seenMsgs', JSON.stringify(seenMsgs));
+  if (changed) store.set('seenMsgs', JSON.stringify(seenMsgs));
 }
 function markRead(f) {
   if (seenMsgs[f.id] === agentCount(f)) return false;
   seenMsgs[f.id] = agentCount(f);
-  localStorage.setItem('mxide.seenMsgs', JSON.stringify(seenMsgs));
+  store.set('seenMsgs', JSON.stringify(seenMsgs));
   return true;
 }
 
@@ -149,6 +149,15 @@ function toggleBasket(d) {
   if (i >= 0) d.basket.splice(i, 1); else d.basket.push(sel);
   markBasket(d);
 }
+// F flags the selection (or the document); Shift+F groups. Not while typing, and not under a dialog.
+document.addEventListener('keydown', (e) => {
+  if (e.key.toLowerCase() !== 'f' || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.target.closest?.('input, textarea, select, [contenteditable]') || document.querySelector('dialog[open]')) return;
+  const d = activeDoc();
+  if (!d) return;
+  e.preventDefault();
+  if (e.shiftKey) toggleBasket(d); else flagSelected(d);
+});
 function markBasket(d) {
   d.canvas?.querySelectorAll('.in-basket').forEach((x) => x.classList.remove('in-basket'));
   for (const x of d.basket || []) {

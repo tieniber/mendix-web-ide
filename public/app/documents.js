@@ -127,6 +127,7 @@ function restoreScroll(d, sc) {
 async function reloadDoc(d, { force = false } = {}) {
   const sc = scrollOf(d);
   d.unit = null; d.loaded = {}; d.editor = null; d.canvas = null; d.preview = null; d.objects = null;
+  d.handles = null; // the CLI's step numbers belong to the model as it was: ask again
   d.el.querySelector('.stale')?.remove();
   d.el.querySelectorAll('.view').forEach((v) => (v.innerHTML = ''));
   await showView(d, d.view);

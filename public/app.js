@@ -12,7 +12,7 @@ import './app/running.js';
 import './app/notify.js';
 import './app/workspace.js';
 import { esc } from '../shared/html.js';
-import { $, api, ui } from './app/core.js';
+import { $, ui, info } from './app/core.js';
 import { loadTree } from './app/explorer.js';
 import { loadTypes } from './app/panels.js';
 import { pollFlags } from './app/flags.js';
@@ -22,7 +22,7 @@ import { watchModel, restoreWorkspace } from './app/workspace.js';
 // ------------------------------------------------------------ boot
 
 (async () => {
-  const info = await api('/api/info');
+  if (!info.project) { $('#tree').innerHTML = '<p class="muted" style="padding:0 12px">The IDE\'s server does not answer. Start it again and reload.</p>'; return; }
   $('#project').textContent = info.project;
   ui.projectName = info.project;
   ui.appName = info.name || info.project;
