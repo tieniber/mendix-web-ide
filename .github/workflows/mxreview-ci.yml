@@ -29,6 +29,28 @@ jobs:
           git clone -q test/fixtures/testapp.bundle "$RUNNER_TEMP/app" && cd "$RUNNER_TEMP/app" && git branch -q feature origin/feature
           "$GITHUB_WORKSPACE/mxreview/build/mxreview" main feature --out review.html --json summary.json
           test "$(node -p "require('./summary.json').documents.length")" = 5
+  action:
+    # The Action as an app's workflow runs it: a whole copy of this repository beside the app, and
+    # only mxreview/ installed. The app is the test app, checked out in the workspace.
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v5
+        with: { path: tool }
+      - name: The test app in the workspace
+        run: |
+          git init -q .
+          git fetch -q tool/mxreview/test/fixtures/testapp.bundle main:main feature:feature
+          git symbolic-ref HEAD refs/heads/main && git reset -q --hard
+      - uses: tieniber/mendix-web-ide/mxreview@main
+        id: review
+        with: { base: main, head: feature, comment: 'false', retention-days: '1' }
+      - name: The review holds the five changed documents
+        run: |
+          test "$(node -p "require('$RUNNER_TEMP/mxreview-summary.json').documents.length")" = 5
+          test -n "${{ steps.review.outputs.artifact-url }}"
   studio-pro:
     # The Studio Pro extension builds for both API lines, and drives mxreview serve as it would in Studio Pro.
     runs-on: ubuntu-latest
