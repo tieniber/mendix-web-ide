@@ -12,6 +12,9 @@ import { flags, DM_TYPES, pollFlags, firstLine, flagDialogCore, anchorObjectId, 
 import { openDayDiff } from './daydiff.js';
 import { toast } from './notify.js';
 
+// page previews: both sides at once, or in a narrow window (style.css) one at a time
+export const sideLayout = () => (matchMedia('(max-width: 820px)').matches ? 'toggle' : 'side');
+
 // ------------------------------------------------------------ before / after
 //
 // What changed since a flag was made. Before = the document at the parent of the commit that
@@ -269,7 +272,7 @@ async function compareFlag(f) {
       api(`/api/unit?kind=${kind}&qn=${encodeURIComponent(qn)}`),
     ]);
     const fake = { finalDoc: a.doc, objects: null, ek: editKind(n), handles: null, pview: null };
-    if (PV_KINDS.has(kind)) mountCompare(dlg.querySelector('.cmp-body[data-v=preview]'), { before: b.doc || null, after: a.doc, kind, api, revBefore: before });
+    if (PV_KINDS.has(kind)) mountCompare(dlg.querySelector('.cmp-body[data-v=preview]'), { before: b.doc || null, after: a.doc, kind, api, revBefore: before, layout: sideLayout() });
     renderCompare(host, kind, b.doc || null, a.doc, (A) => { Object.assign(fake, { objects: A.objects, pview: A.host }); return f.anchor.element ? anchorObjectId(fake, f.anchor.element) : null; });
   } catch (e) { host.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }

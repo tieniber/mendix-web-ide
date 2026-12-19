@@ -269,7 +269,7 @@ dialog.cmpdlg:not([open]) { display: none; }
 .cmp-body[data-v=mdl].on { display: block; }
 .cmp-sum { margin: 0 0 6px; }
 .cmp-panes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; flex: 1; min-height: 0; }
-.cmp-pane { display: flex; flex-direction: column; min-height: 0; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.cmp-pane { position: relative; display: flex; flex-direction: column; min-height: 0; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 .cmp-t { padding: 4px 8px; font-weight: 600; font-size: 12px; background: #f6f8fa; border-bottom: 1px solid var(--line); }
 .cmp-canvas { flex: 1; overflow: auto; min-height: 0; background: #fafbfc radial-gradient(#dde1e6 1px, transparent 1px) 0 0 / 16px 16px; }
 .cmp-canvas .structure { height: 100%; overflow: auto; }
@@ -545,4 +545,21 @@ button.ok { background: #039855; border-color: #039855; color: #fff; }
   .props { right: 0; transform: translateX(105%); }
   body.show-explorer .explorer, body.show-props .props { transform: none; }
   .tab { flex: none; }
+  /* before / after, Changes by day, Compare versions and History: the list above what is picked in
+     it, and Before above After */
+  dialog.cmpdlg { width: 100vw; height: 100vh; height: 100dvh; border: 0; border-radius: 0; }
+  .cmp-head { flex-wrap: wrap; gap: 6px 10px; }
+  .cmp-head h3 { flex: 1 0 calc(100% - 90px); }
+  .cmp-head > * { order: 1; min-width: 0; }
+  .cmp-head h3, .cmp-head > [data-a=close] { order: 0; }
+  .day-ctl { display: flex; flex-wrap: wrap; gap: 6px; }
+  .day-ctl[hidden] { display: none; }
+  .daydlg .cmp-head label { min-width: 0; max-width: 100%; }
+  .daydlg .cmp-head select { min-width: 0; max-width: 100%; flex: 0 1 auto; }
+  .day-main { grid-template-columns: minmax(0, 1fr); grid-template-rows: fit-content(26vh) minmax(0, 1fr); }
+  .day-list { max-height: 26vh; }
+  .dv-head, .dv-acts { flex-wrap: wrap; }
+  .dv-head { gap: 4px 8px; }
+  .dv-head b { min-width: 0; overflow-wrap: anywhere; }
+  .cmp-panes { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
 }
