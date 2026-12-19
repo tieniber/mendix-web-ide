@@ -109,8 +109,35 @@ Left as they are, and why:
 Open, the user's call: **whether pictures belong in git at all.** Today every flag's pictures
 (up to three each) are committed with it. Not changed here.
 
-## Step 5: split `app.js`
+## Step 5: split `app.js` (done)
 
-After steps 3 and 4, by the panels it already has: explorer, document tabs, flags, changes by
-day, properties, problems. A small render helper that keeps field values across a rebuild
-replaces the ad hoc one in the Flags panel.
+`public/app.js` (2,444 lines) is now a 67-line start-up file and twelve modules in `public/app/`,
+cut along the sections it already had:
+
+| module | lines | what |
+|---|---|---|
+| `core.js` | 45 | element lookup, the API call, `ui`, `rebuild` |
+| `explorer.js` | 187 | the App Explorer and quick open |
+| `documents.js` | 432 | tabs and what a tab shows: diagram, steps, structure, text, properties |
+| `panels.js` | 88 | which bottom panel shows; the project's types |
+| `flags.js` | 354 | the flag dialog, pins, the Flags panel |
+| `compare.js` | 278 | a flag's before and after, and the verdict |
+| `links.js` | 309 | goes to, used by, who can open it, usages, Ask about this |
+| `problems.js` | 243 | the check, the app's log, their pins |
+| `daydiff.js` | 343 | changes by day |
+| `running.js`, `notify.js` | 76, 55 | links to the running app and pairing; toasts and notifications |
+| `workspace.js` | 116 | the address and tabs kept across reloads; the model watch |
+
+- The code moved as it was: a script cut the file by section and worked out each module's imports
+  and exports from the names it uses. The modules import each other in circles, which is fine
+  for functions called later; nothing at a module's top level uses another module's constant
+  except `core.js`, which imports nothing.
+- The eight values more than one module assigns (`booted`, `restoring`, `openFlagLast`, `flagSig`,
+  `flagFilter`, `projectName`, `appName`, `defaultAppBase`) are fields of `ui` in `core.js`, since
+  an imported binding cannot be assigned.
+- `rebuild(el, html, keyOf)` in `core.js` replaces an element's content and keeps the scroll
+  position, what was typed into its fields, and the focus and caret. The Flags panel uses it in
+  place of its own copy.
+
+Left for later: the modules are still tangled (`documents.js` takes from seven others). Untangling
+is worth doing only where a batch 1 or 2 change makes it pay.
