@@ -1,6 +1,6 @@
 // The Problems panel: the Mendix CLI's check, the app's log, and their pins on a diagram.
 import { esc } from '../../shared/html.js';
-import { $, api, store } from './core.js';
+import { $, api, store, rebuild } from './core.js';
 import { nodeByQn } from './explorer.js';
 import { docs, active, activeDoc, moduleOf, openDoc, select } from './documents.js';
 import { showPanel } from './panels.js';
@@ -116,13 +116,33 @@ function problemsFor(d) {
   return problems.filter((p) => p.qn === qn);
 }
 
+// Every element id inside a diagram object → that object's id, built once per drawing of the
+// document (d.objects is a new Map after each reload). The first object in the map wins, as the
+// search it replaces did.
+const holders = new WeakMap();
+function holderOf(objects) {
+  let m = holders.get(objects);
+  if (m) return m;
+  m = new Map();
+  const walk = (o, id) => {
+    if (!o || typeof o !== 'object') return;
+    if (Array.isArray(o)) { for (const x of o) walk(x, id); return; }
+    for (const k in o) { const v = o[k]; if (typeof v === 'string') { if (GUID_RE.test(v) && !m.has(v)) m.set(v, id); } else walk(v, id); }
+  };
+  for (const [id, o] of objects) walk(o, id);
+  holders.set(objects, m);
+  return m;
+}
+const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 // the diagram object a problem is about, or null for the document as a whole
 function problemObjectId(d, p) {
   if (!d.finalDoc || !d.objects) return null;
   // the check names the element by id; a finding inside an object lands on the object that holds it
   if (p.elementId) {
     if (d.objects.has(p.elementId)) return p.elementId;
-    for (const [id, o] of d.objects) if (JSON.stringify(o).includes(`"${p.elementId}"`)) return id;
+    const holder = holderOf(d.objects).get(p.elementId);
+    if (holder) return holder;
     if (p.source === 'lint') return null;
   }
   if (d.ek === 'dm') {
@@ -189,18 +209,19 @@ const problemNote = (p) => (p.source || 'lint') === 'lint' ? `${p.rule} (${p.sev
 function problemsInProps(d) {
   if (!d || d.key !== active) return;
   const body = $('#props');
-  body.querySelector('.probbox')?.remove();
-  if (!d.objects && d.ek) return;
+  // replaced where it stands, so the pane does not jump when the check reports again
+  const was = body.querySelector('.probbox');
+  if (!d.objects && d.ek) return was?.remove();
   const sel = selectedElement(d);
   const id = sel ? anchorObjectId(d, sel.element) : null;
   const list = problemsFor(d).filter((p) => (sel ? problemObjectId(d, p) === id : !problemObjectId(d, p)));
-  if (!list.length) return;
+  if (!list.length) return was?.remove();
   const box = document.createElement('div');
   box.className = 'probbox';
   box.innerHTML = `<div class="sub">Problems</div>${list.map((p, i) => `<div class="pr ${p.severity}"><b>${esc(p.rule)}</b> ${esc(p.message)}${p.suggestion ? `<div class="muted">${esc(p.suggestion)}</div>` : ''}<button data-i="${i}" title="Flag it for the agent, with this problem as the note">⚑ Flag</button></div>`).join('')}`;
   box.querySelectorAll('button[data-i]').forEach((b) => b.addEventListener('click', () => flagDialog(d, sel, { note: problemNote(list[+b.dataset.i]), kind: 'bug' })));
   const fb = body.querySelector('.flagbox');
-  fb ? fb.before(box) : body.appendChild(box);
+  if (was) was.replaceWith(box); else if (fb) fb.before(box); else body.appendChild(box);
 }
 
 function renderProblems() {
@@ -210,11 +231,14 @@ function renderProblems() {
   $('#probCount').textContent = list.length;
   $('#probCount').classList.toggle('pending', warn > 0);
   const p = $('#panel-problems');
+  // redrawn whenever the check or the app's log reports: the same document keeps its place in the list
+  const showing = d ? d.key : '';
+  const draw = (html) => { if (p.dataset.showing === showing) rebuild(p, html, () => null); else { p.innerHTML = html; p.scrollTop = 0; } p.dataset.showing = showing; };
   const SRC = { lint: 'check', runtime: 'app log', build: 'build', test: 'test' };
   const tools = `<div class="probtools">${checkNote.startsWith('No consistency check') ? '<button data-a="recheck" title="Run the check again now, for instance after installing the Mendix CLI">Check again</button>' : ''}${hiddenRt.n ? `<button data-a="unhide" title="Hidden app-log errors come back when they happen again">Show ${hiddenRt.n} hidden error${hiddenRt.n > 1 ? 's' : ''}</button>` : ''}</div>`;
   if (!d) {
     const others = problems.filter((x) => x.source && (x.source !== 'lint' || x.severity === 'error') && x.severity !== 'info');
-    p.innerHTML = tools + `<div class="ok muted">${checkNote ? esc(checkNote) + ' ' : ''}${lintProblems.length ? `${lintProblems.length} findings from the check${others.length ? `; the errors, and those from the app log, are below` : ''}. Open a document to see its own.` : checkNote ? '' : 'The check found nothing.'}</div>${others.length ? `<ul class="probs">${others.slice(0, 80).map((x, i) => `<li class="${x.severity}" data-o="${i}"><span class="sev">${x.severity === 'error' ? '✖' : '⚠'}</span><span class="src">${SRC[x.source]}</span><b>${esc(x.rule)}</b> <code>${esc(x.qn || x.docName || '')}</code> <span>${esc(x.message)}</span>${x.source === 'runtime' ? '<button data-h title="Hide it until it happens again">Hide</button><button data-f title="Flag it for the agent">⚑</button>' : ''}</li>`).join('')}</ul>` : ''}`;
+    draw(tools + `<div class="ok muted">${checkNote ? esc(checkNote) + ' ' : ''}${lintProblems.length ? `${lintProblems.length} findings from the check${others.length ? `; the errors, and those from the app log, are below` : ''}. Open a document to see its own.` : checkNote ? '' : 'The check found nothing.'}</div>${others.length ? `<ul class="probs">${others.slice(0, 80).map((x, i) => `<li class="${x.severity}" data-o="${i}"><span class="sev">${x.severity === 'error' ? '✖' : '⚠'}</span><span class="src">${SRC[x.source]}</span><b>${esc(x.rule)}</b> <code>${esc(x.qn || x.docName || '')}</code> <span>${esc(x.message)}</span>${x.source === 'runtime' ? '<button data-h title="Hide it until it happens again">Hide</button><button data-f title="Flag it for the agent">⚑</button>' : ''}</li>`).join('')}</ul>` : ''}`);
     wireProbTools(p);
     p.querySelectorAll('li[data-o]').forEach((li) => li.addEventListener('click', (e) => {
       const x = others[+li.dataset.o];
@@ -224,9 +248,9 @@ function renderProblems() {
     }));
     return;
   }
-  p.innerHTML = tools + (list.length ? `<div class="find-h">${esc(d.node.qualifiedName || d.node.label)}: ${list.length} problem${list.length > 1 ? 's' : ''}. Click one to select its element; ⚑ turns it into a flag.</div>
+  draw(tools + (list.length ? `<div class="find-h">${esc(d.node.qualifiedName || d.node.label)}: ${list.length} problem${list.length > 1 ? 's' : ''}. Click one to select its element; ⚑ turns it into a flag.</div>
     <ul class="probs">${list.map((x, i) => `<li class="${x.severity}" data-i="${i}"><span class="sev">${x.severity === 'info' ? 'ℹ' : x.severity === 'error' ? '✖' : '⚠'}</span><span class="src">${SRC[x.source || 'lint']}</span><b>${esc(x.rule)}</b> <span>${esc(x.message)}</span>${x.element ? ` <span class="muted">${esc(x.element)}</span>` : ''}${x.suggestion && x.source !== 'lint' ? `<div class="muted pre">${esc(x.suggestion)}</div>` : ''}${x.source === 'runtime' ? '<button data-h title="Hide it until it happens again">Hide</button>' : ''}<button data-f="${i}" title="Flag it for the agent">⚑</button></li>`).join('')}</ul>`
-    : '<div class="ok muted">No problems in this document.</div>');
+    : '<div class="ok muted">No problems in this document.</div>'));
   wireProbTools(p);
   p.querySelectorAll('li[data-i]').forEach((li) => li.addEventListener('click', (e) => {
     const x = list[+li.dataset.i];

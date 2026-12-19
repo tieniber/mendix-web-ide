@@ -27,4 +27,10 @@ Environment:
 Flags from a terminal: mendix-web-ide-flags (list, show, start, ask, reply, done, wontfix, archive).`);
   process.exit(0);
 }
-await (await import('../server.mjs')).main();
+try {
+  await (await import('../server.mjs')).main();
+} catch (e) {
+  if (!e?.usage) throw e;
+  console.error(e.stack);
+  process.exit(2);
+}

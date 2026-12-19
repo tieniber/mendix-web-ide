@@ -55,8 +55,13 @@ function renderTree() {
     }
   };
   walk(treeData, 0, '');
-  $('#tree').innerHTML = out.join('') || '<p class="muted" style="padding:0 12px">No matches.</p>';
+  // a short filter matches most of a large model: draw the first rows, and say there are more
+  const more = f && out.length > FILTER_ROWS ? out.length - FILTER_ROWS : 0;
+  if (more) out.length = FILTER_ROWS;
+  $('#tree').innerHTML = (out.join('') || '<p class="muted" style="padding:0 12px">No matches.</p>')
+    + (more ? `<p class="muted" style="padding:6px 12px">${more.toLocaleString()} more. Keep typing to narrow it down.</p>` : '');
 }
+const FILTER_ROWS = 400;
 
 const nodeByPath = new Map();
 const nodeByQn = new Map();
@@ -85,7 +90,10 @@ $('#tree').addEventListener('dblclick', (e) => {
   const n = row && nodeByPath.get(row.dataset.path);
   if (n && openable(n)) openDoc(n);
 });
-$('#filter').addEventListener('input', renderTree);
+// typing: one redraw once the keys pause for a moment (a timer, not a frame: frames stop while
+// the page is not showing)
+let filterTimer = 0;
+$('#filter').addEventListener('input', () => { clearTimeout(filterTimer); filterTimer = setTimeout(renderTree, 40); });
 
 // Laid out like Studio Pro's App Explorer: the project-level documents in an App folder on
 // top, then System, then the Marketplace modules in a folder of their own, then your own modules.

@@ -73,7 +73,14 @@ try {
     opts = p.opts; given = p.project;
   }
   mpr = resolve(given || process.env.MXIDE_PROJECT);
-} catch (e) { console.error(`web-ide: ${e.message}`); process.exit(2); }
+} catch (e) {
+  // The caller's mistake (no project here, a mistyped option). Importing this file never ends the
+  // process: it throws, marked `usage`, and the launchers in bin/ print the message and exit 2.
+  // Run without a launcher, Node prints it as it stands, so the stack is the message alone.
+  const err = Object.defineProperty(new Error(e.message), 'usage', { value: true });
+  err.stack = `web-ide: ${e.message}`;
+  throw err;
+}
 export const PORT = Number(opts['--port'] || 4317);
 export const LAN = !!opts['--lan'];
 export const MPR = mpr;
