@@ -477,17 +477,11 @@ async function unitAt(path, side) {
   if (!docCache.has(k)) docCache.set(k, api(`/api/unitat?path=${enc(path)}&side=${side}`).then((r) => r.doc).catch(() => null));
   return docCache.get(k);
 }
-// any document as text: MDL from mxcli when it can describe the kind, else its stored properties
+// any document as text: the server makes it from the unit as it was on that side
 async function textAt(d, side) {
   if (!side) return '';
-  if (!['domainmodel'].includes(d.kind)) {
-    try { const r = await api(`/api/describeat?side=${side}&kind=${enc(d.kind)}&qn=${enc(d.qn)}`); if (r.ok && r.text.trim()) return r.text; } catch { /* fall back */ }
-  }
-  const u = await unitAt(d.path, side);
-  if (!u) return '';
-  if (u.$Type === 'DomainModels$DomainModel') return domainText(u);
-  const strip = (x) => (Array.isArray(x) ? x.map(strip) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).filter(([k]) => !['$ID', 'RelativeMiddlePoint', 'Size', 'Location', 'StableId'].includes(k)).map(([k, v]) => [k, strip(v)])) : x);
-  return JSON.stringify(strip(u), null, 1);
+  try { const r = await api(`/api/describeat?side=${side}&kind=${enc(d.kind)}&qn=${enc(d.qn)}&path=${enc(d.path)}`); if (r.ok) return r.text; } catch { /* nothing to show */ }
+  return '';
 }
 
 const review = { hash: null, data: null, open: new Set(), mode: new Map(), diffs: new Map(), vis: new Map() };
@@ -780,7 +774,7 @@ async function askAbout(doc, s) {
   out.innerHTML = '<div class="msg agent">Thinking… (a read-only Claude looks at the model and the project notes)</div>';
   try {
     const mdl = (await api(`/api/describe?kind=${enc(doc.type)}&qn=${enc(doc.qn)}`).catch(() => ({}))).text || '';
-    let r = await api('/api/ask', { question: q, qn: doc.qn, kind: doc.type, element: s.title, mdl });
+    let r = await api('/api/ask', { question: q, qn: doc.qn, kind: doc.type, element: s.title, text: mdl });
     while (r.running) {
       await new Promise((res) => setTimeout(res, 1500));
       r = await api(`/api/ask/${r.id}`);
@@ -840,7 +834,7 @@ async function viewDoc(kind, qn, el, my) {
   // flows open on their steps, pages on the preview, the domain model and enumerations on a picture
   const tabs = FLOWS.has(kind) ? ['steps', 'mdl'] : PV.has(kind) ? ['preview', 'picture', 'mdl'] : ['domainmodel', 'enumeration', 'entity', 'association'].includes(kind) ? ['picture', 'mdl'] : [];
   const tab = docTab.get(qn) || tabs[0] || 'mdl';
-  const TAB_LABEL = { steps: 'Steps', preview: 'Preview', picture: PV.has(kind) ? 'Structure' : 'Picture', mdl: ['domainmodel', 'entity', 'association'].includes(kind) ? 'Text' : 'MDL' };
+  const TAB_LABEL = { steps: 'Steps', preview: 'Preview', picture: PV.has(kind) ? 'Structure' : 'Picture', mdl: 'Text' };
   const seg = tabs.length ? `<div class="seg" role="tablist">${tabs.map((t) => `<button role="tab" aria-selected="${tab === t}" ${on(() => { docTab.set(qn, t); route(true); })}>${TAB_LABEL[t]}</button>`).join('')}</div>` : '';
   let body = '', mount = null;
   if (tab === 'preview' || tab === 'picture') {
@@ -879,7 +873,7 @@ async function viewDoc(kind, qn, el, my) {
     if (my !== routeSeq) return;
     body = `<pre class="mdl">${esc(domainText(u.doc))}</pre>`;
   } else {
-    const r = await api(`/api/describe?kind=${enc(kind)}&qn=${enc(qn)}`);
+    const r = await api(`/api/describe?kind=${enc(kind)}&qn=${enc(qn)}&own=1`);
     if (my !== routeSeq) return;
     body = `<pre class="mdl">${esc(r.text)}</pre>`;
   }

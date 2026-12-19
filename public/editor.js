@@ -1,17 +1,15 @@
-// Dependency-free MDL code editor: a transparent <textarea> over a highlighted <pre>, with a gutter.
+// Dependency-free text viewer: a transparent <textarea> over a highlighted <pre>, with a gutter.
+// It shows a document as text, read-only: the Mendix CLI's notation or the IDE's own outline, so the
+// colouring is the little both share (strings, $variables, numbers, -- comments, the leading word).
 
-const KW = new Set(`mdl create modify or replace alter drop describe show microflow nanoflow page snippet layout entity
-persistent non-persistent association enumeration constant module role folder begin end if then else elsif return
-call retrieve from where commit delete rollback change set declare loop for each in while break continue log show
-message validation feedback close open with as and or not empty true false null of list count sum avg min max
-grant revoke to on access read write create_ delete_ java javascript action rule workflow layoutgrid row column
-container datagrid dataview listview textbox textarea button actionbutton dynamictext title param params join merge
-by asc desc limit offset is new view select order group having distinct`.split(/\s+/));
+const KW = new Set(`microflow nanoflow rule page snippet layout entity association enumeration constant domain
+parameter returns decision retrieve change create commit delete end loop call show-message show-page close-page
+if otherwise access allowed`.split(/\s+/));
 
 const esc = (s) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
 
 function highlight(src) {
-  const re = /(\/\*[\s\S]*?(?:\*\/|$)|--[^\n]*|\/\/[^\n]*)|('(?:[^'\\]|\\.|'')*'?|"(?:[^"\\]|\\.)*"?)|(\$[A-Za-z_][\w/]*)|(@[A-Za-z_]\w*)|(\b\d+(?:\.\d+)?\b)|([A-Za-z_][\w-]*)/g;
+  const re = /(--[^\n]*)|("(?:[^"\\\n]|\\.)*"?)|(\$[A-Za-z_][\w/]*)|(@[A-Za-z_]\w*)|(\b\d+(?:\.\d+)?\b)|([A-Za-z_][\w-]*)/g;
   let out = '', last = 0, m;
   while ((m = re.exec(src))) {
     out += esc(src.slice(last, m.index));
@@ -31,7 +29,7 @@ function highlight(src) {
 export function createEditor(text, onChange, { readOnly = false } = {}) {
   const root = document.createElement('div');
   root.className = 'code';
-  root.innerHTML = `<div class="gutter"></div><div class="ed"><pre aria-hidden="true"></pre><textarea spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="MDL source"></textarea></div>`;
+  root.innerHTML = `<div class="gutter"></div><div class="ed"><pre aria-hidden="true"></pre><textarea spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Document text"></textarea></div>`;
   const gutter = root.querySelector('.gutter');
   const pre = root.querySelector('pre');
   const ta = root.querySelector('textarea');

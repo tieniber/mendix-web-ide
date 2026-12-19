@@ -514,3 +514,8 @@ button.ok { background: #039855; border-color: #039855; color: #fff; }
 .st-row .st-chg { grid-column: 2; grid-area: auto; color: #b54708; }
 
 .brand .ro { font-size: 11px; font-weight: 500; color: #475467; background: #f2f4f7; border: 1px solid #d0d5dd; border-radius: 10px; padding: 1px 8px; margin-left: 6px; }
+
+/* the Text view: where the text comes from, above the text itself */
+.textview { display: flex; flex-direction: column; height: 100%; }
+.textview > .textsrc { flex: none; padding: 4px 10px; font-size: 11px; border-bottom: 1px solid var(--line); }
+.textview > :last-child { flex: 1; min-height: 0; }

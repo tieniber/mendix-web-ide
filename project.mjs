@@ -4,7 +4,7 @@
 //   MXIDE_PROJECT=<App.mpr | folder>, or
 //   the first folder at or above the current directory that holds exactly one .mpr.
 //
-// Everything per-project lives in that project: flags in docs/flags/, its ./mxcli (or mxcli on PATH),
+// Everything per-project lives in that project: flags in docs/flags/,
 // the IDE's own state in .web-ide/ (which ignores itself in git). The IDE never writes the model.
 
 import fs from 'node:fs';
@@ -43,8 +43,13 @@ try { mpr = resolve(i >= 0 ? argv[i + 1] : positional || process.env.MXIDE_PROJE
 export const MPR = mpr;
 export const ROOT = path.dirname(MPR);
 export const PROJECT_NAME = path.basename(MPR, '.mpr');
-// ./mxcli in the project is the convention; an mxcli on PATH is the fallback
-export const MXCLI = fs.existsSync(path.join(ROOT, 'mxcli')) ? path.join(ROOT, 'mxcli') : 'mxcli';
+// The Mendix CLI, if there is one: `mendix` on PATH, or MXIDE_MENDIX=<path>. It is optional (the IDE
+// reads the model files itself); MXIDE_MENDIX=off leaves it out even when it is installed.
+export const MENDIX = /^(off|none|0)$/i.test(process.env.MXIDE_MENDIX || '') ? null : process.env.MXIDE_MENDIX || 'mendix';
+// the running app's log: MXIDE_RUNTIME_LOG, else where `mendix app run` writes it
+export const RUNTIME_LOGS = process.env.MXIDE_RUNTIME_LOG
+  ? [path.resolve(ROOT, process.env.MXIDE_RUNTIME_LOG)]
+  : [path.join(ROOT, '.mendix-cache', 'cli', 'run', 'runtime.log'), path.join(ROOT, 'deployment', 'log', 'runtime.log')];
 export const FLAG_DIR = path.join(ROOT, 'docs', 'flags');
 // the running app: --app-url, MXIDE_APP_URL, else Mendix's default local port
 const j = argv.indexOf('--app-url');

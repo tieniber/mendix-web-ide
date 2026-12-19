@@ -28,5 +28,5 @@ From the phone-vs-desktop review of 2026-12-09. Built then: one review model (To
 - **5. Two "befores" for uncommitted work.** The phone's *not committed* is against HEAD; the desktop day view's working tree is against the start of the day. Both are right for their view, but say so where they meet.
 - **6. No day view on the phone.** The phone reviews one commit at a time; a day with ‹ › (as the desktop has) is missing.
 - **8. Each side lacks the other's best view.** Flows: the phone's Steps diff has no desktop counterpart. Objects: the desktop's Properties table is only a tap-for-detail on the phone. Pages: the phone's widget property list under Preview is missing on the desktop.
-- **9. View names.** Phone: Picture / Steps / Text / Preview with Before / Changes / After. Desktop: Diagram / Properties / MDL / Preview side by side. Pick one set (Text = MDL, Picture = Diagram).
+- **9. View names.** Phone: Picture / Steps / Text / Preview with Before / Changes / After. Desktop: Diagram / Properties / Text / Preview side by side. Pick one set (Picture = Diagram).
 - **12. Fixes spread over several commits.** Both sides review the one commit with the `Flag:` trailer; earlier commits for the same flag are not shown as part of it.

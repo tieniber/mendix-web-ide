@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Mendix web IDE — server. A read-only view of a Mendix project: browse, search and diff the model.
 //
-// Reads:  <App>.mpr (SQLite unit index) + mprcontents/**/*.mxunit (BSON) for the diagrams,
-//         `mxcli project-tree` for the explorer, `mxcli describe` for MDL source, git for history.
+// Reads:  <App>.mpr (SQLite unit index) + mprcontents/**/*.mxunit (BSON) for everything it shows
+//         (model.mjs), git for history, and, only if it is installed, the Mendix CLI for its own
+//         view of a document and the consistency check (mendix.mjs).
 // Writes: never the model. Only its own state in .web-ide/ (self-gitignored) and flags in docs/flags/.
 //
 // Usage: npx github:tieniber/mendix-web-ide [project-root | App.mpr] [--port 4317] [--app-url http://127.0.0.1:8080] [--lan]
@@ -14,164 +15,29 @@ import path from 'node:path';
 import os from 'node:os';
 import { execFile, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { decodeUnit, uuidFromLE } from './bson.mjs';
+import { decodeUnit } from './bson.mjs';
 import { listFlags, readFlag, createFlag, updateFlag, deleteFlag, saveScreenshot, screenshotPath, saveAfterShot, saveBeforeShot, FLAG_DIR } from './flags.mjs';
-import { MPR, ROOT, MXCLI, PROJECT_NAME, APP_URL, STATE_DIR } from './project.mjs';
+import { MPR, ROOT, PROJECT_NAME, APP_URL, STATE_DIR, RUNTIME_LOGS } from './project.mjs';
+import { stamp, unitFile, unitHash, loadIndex, readUnit, unitFor, redact, kindOfType, isContainer, isHidden, qnOf, projectTree, refsTo, searchModel } from './model.mjs';
+import * as mendix from './mendix.mjs';
 import { changedNames } from './public/m/pagetree.js';
+import { unitText, outline, widgetOutline } from './public/text.js';
+import { buildSteps } from './public/m/steps.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
 const opt = (name, dflt) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : dflt; };
 const PORT = Number(opt('--port', 4317));
-const CONTENTS = path.join(ROOT, 'mprcontents');
 const PUBLIC = path.join(here, 'public');
 
-// ---------- model index (SQLite + BSON) ----------
-
-let index = null; // { stamp, units: Map<id, {id, container, containment, file}>, byKey: Map<string, id> }
-
-function stamp() {
-  return fs.statSync(MPR).mtimeMs;
-}
-
-function unitFile(id) {
-  return path.join(CONTENTS, id.slice(0, 2), id.slice(2, 4), id + '.mxunit');
-}
-
-function loadIndex() {
-  const s = stamp();
-  if (index && index.stamp === s) return index;
-  const t0 = Date.now();
-  const db = new DatabaseSync(MPR, { readOnly: true });
-  const rows = db.prepare('select UnitID, ContainerID, ContainmentName from Unit').all();
-  db.close();
-  const units = new Map();
-  for (const r of rows) {
-    const id = uuidFromLE(Buffer.from(r.UnitID));
-    units.set(id, {
-      id,
-      container: r.ContainerID ? uuidFromLE(Buffer.from(r.ContainerID)) : null,
-      containment: r.ContainmentName,
-    });
-  }
-  // Read type + name of each unit. Full decode is ~29 MB of BSON; fast enough at startup.
-  for (const u of units.values()) {
-    try {
-      const doc = decodeUnit(fs.readFileSync(unitFile(u.id)));
-      u.type = doc.$Type;
-      u.name = doc.Name ?? null;
-      // what the microflow editor needs to type activity outputs
-      if (doc.MicroflowReturnType) u.ret = doc.MicroflowReturnType;
-      else if (doc.JavaReturnType) u.ret = doc.JavaReturnType;
-      if (doc.$Type === 'DomainModels$DomainModel') u.dm = doc;
-      // a module installed from the Marketplace (Studio Pro files these under "Marketplace modules")
-      if (doc.$Type === 'Projects$ModuleImpl' && doc.FromAppStore) u.marketplace = doc.AppStoreVersion || '?';
-      // Studio Pro's own module order in the App Explorer (ties fall back to the name)
-      if (doc.$Type === 'Projects$ModuleImpl' && typeof doc.NewSortIndex === 'number') u.sortIndex = doc.NewSortIndex;
-      // demo users, for signing in to take a flag's before/after pictures (passwords stay in memory)
-      if (doc.$Type === 'Security$ProjectSecurity') u.demo = doc.EnableDemoUsers ? (doc.DemoUsers || []).filter((d) => d.UserName && d.Password).map((d) => ({ u: d.UserName, p: d.Password })) : [];
-    } catch {
-      u.type = '?';
-    }
-  }
-  const moduleOf = (u) => {
-    let cur = u;
-    for (let n = 0; cur && n < 50; n++) {
-      if (cur.type === 'Projects$ModuleImpl') return cur.name;
-      cur = cur.container && cur.container !== cur.id ? units.get(cur.container) : null;
-    }
-    return null;
-  };
-  const byKey = new Map();
-  for (const u of units.values()) {
-    u.module = moduleOf(u);
-    if (u.type === 'DomainModels$DomainModel') byKey.set('domainmodel:' + u.module, u.id);
-    else if (u.name && u.module) byKey.set(u.type + ':' + u.module + '.' + u.name, u.id);
-  }
-  index = { stamp: s, units, byKey, types: buildTypes(units) };
-  console.log(`indexed ${units.size} units in ${Date.now() - t0} ms`);
-  return index;
-}
-
-// Type names as Studio Pro prints them under an activity's output.
-function typeName(t) {
-  if (!t || typeof t !== 'object') return '';
-  const k = String(t.$Type || '').split('$').pop();
-  switch (k) {
-    case 'VoidType': case 'UnknownType': return '';
-    case 'BooleanType': return 'Boolean';
-    case 'IntegerType': case 'LongType': case 'IntegerAttributeType': case 'LongAttributeType': case 'AutoNumberAttributeType': return 'Integer/Long';
-    case 'DecimalType': case 'DecimalAttributeType': case 'FloatType': return 'Decimal';
-    case 'StringType': case 'StringAttributeType': case 'HashedStringAttributeType': return 'String';
-    case 'DateTimeType': case 'DateTimeAttributeType': return 'Date and time';
-    case 'BinaryType': case 'BinaryAttributeType': return 'Binary';
-    case 'BooleanAttributeType': return 'Boolean';
-    case 'ObjectType': case 'ConcreteEntityType': return t.Entity || 'Object';
-    case 'ParameterizedEntityType': case 'EntityTypeParameterType': return 'Object';
-    case 'ListType': return 'List of ' + (t.Entity || typeName(t.Parameter) || 'Object');
-    case 'EnumerationType': case 'EnumerationAttributeType': return t.Enumeration || 'Enumeration';
-    default: return '';
-  }
-}
-
-function buildTypes(units) {
-  const moduleName = (u) => {
-    let cur = u;
-    for (let n = 0; cur && n < 50; n++) {
-      if (cur.type === 'Projects$ModuleImpl') return cur.name;
-      cur = cur.container && cur.container !== cur.id ? units.get(cur.container) : null;
-    }
-    return null;
-  };
-  const flows = {}, attrs = {}, assocs = {}, gens = {};
-  for (const u of units.values()) {
-    const mod = moduleName(u);
-    if (u.ret && u.name && mod) flows[mod + '.' + u.name] = typeName(u.ret);
-    if (!u.dm || !mod) continue;
-    const byId = new Map(u.dm.Entities?.map((e) => [e.$ID, mod + '.' + e.Name]) || []);
-    for (const e of u.dm.Entities || []) {
-      for (const a of e.Attributes || []) attrs[`${mod}.${e.Name}.${a.Name}`] = typeName(a.NewType || a.Type);
-      const g = e.MaybeGeneralization?.Generalization;
-      if (g) gens[mod + '.' + e.Name] = g;
-    }
-    for (const a of u.dm.Associations || []) assocs[mod + '.' + a.Name] = { parent: byId.get(a.ParentPointer), child: byId.get(a.ChildPointer), type: a.Type };
-    for (const a of u.dm.CrossAssociations || []) assocs[mod + '.' + a.Name] = { parent: byId.get(a.ParentPointer), child: a.Child, type: a.Type };
-  }
-  return { flows, attrs, assocs, gens };
-}
-
-const KIND_TO_TYPE = {
-  microflow: 'Microflows$Microflow',
-  nanoflow: 'Microflows$Nanoflow',
-  page: 'Forms$Page',
-  snippet: 'Forms$Snippet',
-  layout: 'Forms$Layout',
-  buildingblock: 'Forms$BuildingBlock',
-  pagetemplate: 'Forms$PageTemplate',
-  enumeration: 'Enumerations$Enumeration',
-  constant: 'Constants$Constant',
-};
+// a request the caller got wrong (400), or one for something that is not there (404)
+const bad = (message, status = 400) => Object.assign(new Error(message), { status });
 
 // git's own id for a file's content, so a review mark follows the exact version reviewed
 const blobSha = (buf) => crypto.createHash('sha1').update(`blob ${buf.length}\0`).update(buf).digest('hex');
-const unitHash = (buf) => crypto.createHash('sha1').update(buf).digest('hex');
 
-function unitFor(kind, qn) {
-  const ix = loadIndex();
-  let id;
-  if (kind === 'domainmodel' || kind === 'entity' || kind === 'association') {
-    id = ix.byKey.get('domainmodel:' + qn.split('.')[0]);
-  } else if (KIND_TO_TYPE[kind]) {
-    id = ix.byKey.get(KIND_TO_TYPE[kind] + ':' + qn);
-  }
-  if (!id) return null;
-  const buf = fs.readFileSync(unitFile(id));
-  return { id, file: path.relative(ROOT, unitFile(id)), hash: unitHash(buf), doc: decodeUnit(buf) };
-}
-
-// ---------- mxcli ----------
+// ---------- running git ----------
 
 function run(cmd, argv, { timeout = 60000, cwd = ROOT } = {}) {
   return new Promise((resolve) => {
@@ -181,88 +47,74 @@ function run(cmd, argv, { timeout = 60000, cwd = ROOT } = {}) {
   });
 }
 
-// project-tree node type → the DESCRIBE keyword(s) mxcli expects
-const DESCRIBE_KW = {
-  microflow: 'MICROFLOW', nanoflow: 'NANOFLOW', page: 'PAGE', snippet: 'SNIPPET', layout: 'LAYOUT',
-  entity: 'ENTITY', association: 'ASSOCIATION', enumeration: 'ENUMERATION', constant: 'CONSTANT',
-  javaaction: 'JAVA ACTION', javascriptaction: 'JAVASCRIPT ACTION', buildingblock: 'BUILDING BLOCK',
-  importmapping: 'IMPORT MAPPING', exportmapping: 'EXPORT MAPPING', jsonstructure: 'JSON STRUCTURE',
-  publishedrestservice: 'PUBLISHED REST SERVICE', scheduledevent: 'SCHEDULED EVENT',
-  regularexpression: 'REGULAR EXPRESSION', imagecollection: 'IMAGE COLLECTION', modulerole: 'MODULE ROLE',
-  userrole: 'USER ROLE', demouser: 'DEMO USER', navigation: 'NAVIGATION', navprofile: 'NAVIGATION',
-  settings: 'SETTINGS', projectsecurity: 'PROJECT SECURITY',
-};
+// ---------- a document as text ----------
+//
+// Two sources. The IDE's own text (public/text.js) is made from the stored unit, so it is always
+// there and exists for any revision. When the Mendix CLI is installed, the live model's Text view
+// shows the CLI's view instead: the notation the agent reads and writes, with its step numbers.
 
-let treeCache = null;
-async function projectTree() {
-  const s = stamp();
-  if (treeCache && treeCache.stamp === s) return treeCache.json;
-  const r = await run(MXCLI, ['project-tree', '-q', '-p', MPR]);
-  if (r.code !== 0) throw new Error(r.stderr || r.stdout);
-  // each module node says whether it came from the Marketplace, and which version
-  let json = r.stdout;
-  try {
-    const tree = JSON.parse(json);
-    const mods = [...loadIndex().units.values()].filter((u) => u.type === 'Projects$ModuleImpl');
-    const market = new Map(mods.filter((u) => u.marketplace).map((u) => [u.name, u.marketplace]));
-    const order = new Map(mods.filter((u) => u.sortIndex !== undefined).map((u) => [u.name, u.sortIndex]));
-    for (const n of Array.isArray(tree) ? tree : [tree]) {
-      if (n.type !== 'module') continue;
-      if (market.has(n.label)) n.marketplace = market.get(n.label);
-      if (order.has(n.label)) n.sortIndex = order.get(n.label);
-    }
-    json = JSON.stringify(tree);
-  } catch { /* keep mxcli's answer as it is */ }
-  treeCache = { stamp: s, json };
-  return json;
-}
-
-async function describe(kind, qn, handles = false) {
-  const kw = DESCRIBE_KW[kind];
-  if (!kw) return { ok: false, text: `-- no DESCRIBE for ${kind}` };
-  // project security has SHOW, not DESCRIBE; a demo user's name is a string literal
-  const stmt = kind === 'projectsecurity' ? 'SHOW PROJECT SECURITY'
-    : kind === 'demouser' ? `DESCRIBE ${kw} '${String(qn).replace(/'/g, "''")}'`
-    : ['settings', 'navigation'].includes(kind) ? `DESCRIBE ${kw}` : `DESCRIBE ${kw} ${qn}`;
-  const withHandles = handles && ['MICROFLOW', 'NANOFLOW'].includes(kw) ? ' WITH HANDLES' : '';
-  let r = await run(MXCLI, ['-q', '-p', MPR, '-c', stmt + withHandles]);
-  // WITH HANDLES is refused for nanoflows; their plain describe already prints every position
-  if (r.code !== 0 && withHandles) r = await run(MXCLI, ['-q', '-p', MPR, '-c', stmt]);
-  return { ok: r.code === 0, text: (r.stdout || r.stderr).trimEnd() + '\n' };
-}
-
-// ---------- navigation ----------
-
-// mxcli prints a status line or two before the JSON document
-const jsonTail = (out) => { const i = out.search(/^[[{]/m); try { return i >= 0 ? JSON.parse(out.slice(i)) : []; } catch { return []; } };
 const QN = /^[A-Za-z_][\w]*(\.[A-Za-z_][\w]*){1,2}$/;
+const PARTS = ['modulerole', 'userrole', 'demouser', 'navprofile'];
 
-async function refs(qn) {
-  if (!QN.test(qn)) throw new Error('not a qualified name');
-  const r = await run(MXCLI, ['refs', qn, '--json', '-q', '-p', MPR]);
-  return jsonTail(r.stdout).map((x) => ({ qn: x.SourceName, type: String(x.SourceType || '').toLowerCase(), kind: x.RefKind }));
+// the part of a unit that a kind names, for kinds that live inside another unit
+function partOf(doc, kind, qn) {
+  const leaf = String(qn).split('.').pop();
+  if (kind === 'modulerole') return (doc.ModuleRoles || []).find((r) => r.Name === leaf);
+  if (kind === 'userrole') return (doc.UserRoles || []).find((r) => r.Name === qn);
+  if (kind === 'demouser') return (doc.DemoUsers || []).find((r) => r.UserName === qn);
+  if (kind === 'navprofile') return (doc.Profiles || []).find((r) => (r.Name || r.Kind) === qn);
+  return null;
 }
 
-async function search(text) {
-  const t = String(text).trim();
-  if (!t) return [];
-  const r = await run(MXCLI, ['search', t, '--json', '-q', '-p', MPR], { timeout: 180000 });
-  return jsonTail(r.stdout).slice(0, 300).map((x) => ({ qn: x.qualifiedName, type: String(x.objectType || '').toLowerCase(), match: x.match, context: x.stringContext || x.source }));
+function ownText(doc, kind, qn) {
+  const d = redact(doc);
+  if (kind === 'entity' || kind === 'association') return unitText(d, { element: { kind, name: String(qn).split('.').pop() } });
+  if (PARTS.includes(kind)) { const part = partOf(d, kind, qn); return part ? outline(part) : ''; }
+  return unitText(d);
+}
+
+// { ok, text, source: 'mendix' | 'ide', steps? }. `wait` bounds how long the CLI's view is waited
+// for (a flag's snapshot should not hold the flag up); past it, the IDE's own text is the answer.
+async function describe(kind, qn, { own = false, wait = 60000 } = {}) {
+  const u = unitFor(kind, qn);
+  if (!u) {
+    const sys = String(qn).split('.')[0] === 'System';
+    return { ok: false, source: null, text: sys ? 'The System module is built into the Mendix runtime; it is not stored in the project.\n' : `There is no ${kind || 'document'} ${qn} in the model.\n` };
+  }
+  if (!own) {
+    const v = await Promise.race([mendix.view(kind, qn, { stamp: stamp() }), new Promise((r) => setTimeout(r, wait, null).unref())]);
+    if (v) return { ok: true, source: 'mendix', text: v.text, ...(v.steps ? { steps: v.steps, stepText: v.stepText } : {}) };
+  }
+  return { ok: true, source: 'ide', text: ownText(u.doc, kind, qn) };
+}
+
+// The same document at another revision, always as the IDE's own text, so two sides compare like
+// for like. `rel` is the unit's path when the caller has it (a document deleted since has no unit now).
+async function describeAt(side, kind, qn, rel) {
+  if (!rel) { const u = unitFor(kind, qn); if (u) rel = u.file.split(path.sep).join('/'); }
+  if (!rel) return { ok: false, text: '' };
+  const buf = await readAt(rel, side);
+  if (!buf) return { ok: false, text: '' };
+  try { return { ok: true, text: ownText(decodeUnit(buf), kind, qn) }; } catch { return { ok: false, text: '' }; }
 }
 
 // ---------- problems ----------
 
-// `mxcli lint` over the whole project (about 4 s), cached per model write stamp
-let lintCache = { stamp: null, p: null };
-function lint() {
+// `mendix app check` over the whole project (a few seconds), kept until the model changes. Without
+// the Mendix CLI there is no check: the answer says why, and the IDE works without it.
+let checkCache = { stamp: null, p: null };
+function problems() {
   const s = stamp();
-  if (lintCache.stamp !== s || !lintCache.p) {
-    lintCache = { stamp: s, p: run(MXCLI, ['lint', '-q', '-p', MPR, '--format', 'json'], { timeout: 180000 }).then((r) => {
-      const j = jsonTail(r.stdout);
-      return { stamp: s, violations: (j.violations || []).map((v) => ({ rule: v.ruleId, severity: v.severity, message: v.message, suggestion: v.suggestion || '', type: String(v.documentType || '').toLowerCase(), qn: v.document?.includes('.') ? v.document : `${v.module}.${v.document}`, module: v.module })) };
+  if (checkCache.stamp !== s || !checkCache.p) {
+    checkCache = { stamp: s, p: mendix.check().then((r) => {
+      const ix = loadIndex();
+      return { stamp: s, source: r.ok ? 'mendix app check' : null, unavailable: r.ok ? null : r.why, violations: r.problems.map((x) => {
+        const u = ix.units.get(x.unitId);
+        return { rule: x.rule, severity: x.severity, message: x.message, element: x.element, suggestion: x.suggestion, type: u ? u.kind : '', qn: (u && qnOf(u)) || x.module, module: u?.module || x.module, elementId: x.elementId || null };
+      }) };
     }) };
   }
-  return lintCache.p;
+  return checkCache.p;
 }
 
 // ---------- history ----------
@@ -289,7 +141,6 @@ async function revAt(iso) {
 // now) what is staged, or staged and unstaged. Before = the last commit before the window opens.
 
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
-const TYPE_TO_KIND = Object.fromEntries(Object.entries(KIND_TO_TYPE).map(([k, v]) => [v, k]));
 const ISO = /^\d{4}-\d\d-\d\dT[\d:.]+(Z|[+-]\d\d:?\d\d)?$/;
 const SIDE = /^([0-9a-f]{7,40}|INDEX|WORKTREE)$/;
 
@@ -301,49 +152,8 @@ function readAt(rel, side) {
   return new Promise((resolve) => execFile('git', ['show', spec], { cwd: ROOT, encoding: 'buffer', maxBuffer: 64 * 1024 * 1024 }, (err, out) => resolve(err ? null : out)));
 }
 
-const kindOfType = (t) => (t === 'DomainModels$DomainModel' ? 'domainmodel' : TYPE_TO_KIND[t] || String(t || '?').split('$').pop().toLowerCase());
-
-// The model as it was at a revision, unpacked once into .web-ide/revs/<rev>/ (gitignored) so
-// mxcli can describe it. INDEX is the staged tree (git write-tree); WORKTREE is the live model.
-const REV_DIR = path.join(STATE_DIR, 'revs');
-const revModels = new Map();
-async function modelAt(side) {
-  if (side === 'WORKTREE') return MPR;
-  let rev = side;
-  if (side === 'INDEX') rev = (await run('git', ['write-tree'])).stdout.trim();
-  if (!/^[0-9a-f]{7,40}$/.test(rev)) throw new Error('bad revision');
-  if (!revModels.has(rev)) {
-    revModels.set(rev, (async () => {
-      const dir = path.join(REV_DIR, rev);
-      if (!fs.existsSync(path.join(dir, path.basename(MPR)))) {
-        fs.mkdirSync(dir, { recursive: true });
-        await new Promise((resolve, reject) => {
-          const tar = execFile('tar', ['-x', '-C', dir], (err) => (err ? reject(err) : resolve()));
-          const git = execFile('git', ['archive', rev, path.basename(MPR), 'mprcontents'], { cwd: ROOT, encoding: 'buffer', maxBuffer: 512 * 1024 * 1024 });
-          git.stdout.pipe(tar.stdin);
-          git.on('error', reject);
-        });
-        // keep the four most recent
-        const all = fs.readdirSync(REV_DIR).map((d) => ({ d, t: fs.statSync(path.join(REV_DIR, d)).mtimeMs })).sort((a, b) => b.t - a.t);
-        for (const x of all.slice(4)) fs.rmSync(path.join(REV_DIR, x.d), { recursive: true, force: true });
-      }
-      return path.join(dir, path.basename(MPR));
-    })());
-  }
-  return revModels.get(rev).catch((e) => { revModels.delete(rev); throw e; });
-}
-
-async function describeAt(side, kind, qn) {
-  const kw = DESCRIBE_KW[kind];
-  if (!kw || !QN.test(qn)) return { ok: false, text: '' };
-  const mpr = await modelAt(side);
-  const r = await run(MXCLI, ['-q', '-p', mpr, '-c', `DESCRIBE ${kw} ${qn}`]);
-  return { ok: r.code === 0 && !/not found/i.test(r.stderr), text: r.code === 0 ? r.stdout : '' };
-}
-
-// bookkeeping, not changes to review: flag files, test artifacts, and machine state some toolchains
-// (mxcli-project-toolkit among them) rewrite on every run
-const NOISE = /^(\.claude\/loop\/|\.claude\/\.doctor|architecture\/progress-report|docs\/flags\/|tests\/e2e\/artifacts\/)/;
+// bookkeeping, not changes to review: flag files, tool caches and test artifacts
+const NOISE = /^(\.mendix-cache\/|\.web-ide\/|docs\/flags\/|tests\/e2e\/artifacts\/)/;
 
 async function dayDiff({ from, to, mode }) {
   if (!ISO.test(from) || (to && !ISO.test(to))) throw new Error('from/to must be ISO times');
@@ -376,6 +186,7 @@ async function dayDiff({ from, to, mode }) {
 }
 
 // `git diff --raw` output → the model documents it touched (and the other files)
+const PROJECT_DOCS = { settings: 'Settings', navigation: 'Navigation', projectsecurity: 'ProjectSecurity' };
 async function rawDocs(raw, base, after, byFile = new Map()) {
   const ix = loadIndex();
   const docs = [], files = [];
@@ -397,8 +208,10 @@ async function rawDocs(raw, base, after, byFile = new Map()) {
     }
     const kind = kindOfType(type);
     // folders, modules and project-level units are containers, not documents
-    if (/^(Projects\$(Folder|Module|Project)|Projects\$ModuleImpl)/.test(type || '')) continue;
-    docs.push({ id, path: rel, status: st, blob, kind, type, module: module || '(no longer in the model)', qn: kind === 'domainmodel' ? module : module && name ? `${module}.${name}` : name || id, commits: byFile.get(rel) || [] });
+    if (isContainer(type) || isHidden(type)) continue;
+    // a unit with no name of its own goes by what it is: a module's security, the app's settings
+    const label = kind === 'domainmodel' || kind === 'security' ? module : module && name ? `${module}.${name}` : name || (u && PROJECT_DOCS[kind]) || id;
+    docs.push({ id, path: rel, status: st, blob, kind, type, module: module || (u ? 'App' : '(no longer in the model)'), qn: label, commits: byFile.get(rel) || [] });
   }
   docs.sort((a, b) => (a.module + a.qn).localeCompare(b.module + b.qn));
   return { docs, files };
@@ -477,16 +290,16 @@ async function recentDocs(n = 30) {
 
 // ---------- runtime errors ----------
 //
-// The running app's log (.mxcli/runtime.log, appended across restarts) carries a Mendix stack for
+// The running app's log (where `mendix app run` writes it, or MXIDE_RUNTIME_LOG) carries a Mendix stack for
 // each microflow error: `\tat Module.Flow (ActionType : 'caption')`, innermost first, after a
 // `...MicroflowException: <message>` line. Data-source errors also name the page and widget:
 // "Exception while retrieving data for 'Mod.Page.widget' on document 'Mod.Page'". Identical errors
 // are grouped; `current` marks those seen since the app last started.
 
-const RUNTIME_LOG = path.join(ROOT, '.mxcli', 'runtime.log');
 let rtCache = { key: '', data: null };
 
 function runtimeErrors() {
+  const RUNTIME_LOG = RUNTIME_LOGS.find((f) => fs.existsSync(f));
   let st; try { st = fs.statSync(RUNTIME_LOG); } catch { return { log: null, errors: [] }; }
   const key = `${st.size}:${st.mtimeMs}`;
   if (rtCache.key === key) return rtCache.data;
@@ -494,7 +307,7 @@ function runtimeErrors() {
   const groups = new Map();
   let run = 0, head = null, msg = null, extra = [], frames = [];
   const HEAD = /^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\.\d+ (\w+) - ([^:]+): (.*)/;
-  const FRAME = /^\tat ([A-Za-z]\w*\.\w+)(\.nested\.\S+)?(?: \[[^\]]*\])? \((\w+) : '(.*)'\)\s*$/;
+  const FRAME = /^\s+at ([A-Za-z]\w*\.\w+)(\.nested\.\S+)?(?: \[[^\]]*\])? \((\w+) : '(.*)'\)\s*$/;
   // a head's traces are resolved together: the plain stack often comes before the exception line
   // that names the message (which follows under "Advanced stacktrace"), so they share it
   let pending = [];
@@ -521,7 +334,7 @@ function runtimeErrors() {
     pending = [];
   };
   for (const line of lines) {
-    if (line.startsWith('=== runtime start')) { endHead(); run++; continue; }
+    if (line.startsWith('=== runtime start') || /^\d{4}-\d\d-\d\d [\d:.]+ INFO - Core: Mendix Runtime [\d.]+ \(build/.test(line)) { endHead(); run++; if (!line.startsWith('===')) head = null; continue; }
     const h = HEAD.exec(line);
     if (h) { endHead(); head = { at: h[1], level: h[2], node: h[3], text: h[4] }; continue; }
     const f = FRAME.exec(line);
@@ -550,17 +363,8 @@ function widgetIndex() {
   if (widgetIx.stamp === ix.stamp) return widgetIx.docs;
   const docs = [];
   for (const u of ix.units.values()) {
-    if (u.type !== 'Forms$Page' && u.type !== 'Forms$Snippet' && u.type !== 'Forms$Layout') continue;
-    let doc; try { doc = decodeUnit(fs.readFileSync(unitFile(u.id))); } catch { continue; }
-    const names = new Map();
-    const walk = (o) => {
-      if (!o || typeof o !== 'object') return;
-      if (Array.isArray(o)) return o.forEach(walk);
-      if (o.Name && o.$Type && o !== doc) names.set(o.Name, String(o.$Type).split('$').pop());
-      for (const [k, v] of Object.entries(o)) if (k !== '$ID') walk(v);
-    };
-    walk(doc);
-    docs.push({ type: u.type === 'Forms$Page' ? 'page' : u.type === 'Forms$Snippet' ? 'snippet' : 'layout', qn: `${u.module}.${u.name}`, module: u.module, url: doc.Url || '', names });
+    if (!u.widgets || !u.module || !u.name) continue;
+    docs.push({ type: u.kind, qn: `${u.module}.${u.name}`, module: u.module, url: u.url || '', names: u.widgets });
   }
   widgetIx = { stamp: ix.stamp, docs };
   return docs;
@@ -679,7 +483,7 @@ async function inappFeedback(b) {
   const names = Array.isArray(b.names) ? b.names : [];
   const r = resolveWidget({ names, path: String(b.href || '') });
   const doc = r.doc || { type: 'app', qn: '' };
-  const snapshot = r.doc && !r.element ? await snapshotFor({ doc: r.doc }).catch(() => '') : '';
+  const snapshot = r.doc ? await snapshotFor({ doc: r.doc, element: r.element }).catch(() => '') : '';
   const flag = createFlag({
     kind, note, anchor: { doc, ...(r.element ? { element: r.element } : {}) }, snapshot,
     context: {
@@ -709,7 +513,7 @@ function feedbackStatus(ids) {
 }
 
 // only the in-app endpoints answer other origins, and only a local or LAN app's
-const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+)(:\d+)?$/;
+const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?$/;
 function inappCors(req, res) {
   const o = req.headers.origin;
   if (!o || !LOCAL_ORIGIN.test(o)) return false;
@@ -723,32 +527,66 @@ function inappCors(req, res) {
 
 // ---------- ask about this ----------
 //
-// "Ask about this" runs a read-only Claude: only the Read, Grep and Glob tools, no MCP servers, no
-// saved session. The element's MDL is in the prompt; the model files (mdlsource/, docs/brain/,
-// architecture/) can be read for the why. It cannot run mxcli or change anything.
+// "Ask about this" runs a read-only Claude (the `claude` command, if this machine has it): only the
+// Read, Grep and Glob tools, no MCP servers, no saved session. The element's text is in the prompt;
+// the project's files can be read for the why. It cannot run commands or change anything.
 
 const asks = new Map();
 let askSeq = 0;
-function startAsk({ question, qn, kind, element, mdl }) {
+function startAsk({ question, qn, kind, element, mdl, text }) {
+  const q = String(question || '').trim().slice(0, 4000);
+  if (!q) throw bad('a question is needed');
   const id = String(++askSeq);
-  const prompt = `You are answering a question about the Mendix app in this folder (project ${PROJECT_NAME}), asked from a web IDE. Answer in plain language, briefly, for someone who knows the app but not this element. Never show raw MDL unless asked; name documents by qualified name. You may read files (docs/brain/, architecture/, mdlsource/, analysis/) for why it was built this way; you cannot run commands or change anything.
+  const prompt = `You are answering a question about the Mendix app in this folder (project ${PROJECT_NAME}), asked from a web IDE. Answer in plain language, briefly, for someone who knows the app but not this element. Name documents by their qualified name. You may read the project's files (CLAUDE.md, docs/ and the like) for why it was built this way; you cannot run commands or change anything.
 
-The user is looking at: ${kind} ${qn}${element ? `, element: ${element}` : ''}.
-Its MDL right now:
+The user is looking at: ${String(kind || '').slice(0, 40)} ${String(qn || '').slice(0, 200)}${element ? `, element: ${String(element).slice(0, 200)}` : ''}.
+What it is right now:
 \`\`\`
-${String(mdl || '(not available)').slice(0, 30000)}
+${String(text || mdl || '(not available)').slice(0, 30000)}
 \`\`\`
 
-Question: ${question}`;
-  const args = ['-p', prompt, '--output-format', 'stream-json', '--verbose', '--tools', 'Read,Grep,Glob', '--strict-mcp-config', '--no-session-persistence'];
-  const child = spawn('claude', args, { cwd: ROOT, env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
-  const r = { id, running: true, question, qn, startedAt: new Date().toISOString(), log: [], result: null, cost: null, exit: null, child };
+Question: ${q}`;
+  const argv = ['-p', prompt, '--output-format', 'stream-json', '--verbose', '--tools', 'Read,Grep,Glob', '--strict-mcp-config', '--no-session-persistence'];
+  const child = spawn('claude', argv, { cwd: ROOT, env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const r = { id, running: true, question: q, qn, startedAt: new Date().toISOString(), log: [], result: null, cost: null, exit: null, child };
   asks.set(id, r);
-  for (const k of [...asks.keys()].slice(0, -10)) asks.delete(k);
+  for (const k of [...asks.keys()].slice(0, -10)) { const old = asks.get(k); if (old.running) old.child.kill(); asks.delete(k); }
   readStream(child, r);
   return askView(r);
 }
 const askView = (r) => { const { child, ...v } = r; return v; };
+
+// Claude's stream-json output, one event a line: tool calls and text go to the log as they come,
+// the last event carries the answer and what it cost.
+function readStream(child, r) {
+  let buf = '', err = '';
+  const finish = (exit, fallback) => {
+    if (!r.running) return;
+    r.running = false; r.exit = exit; clearTimeout(timer);
+    if (!r.result && fallback) r.result = fallback;
+  };
+  const timer = setTimeout(() => { child.kill(); finish(-1, 'No answer within three minutes; the question was stopped.'); }, 180000);
+  const event = (line) => {
+    let e; try { e = JSON.parse(line); } catch { return; }
+    if (e.type === 'assistant') {
+      for (const c of e.message?.content || []) {
+        if (c.type === 'text' && c.text) r.log.push({ kind: 'text', text: c.text });
+        if (c.type === 'tool_use') r.log.push({ kind: 'tool', text: `${c.name} ${String(c.input?.file_path || c.input?.pattern || c.input?.path || '').replace(ROOT + path.sep, '')}`.trim() });
+      }
+      if (r.log.length > 200) r.log.splice(0, r.log.length - 200);
+    } else if (e.type === 'result') {
+      r.result = typeof e.result === 'string' ? e.result : r.result;
+      r.cost = typeof e.total_cost_usd === 'number' ? e.total_cost_usd : null;
+    }
+  };
+  child.stdout.on('data', (d) => {
+    buf += d;
+    for (let i; (i = buf.indexOf('\n')) >= 0; buf = buf.slice(i + 1)) event(buf.slice(0, i));
+  });
+  child.stderr.on('data', (d) => { if (err.length < 4000) err += d; });
+  child.on('error', (e) => finish(-1, e.code === 'ENOENT' ? 'Asking needs Claude Code (the `claude` command) on this machine; it was not found.' : `Claude could not be started: ${e.message}`));
+  child.on('close', (code) => { if (buf.trim()) event(buf); finish(code, code ? `Claude stopped (exit ${code}). ${err.trim().split('\n').pop() || ''}`.trim() : null); });
+}
 
 // ---------- who can access ----------
 
@@ -771,7 +609,8 @@ function access(kind, qn, entity) {
     const dm = unitFor('domainmodel', qn);
     const e = (dm?.doc.Entities || []).find((x) => x.Name === entity);
     if (!e) return { error: 'no such entity' };
-    if (e.Generalization?.Generalization && !(e.AccessRules || []).length) return { level, inherits: e.Generalization.Generalization, rules: [] };
+    const gen = (e.MaybeGeneralization || e.Generalization)?.Generalization;
+    if (gen && !(e.AccessRules || []).length) return { level, inherits: gen, rules: [] };
     return {
       level, persistable: e.MaybeGeneralization?.Persistable ?? e.Generalization?.Persistable ?? null,
       rules: (e.AccessRules || []).map((a) => ({
@@ -905,20 +744,47 @@ setInterval(async () => {
   } catch { /* next round */ }
 }, 30000).unref();
 
-// A flag on a whole document, entity or association with no snapshot from the IDE gets the
-// element's MDL here, so the agent sees what the user saw.
+// What the flagged element looked like when it was flagged, so the agent sees what the user saw:
+// the Mendix CLI's own text where there is one (a flow's step with its number, an entity, a whole
+// document), else the IDE's. It waits a few seconds for the CLI at most.
+const SNAP_WAIT = 8000;
+function findIn(doc, test) {
+  let hit = null;
+  const walk = (o) => {
+    if (hit || !o || typeof o !== 'object') return;
+    if (Array.isArray(o)) return o.forEach(walk);
+    if (o !== doc && test(o)) { hit = o; return; }
+    for (const [k, v] of Object.entries(o)) if (k !== '$ID') walk(v);
+  };
+  walk(doc);
+  return hit;
+}
 async function snapshotFor(anchor) {
-  const e = anchor.element;
-  if (e?.kind === 'entity' || e?.kind === 'attribute') return (await describe('entity', `${anchor.doc.qn.split('.')[0]}.${e.entity || e.name}`)).text;
-  if (e?.kind === 'association') return (await describe('association', `${anchor.doc.qn.split('.')[0]}.${e.name}`)).text;
-  if (!e && anchor.doc.qn && DESCRIBE_KW[anchor.doc.type]) return (await describe(anchor.doc.type, anchor.doc.qn)).text;
+  const doc = anchor?.doc, e = anchor?.element;
+  if (!doc?.qn || !doc.type) return '';
+  const mod = String(doc.qn).split('.')[0];
+  if (e?.kind === 'entity' || e?.kind === 'attribute') return (await describe('entity', `${mod}.${e.entity || e.name}`, { wait: SNAP_WAIT })).text;
+  if (e?.kind === 'association') return (await describe('association', `${mod}.${e.name}`, { wait: SNAP_WAIT })).text;
+  if (e?.kind === 'activity' && e.id) {
+    const d = await describe(doc.type, doc.qn, { wait: SNAP_WAIT });
+    const n = d.steps?.[e.id];
+    if (n != null && d.stepText?.[n]) return `step ${n} of ${doc.qn}:\n${d.stepText[n]}\n`;
+    const st = buildSteps(unitFor(doc.type, doc.qn)?.doc).find((x) => x.id === e.id);
+    return st ? `${st.title}${st.detail ? `: ${st.detail}` : ''}\n` : '';
+  }
+  if (e?.kind === 'widget' && (e.name || e.id)) {
+    const u = unitFor(doc.type, doc.qn);
+    const w = u && findIn(u.doc, (o) => o.$Type && (e.name ? o.Name === e.name : o.$ID === e.id));
+    return w ? widgetOutline(w).join('\n') + '\n' : '';
+  }
+  if (!e) { const d = await describe(doc.type, doc.qn, { wait: SNAP_WAIT }); return d.ok ? d.text : ''; }
   return '';
 }
 
 // the phone page's own code: a page left open on the phone reloads when this changes
 // newest change to the IDE's own code (public/ and public/m/), so open pages can tell they are stale
 const uiStamp = () => {
-  const pub = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
+  const pub = PUBLIC;
   try {
     const files = [pub, path.join(pub, 'm')].flatMap((dir) => fs.readdirSync(dir).filter((n) => /\.(js|css|html)$/.test(n)).map((n) => path.join(dir, n)));
     return String(Math.max(...files.map((f) => fs.statSync(f).mtimeMs)) | 0);
@@ -951,14 +817,15 @@ function previewAssets() {
 //
 // The server listens on loopback only unless started with --lan. A request from another machine
 // needs a session cookie, got by typing a 6-digit pairing code that the desktop IDE shows (valid
-// five minutes, five wrong guesses lock pairing for ten). Writes to the model (exec, revert, the
-// gates) stay loopback-only whatever the cookie says.
+// five minutes, five wrong guesses lock pairing for ten). A session lasts 90 days. Handing out codes,
+// signing phones out and deleting a flag stay on this machine whatever the cookie says.
 
 const LAN = args.includes('--lan');
 const SESSIONS_FILE = path.join(STATE_DIR, 'phone-sessions.json');
 const sha = (t) => crypto.createHash('sha256').update(t).digest('hex');
 const loadSessions = () => { try { return JSON.parse(fs.readFileSync(SESSIONS_FILE, 'utf8')); } catch { return {}; } };
 const saveSessions = (s) => { fs.mkdirSync(path.dirname(SESSIONS_FILE), { recursive: true }); fs.writeFileSync(SESSIONS_FILE, JSON.stringify(s, null, 2), { mode: 0o600 }); };
+const SESSION_DAYS = 90;
 let pairing = null; // { code, expires }
 const pairFails = [];
 
@@ -966,10 +833,10 @@ const pairFails = [];
 // A tunnel (ngrok) also connects from loopback, but sends its own Host and X-Forwarded-* headers, so
 // tunnelled requests are treated like any other device: pairing first, and never the LOCAL_ONLY calls.
 const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
-const PROXIED = ['x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-real-ip', 'forwarded', 'ngrok-trace-id'];
+const PROXIED = /^(x-forwarded-|x-original-|x-real-ip$|forwarded$|via$|cf-|ngrok-|fly-|tailscale-)/;
 const isLoopback = (req) => /^(127\.|::1$|::ffff:127\.)/.test(req.socket.remoteAddress || '')
   && LOCAL_HOST.test(String(req.headers.host || ''))
-  && !PROXIED.some((h) => h in req.headers);
+  && !Object.keys(req.headers).some((h) => PROXIED.test(h));
 const viaHttps = (req) => String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https';
 function sessionOf(req) {
   const m = /(?:^|;\s*)mxm=([0-9a-f]{64})/.exec(req.headers.cookie || '');
@@ -977,6 +844,7 @@ function sessionOf(req) {
   const all = loadSessions();
   const s = all[sha(m[1])];
   if (!s) return null;
+  if (Date.now() - Date.parse(s.created || 0) > SESSION_DAYS * 86400000) { delete all[sha(m[1])]; saveSessions(all); return null; }
   if (Date.now() - Date.parse(s.lastSeen || 0) > 60000) { s.lastSeen = new Date().toISOString(); saveSessions(all); }
   return s;
 }
@@ -1011,7 +879,7 @@ function pair(req, res, { code, name }) {
   const at = new Date().toISOString();
   all[sha(token)] = { name: String(name || 'Phone').slice(0, 60), created: at, lastSeen: at };
   saveSessions(all);
-  res.setHeader('set-cookie', `mxm=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${60 * 60 * 24 * 90}${viaHttps(req) ? '; Secure' : ''}`);
+  res.setHeader('set-cookie', `mxm=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${60 * 60 * 24 * SESSION_DAYS}${viaHttps(req) ? '; Secure' : ''}`);
   return send(res, 200, { paired: true });
 }
 // what a paired phone may not do: hand out pairing codes or sign phones out
@@ -1028,16 +896,52 @@ function send(res, code, body, type = 'application/json') {
 
 function readBody(req, max = 5e6) {
   return new Promise((resolve, reject) => {
-    let b = '';
-    req.on('data', (c) => { b += c; if (b.length > max) req.destroy(); });
-    req.on('end', () => { try { resolve(JSON.parse(b || '{}')); } catch (e) { reject(e); } });
+    const parts = [];
+    let size = 0, done = false;
+    const fail = (e) => { if (!done) { done = true; reject(e); } };
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > max) { fail(bad('the request is too large', 413)); req.destroy(); } else parts.push(c);
+    });
+    req.on('error', fail);
+    req.on('close', () => fail(bad('the request was cut off')));
+    req.on('end', () => { if (done) return; done = true; try { resolve(JSON.parse(Buffer.concat(parts).toString('utf8') || '{}')); } catch { reject(bad('the request body is not JSON')); } });
   });
+}
+
+// A page on another site must not be able to drive the IDE through the user's browser: a flag it
+// plants would reach the agent as the user's own words. So every /api/ call but the in-app ones
+// (which answer the running app, see inappCors) must come from the IDE's own pages, and a POST must
+// be JSON, which a cross-site form cannot send. Tools without a browser (curl, the app's server)
+// send neither header and pass.
+function foreign(req, url) {
+  if (!url.pathname.startsWith('/api/') || url.pathname.startsWith('/api/inapp/')) return null;
+  const site = req.headers['sec-fetch-site'];
+  if (site && site !== 'same-origin' && !(site === 'none' && req.method === 'GET')) return 'This call is only answered for the IDE\'s own pages.';
+  const origin = req.headers.origin;
+  if (origin) { let host = null; try { host = new URL(origin).host; } catch { /* "null" */ } if (host !== req.headers.host) return 'This call is only answered for the IDE\'s own pages.'; }
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    if (req.method !== 'POST') return 'Only GET and POST are answered.';
+    if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) return 'A POST must be application/json.';
+  }
+  return null;
+}
+
+// A file a review may show: inside the project (also after following links), and neither git's own
+// data, the IDE's state, nor anything git ignores (build output, local secrets).
+async function reviewable(rel, side) {
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel) || /(^|[\\/])\.(git|web-ide)([\\/]|$)/.test(rel)) return false;
+  if (side !== 'WORKTREE') return true;
+  try { const real = fs.realpathSync(path.join(ROOT, rel)); if (real !== fs.realpathSync(ROOT) && !real.startsWith(fs.realpathSync(ROOT) + path.sep)) return false; } catch { return true; /* not there: nothing to leak */ }
+  return (await run('git', ['check-ignore', '-q', '--', rel])).code !== 0;
 }
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   const q = Object.fromEntries(url.searchParams);
   try {
+    const why = foreign(req, url);
+    if (why) return send(res, 403, { error: why });
     if (!isLoopback(req)) {
       const open = (req.method === 'GET' && (url.pathname === '/m' || url.pathname.startsWith('/m/'))) || (url.pathname === '/api/m/pair' && req.method === 'POST') || url.pathname === '/api/m/me';
       if (!open && !sessionOf(req)) {
@@ -1064,9 +968,10 @@ const server = http.createServer(async (req, res) => {
         const b = await readBody(req);
         const r = resolveWidget(b);
         if (!r.doc) return send(res, 400, { error: 'no page in the model has these widgets' });
-        const note = String(b.note || '').trim();
-        const snapshot = r.element ? '' : await snapshotFor({ doc: r.doc }).catch(() => '');
-        return send(res, 200, createFlag({ kind: b.kind || 'change', note, anchor: { doc: r.doc, ...(r.element ? { element: r.element } : {}) }, snapshot, context: { from: 'app', url: String(b.href || '').slice(0, 300), chain: (b.names || []).slice(0, 12), page: r.page || undefined, text: String(b.text || '').slice(0, 200) || undefined } }));
+        const note = String(b.note || '').trim().slice(0, 8000);
+        if (!note) return send(res, 400, { error: 'a note is needed' });
+        const snapshot = await snapshotFor({ doc: r.doc, element: r.element }).catch(() => '');
+        return send(res, 200, createFlag({ kind: ['bug', 'change', 'question'].includes(b.kind) ? b.kind : 'change', note, anchor: { doc: r.doc, ...(r.element ? { element: r.element } : {}) }, snapshot, context: { from: 'app', url: String(b.href || '').slice(0, 300), chain: (b.names || []).slice(0, 12), page: r.page || undefined, text: String(b.text || '').slice(0, 200) || undefined } }));
       }
       if (url.pathname === '/api/inapp/feedback' && req.method === 'POST') return send(res, 200, await inappFeedback(await readBody(req, 12e6)));
       if (url.pathname === '/api/inapp/feedback/status') return send(res, 200, feedbackStatus(String(q.ids || '')));
@@ -1095,8 +1000,9 @@ const server = http.createServer(async (req, res) => {
     // The page preview (public/preview.js) styles its mock DOM with the app's own built theme: the
     // CSS, fonts and images under deployment/web, served read-only (no scripts), whether or not the
     // app is running.
-    if (url.pathname.startsWith('/appasset/')) {
-      const rel = decodeURIComponent(url.pathname.slice('/appasset/'.length));
+    // (a theme may also name its fonts by the app's own absolute path, /resources/…)
+    if (url.pathname.startsWith('/appasset/') || url.pathname.startsWith('/resources/')) {
+      const rel = decodeURIComponent(url.pathname.startsWith('/appasset/') ? url.pathname.slice('/appasset/'.length) : url.pathname.slice(1));
       const webDir = path.join(ROOT, 'deployment', 'web');
       const p = path.resolve(webDir, rel);
       const types = { css: 'text/css', ttf: 'font/ttf', woff: 'font/woff', woff2: 'font/woff2', eot: 'application/vnd.ms-fontobject', svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
@@ -1109,7 +1015,9 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/info') {
       return send(res, 200, { project: path.basename(MPR), name: PROJECT_NAME, root: ROOT, appUrl: APP });
     }
-    if (url.pathname === '/api/tree') return send(res, 200, await projectTree());
+    if (url.pathname === '/api/tree') return send(res, 200, projectTree());
+    // what this IDE can do here: the Mendix CLI is optional, and so is Claude for "Ask about this"
+    if (url.pathname === '/api/tools') return send(res, 200, { mendix: await mendix.mendixCli() });
     // the model's write stamp; the IDE polls it to refresh tabs the model changed under
     if (url.pathname === '/api/stamp') return send(res, 200, { stamp: stamp() });
     if (url.pathname === '/api/hashes' && req.method === 'POST') {
@@ -1122,25 +1030,25 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, out);
     }
     if (url.pathname === '/api/types') return send(res, 200, loadIndex().types);
-    if (url.pathname === '/api/describe') return send(res, 200, await describe(q.kind, q.qn || '', q.handles === '1'));
+    if (url.pathname === '/api/describe') return send(res, 200, await describe(String(q.kind || ''), String(q.qn || ''), { own: q.own === '1' }));
     if (url.pathname === '/api/unit' && q.rev) {
       if (!REV.test(q.rev)) return send(res, 400, { error: 'bad revision' });
       const u = unitFor(q.kind, q.qn || '');
       if (!u) return send(res, 404, { error: `no unit for ${q.kind} ${q.qn}` });
       const buf = await unitAtRev(u.id, q.rev);
       if (!buf) return send(res, 404, { error: `${q.qn} did not exist at ${q.rev}`, missing: true });
-      return send(res, 200, { id: u.id, rev: q.rev, hash: unitHash(buf), doc: decodeUnit(buf) });
+      return send(res, 200, { id: u.id, rev: q.rev, hash: unitHash(buf), doc: redact(decodeUnit(buf)) });
     }
     if (url.pathname === '/api/daydiff') return send(res, 200, await dayDiff({ from: String(q.from || ''), to: String(q.to || ''), mode: ['commits', 'staged', 'worktree'].includes(q.mode) ? q.mode : 'staged' }));
     if (url.pathname === '/api/unitat') {
       if (!/^mprcontents\/[0-9a-f/]+\/[0-9a-f-]{36}\.mxunit$/.test(q.path || '') || !SIDE.test(q.side || '')) return send(res, 400, { error: 'bad path or side' });
       const buf = await readAt(q.path, q.side);
       if (!buf) return send(res, 404, { error: 'not there', missing: true });
-      return send(res, 200, { hash: unitHash(buf), doc: decodeUnit(buf) });
+      return send(res, 200, { hash: unitHash(buf), doc: redact(decodeUnit(buf)) });
     }
     if (url.pathname === '/api/fileat') {
-      const rel = path.normalize(String(q.path || ''));
-      if (rel.startsWith('..') || path.isAbsolute(rel) || !SIDE.test(q.side || '')) return send(res, 400, { error: 'bad path or side' });
+      const rel = path.normalize(String(q.path || '')).split(path.sep).join('/');
+      if (!SIDE.test(q.side || '') || !(await reviewable(rel, q.side))) return send(res, 400, { error: 'bad path or side' });
       const buf = await readAt(rel, q.side);
       if (!buf) return send(res, 200, { text: null });
       if (buf.length > 1e6 || buf.subarray(0, 8000).includes(0)) return send(res, 200, { binary: true, size: buf.length });
@@ -1148,27 +1056,31 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/describeat') {
       if (!SIDE.test(q.side || '')) return send(res, 400, { error: 'bad side' });
-      return send(res, 200, await describeAt(q.side, q.kind, String(q.qn || '')));
+      const rel = String(q.path || '');
+      if (rel && !/^mprcontents\/[0-9a-f/]+\/[0-9a-f-]{36}\.mxunit$/.test(rel)) return send(res, 400, { error: 'bad path' });
+      return send(res, 200, await describeAt(q.side, String(q.kind || ''), String(q.qn || ''), rel || null));
     }
     if (url.pathname === '/api/runtime-errors') return send(res, 200, runtimeErrors());
     if (url.pathname === '/api/access') return send(res, 200, access(q.kind, q.qn || '', q.entity || ''));
     if (url.pathname === '/api/ask' && req.method === 'POST') return send(res, 200, startAsk(await readBody(req)));
     const am = /^\/api\/ask\/(\d+)$/.exec(url.pathname);
     if (am) { const r = asks.get(am[1]); return r ? send(res, 200, askView(r)) : send(res, 404, { error: 'no such question' }); }
-    if (url.pathname === '/api/lint') return send(res, 200, await lint());
-    if (url.pathname === '/api/refs') return send(res, 200, await refs(String(q.qn || '')));
-    if (url.pathname === '/api/search') return send(res, 200, await search(q.q || ''));
+    if (url.pathname === '/api/problems') return send(res, 200, await problems());
+    if (url.pathname === '/api/refs') return send(res, 200, refsTo(String(q.qn || '')));
+    if (url.pathname === '/api/search') return send(res, 200, searchModel(String(q.q || '').slice(0, 200)));
     if (url.pathname === '/api/revat') return send(res, 200, { rev: await revAt(String(q.time || '')) });
     if (url.pathname === '/api/unit') {
       const u = unitFor(q.kind, q.qn || '');
-      if (u) return send(res, 200, u);
+      if (u) return send(res, 200, { ...u, doc: redact(u.doc) });
       const sys = (q.qn || '').split('.')[0] === 'System';
-      return send(res, 404, { error: sys ? 'The System module is built into the Mendix runtime; it is not stored in the project, so there is nothing to draw. Use the MDL view.' : `no unit for ${q.kind} ${q.qn}` });
+      return send(res, 404, { error: sys ? 'The System module is built into the Mendix runtime; it is not stored in the project, so there is nothing to show.' : `no unit for ${q.kind} ${q.qn}` });
     }
+    // what a flag's anchor looks like right now, made the way a new flag's snapshot is
+    if (url.pathname === '/api/snapshot' && req.method === 'POST') return send(res, 200, { text: await snapshotFor((await readBody(req)).anchor || {}) });
     if (url.pathname === '/api/flags' && req.method === 'GET') return send(res, 200, await flagsWithCommits());
     if (url.pathname === '/api/flags' && req.method === 'POST') {
       const b = await readBody(req);
-      const snapshot = b.snapshot || await snapshotFor(b.anchor || {}).catch(() => '');
+      const snapshot = String(b.snapshot || '').slice(0, 60000) || await snapshotFor(b.anchor || {}).catch(() => '');
       return send(res, 200, createFlag({ ...b, snapshot }));
     }
     const fm = /^\/api\/flags\/(F-[\w-]+)$/.exec(url.pathname);
@@ -1183,10 +1095,14 @@ const server = http.createServer(async (req, res) => {
     // static
     const rel = url.pathname === '/' ? 'index.html' : url.pathname.endsWith('/') ? url.pathname.slice(1) + 'index.html' : url.pathname.slice(1);
     const file = path.join(PUBLIC, path.normalize(rel));
-    if (!file.startsWith(PUBLIC) || !fs.existsSync(file)) return send(res, 404, 'not found', 'text/plain');
-    return send(res, 200, fs.readFileSync(file, 'utf8'), MIME[path.extname(file)] || 'text/plain');
+    if (!file.startsWith(PUBLIC + path.sep) || !MIME[path.extname(file)] || !fs.statSync(file, { throwIfNoEntry: false })?.isFile()) return send(res, 404, 'not found', 'text/plain');
+    return send(res, 200, fs.readFileSync(file, 'utf8'), MIME[path.extname(file)]);
   } catch (e) {
-    return send(res, 500, { error: String(e?.message || e) });
+    // the caller's mistake (a bad flag id, a missing note) is a 4xx; anything else is ours
+    const status = e?.status || (e?.code === 'ENOENT' ? 404 : /^(not a flag id|kind must be|a flag needs|bad (kind|status))/.test(e?.message || '') ? 400 : 500);
+    if (status === 500) console.error(`${req.method} ${url.pathname}: ${e?.stack || e}`);
+    if (res.headersSent) return res.end();
+    return send(res, status, { error: String(e?.message || e) });
   }
 });
 

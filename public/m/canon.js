@@ -1,4 +1,4 @@
-// Content equality for model objects. A model rewrite (an mxcli script, Studio Pro saving) may store
+// Content equality for model objects. A model rewrite (a script, Studio Pro saving) may store
 // an object's fields in another order and give nested parts new $IDs without changing anything a
 // person would see, so a comparison by JSON text marked every widget "changed" (2026-12-09,
 // flag F-20261209-023607-qxe). canon() is a stable text form: keys sorted, $ID left out, and any
