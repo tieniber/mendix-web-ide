@@ -29,9 +29,11 @@ document.addEventListener('click', (e) => {
 const $sheet = () => document.getElementById('sheet');
 export function openSheet(html) {
   const s = $sheet();
-  s.innerHTML = `<div class="scrim" ${on(closeSheet)}></div><div class="panel" role="dialog" aria-modal="true"><div class="grip"></div>${html}</div>`;
+  s.innerHTML = `<div class="scrim" ${on(dismiss)}></div><div class="panel" role="dialog" aria-modal="true"><div class="grip"></div>${html}</div>`;
   s.hidden = false;
 }
+// a click beside the sheet, or Escape: not while a note is being written in it
+const dismiss = () => { if (![...$sheet().querySelectorAll('textarea')].some((x) => x.value.trim())) closeSheet(); };
 export function closeSheet() { const s = $sheet(); s.hidden = true; s.innerHTML = ''; }
 export const sheetOpen = () => !$sheet().hidden;
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && sheetOpen()) closeSheet(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && sheetOpen()) dismiss(); });

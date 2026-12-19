@@ -46,7 +46,7 @@ Options:
   -v, --version        -h, --help
 
 The local page is only reachable from this computer. MxReview reads the repository and changes
-nothing in it (Fetch only updates the remote branches).`;
+nothing in it, except when asked: Fetch updates the remote branches, and Flag this adds a note to docs/flags/.`;
 
 const VALUE_FLAGS = new Set(['--repo', '--base', '--head', '--out', '--mpr', '--title', '--base-ref', '--head-ref', '--repo-name', '--mxcli', '--json', '--max-mb', '--merge-base']);
 

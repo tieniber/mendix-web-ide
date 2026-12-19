@@ -1,14 +1,15 @@
 // MxReview on this machine: a small web server for the version picker and for reviews, whose
-// documents load as they are opened (no size budget, nothing written anywhere).
+// documents load as they are opened (no size budget).
 //
 // Safety: it listens on 127.0.0.1 only, under a random token every address must carry, and it
 // answers only requests addressed to that host and port (so a web page cannot reach it through a
 // DNS name that points at 127.0.0.1). It reads the repository; "Fetch" updates the
-// remote-tracking branches and nothing else.
+// remote-tracking branches, "Flag this" adds a file to the app's docs/flags/, and nothing else is written.
 import http from 'node:http';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { openReview, WORKTREE } from './gen/review.mjs';
+import { flagFromReview } from './flag.mjs';
 import { openHistory } from './gen/history.mjs';
 import { staticReview, reviewPage } from './gen/static.mjs';
 import { asset, esc, inlineScript, themeHead } from './gen/assets.mjs';
@@ -113,7 +114,7 @@ export async function startServer(opts) {
       if (!entry) return send(res, 404, 'This review is closed: pick the versions again.', 'text/plain');
       const rest = m[2];
       if (rest === '') {
-        const server = { back: '../../', save: 'save', ping: '../../ping', refresh: entry.spec.worktree ? 'refresh' : null, progress: entry.r ? null : 'api/progress' };
+        const server = { back: '../../', save: 'save', flag: 'flag', ping: '../../ping', refresh: entry.spec.worktree ? 'refresh' : null, progress: entry.r ? null : 'api/progress' };
         const title = entry.r?.review.title || (entry.spec.worktree ? 'Uncommitted changes' : 'Review');
         return send(res, 200, await reviewPage(title, `<script type="application/json" id="mxr-server">${inlineScript(JSON.stringify(server))}</script>`), 'text/html');
       }
@@ -123,6 +124,9 @@ export async function startServer(opts) {
       if (rest.startsWith('api/')) {
         const v = await entry.r.answer('/' + rest + u.search);
         return v === undefined ? send(res, 404, 'not in this review', 'text/plain') : json(res, v);
+      }
+      if (rest === 'flag' && post) {
+        try { return json(res, { id: flagFromReview(entry.r, await readJson(req, 5e5)).id }); } catch (e) { return json(res, { error: e.message }, e.status || 500); }
       }
       if (rest === 'save') {
         const { html } = await staticReview(entry.r, { maxMb: opts.reviewOptions?.maxMb || 50, log });
@@ -224,11 +228,11 @@ function send(res, code, body, type) {
   res.end(body);
 }
 const json = (res, v, code = 200) => send(res, code, JSON.stringify(v), 'application/json');
-function readJson(req) {
+function readJson(req, max = 1e5) {
   return new Promise((resolve, reject) => {
     let s = '';
     req.setEncoding('utf8');
-    req.on('data', (d) => { s += d; if (s.length > 1e5) req.destroy(); });
+    req.on('data', (d) => { s += d; if (s.length > max) req.destroy(); });
     req.on('end', () => { try { resolve(s ? JSON.parse(s) : {}); } catch (e) { reject(e); } });
     req.on('error', reject);
   });
