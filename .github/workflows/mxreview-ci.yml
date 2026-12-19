@@ -44,7 +44,7 @@ jobs:
           git init -q .
           git fetch -q tool/mxreview/test/fixtures/testapp.bundle main:main feature:feature
           git symbolic-ref HEAD refs/heads/main && git reset -q --hard
-      - uses: tieniber/mendix-web-ide/mxreview@main
+      - uses: ./tool/mxreview
         id: review
         with: { base: main, head: feature, comment: 'false', retention-days: '1' }
       - name: The review holds the five changed documents
