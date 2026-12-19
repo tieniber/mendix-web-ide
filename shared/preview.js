@@ -11,9 +11,9 @@
 
 import { pageDiff } from './pagetree.js';
 import { previewDeps } from './deps.js';
-import { DEVICES, savedDevice, saveDevice, deviceButtons } from './prefs.js';
+import { DEVICES, savedDevice, saveDevice, deviceButtons } from './device.js';
 import { PAGE_KINDS } from './kinds.js';
-import { textOf } from './text.js';
+import { textOf } from './language.js';
 import { esc, short } from './util.js';
 import { panZoom } from './panzoom.js';
 
@@ -127,7 +127,7 @@ function makeRenderer(A, deps, pageDoc, marks = null) {
         return `<${tag} ${at('mx-text')}>${esc(template(w.Content)) || '&nbsp;'}</${tag}>`;
       }
       case 'Text': return `<span ${at('mx-text')}>${esc(textOf(w.Caption) || template(w.Content))}</span>`;
-      case 'Label': return `<span ${at('mx-text')}>${esc(textOf(w.Caption))}</span>`;
+      case 'Label': return `<span ${at('mx-text', 'pv-label')}>${esc(textOf(w.Caption))}</span>`;
       case 'Title': return `<h1 ${at('mx-title')}>${esc(textOf(pageDoc?.Title) || 'Title')}</h1>`;
       case 'ActionButton': case 'LinkButton': case 'SidebarToggleButton': {
         const cap = esc(template(w.CaptionTemplate) || textOf(w.Caption));
@@ -257,6 +257,9 @@ function makeRenderer(A, deps, pageDoc, marks = null) {
 const PV_CSS = `
 html, body { height: 100%; margin: 0; }
 body > .pv-root, .pv-root > .mx-page { height: 100%; }
+/* a Label widget is a label element in the app, which the theme makes an inline block: given a box
+   (an alert class, a width) it takes its own room instead of lying over what follows */
+.pv-label { display: inline-block; max-width: 100%; }
 [data-pv] { cursor: default; }
 .pv-hover { outline: 1px solid rgba(37, 99, 235, .55) !important; outline-offset: -1px; }
 .pv-sel { outline: 2px solid #2563eb !important; outline-offset: -2px; }
@@ -298,10 +301,15 @@ export async function previewHtml(doc, kind, { api, device = 'phone', rev = null
   } else {
     body = `<div class="mx-scrollcontainer-wrapper" style="padding:16px">${(doc.Widgets || []).map((x) => R.render(x, null)).join('')}</div>`;
   }
-  // MxReview: the theme is captured into the review file (A.cssText, images as data: URLs), so the
-  // frame needs no server. A </style> inside the theme text is neutralised.
-  return `<!doctype html><html><head><meta charset="utf-8">
-<style>${String(A.cssText || '').replace(/<\/style/gi, '<\\/style')}</style>
+  // The app's theme. MxReview captures it into the review file (A.cssText, images as data: URLs), so
+  // the frame needs no server; a </style> inside the theme text is neutralised. The web IDE serves
+  // the theme, and gives the tags that load it (A.head: server/assets.mjs).
+  const theme = A.head ?? `<style>${String(A.cssText || '').replace(/<\/style/gi, '<\\/style')}</style>`;
+  // No script runs in the frame, whatever the model holds. Not the sandbox attribute: in WebKit
+  // (Safari, iPhones, Studio Pro on macOS) that also silences this page's own listeners in the frame,
+  // so a tap on a widget did nothing.
+  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="script-src 'none'; object-src 'none'; frame-src 'none'; form-action 'none'">
+${theme}
 <style>${PV_CSS}</style></head>
 <body><div class="pv-root profile-${esc(device)} role-user"><div class="mx-page ${esc(rootCls)}">${body}</div></div></body></html>`;
 }

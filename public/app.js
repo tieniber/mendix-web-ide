@@ -11,7 +11,7 @@ import './app/daydiff.js';
 import './app/running.js';
 import './app/notify.js';
 import './app/workspace.js';
-import { esc } from '../shared/html.js';
+import { esc } from '../shared/util.js';
 import { $, ui, info } from './app/core.js';
 import { loadTree } from './app/explorer.js';
 import { loadTypes } from './app/panels.js';

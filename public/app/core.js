@@ -1,6 +1,8 @@
 // What every part of the desktop page uses: element lookup, the API call, and the few values
 // more than one part changes (`ui`).
 
+import { setLanguage } from '../../shared/language.js';
+
 // the few values more than one part of the page changes; everything else belongs to one part
 const ui = {
   booted: false, restoring: false, openFlagLast: null, // workspace: see restoreWorkspace
@@ -13,6 +15,7 @@ const ui = {
 // Which project this page shows. Asked once, before any other part of the page runs, because
 // what the page remembers is kept per project.
 const info = await fetch('/api/info').then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
+setLanguage(info.language);
 
 // What the page remembers across reloads (localStorage). Two IDEs on one address, one after the
 // other, are two projects: open tabs, the tree, read marks and the app's address are kept per

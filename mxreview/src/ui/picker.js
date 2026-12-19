@@ -1,7 +1,7 @@
 // MxReview's version picker: choose the app, then two versions of it (a branch, tag or commit, or
 // the uncommitted changes on disk), see what the comparison holds, and open the review.
 // Served by src/server.mjs, which it asks under pick/… relative to its own address.
-import { esc, plural } from './util.js';
+import { esc, plural } from '../../../shared/util.js';
 const WORKTREE = 'worktree';
 const $app = document.getElementById('app');
 const shortSha = (sha) => String(sha || '').slice(0, 7);

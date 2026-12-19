@@ -1,6 +1,6 @@
 // The model at one side of a review (a commit, read from git without a checkout, or the working
 // tree): the .mpr's Unit table (the unit tree) and each mprcontents/**/<uuid>.mxunit (MPR v2 only).
-import { kindOfType, PROJECT_LABEL } from '../ui/kinds.js';
+import { kindOfType, PROJECT_LABEL } from '../../../shared/kinds.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

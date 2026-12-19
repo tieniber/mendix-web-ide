@@ -1,5 +1,5 @@
 // Links to the running app, and pairing a phone.
-import { esc } from '../../shared/html.js';
+import { esc } from '../../shared/util.js';
 import { api, ui, store, info } from './core.js';
 
 // ------------------------------------------------------------ the running app

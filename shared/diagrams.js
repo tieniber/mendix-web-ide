@@ -1,19 +1,10 @@
 // Read-only renderers for decoded .mxunit documents.
 // Each render* returns a DOM element and calls onSelect(obj) when an element is clicked.
-import { textOf as translated } from './text.js';
 import { esc, short, humanize, clip, attrType } from './util.js';
+import { textOf, STRUCTURAL, childWidgets, widgetText, widgetKind, dataTypeName } from './widgets.js';
 
 const SVGNS = 'http://www.w3.org/2000/svg';
 const pt = (s, d = [0, 0]) => (typeof s === 'string' && s.includes(';') ? s.split(';').map(Number) : d);
-
-// a widget's text: a translation (text.js), or the one inside a template or caption
-export function textOf(t) {
-  if (!t || typeof t !== 'object') return '';
-  if (t.Items) return translated(t);
-  if (t.Template) return textOf(t.Template);
-  if (t.Caption) return textOf(t.Caption);
-  return '';
-}
 
 function wrap(text, max) {
   const words = String(text).split(/\s+/).filter(Boolean);
@@ -241,7 +232,7 @@ export function entityBox(e) {
 
 export function renderDomainModel(doc) {
   const ents = doc.Entities || [];
-  if (!ents.length) return { markup: '', w: 1200, h: 800, objects: new Map(), offset: [60, 60], empty: 'This module has no entities yet. Use + Entity to add one.' };
+  if (!ents.length) return { markup: '', w: 1200, h: 800, objects: new Map(), offset: [60, 60], empty: 'This module has no entities.' };
   const boxes = new Map();
   const objects = new Map();
   for (const e of ents) {
@@ -321,55 +312,15 @@ export function renderDomainModel(doc) {
 
 // ---------------------------------------------------------------- pages / snippets / layouts (structure mode)
 
-const STRUCTURAL = new Set(['Forms$LayoutGridRow', 'Forms$LayoutGridColumn', 'Forms$FormCallArgument']);
-const SKIP_KEYS = new Set(['Appearance', 'Type', 'ConditionalVisibilitySettings', 'ConditionalEditabilitySettings']);
-
-const isWidget = (o) => o && typeof o === 'object' && typeof o.$Type === 'string' &&
-  ((/^(Forms|CustomWidgets|Pages|Pending)\$/.test(o.$Type) && typeof o.Name === 'string' && o.$Type !== 'Forms$LayoutCall' && !/(Parameter|LocalVariable|Variable)$/.test(o.$Type)) || STRUCTURAL.has(o.$Type));
-
-export function childWidgets(o) {
-  const out = [];
-  const visit = (v, key) => {
-    if (SKIP_KEYS.has(key)) return;
-    if (Array.isArray(v)) v.forEach((x) => visit(x));
-    else if (v && typeof v === 'object') {
-      if (isWidget(v)) out.push(v);
-      else for (const [k, x] of Object.entries(v)) visit(x, k);
-    }
-  };
-  // a data view's footer shows below its body, as in Studio Pro
-  const keys = Object.keys(o).filter((k) => k !== '$ID' && k !== '$Type').sort((a, b) => (a === 'FooterWidgets') - (b === 'FooterWidgets'));
-  for (const k of keys) visit(o[k], k);
-  return out;
-}
-
-export function widgetText(o) {
-  if (o.__text != null) return o.__text;
-  for (const k of ['Caption', 'Content', 'Label', 'ButtonCaption', 'LabelTemplate']) {
-    const t = textOf(o[k]);
-    if (t) return t;
-  }
-  if (o.$Type === 'Forms$FormCallArgument') return short(o.Parameter);
-  if (o.Weight != null && o.$Type === 'Forms$LayoutGridColumn') return o.Weight > 0 ? `col ${o.Weight}` : 'col auto';
-  return '';
-}
-
-export function widgetKind(o) {
-  if (o.__kind) return o.__kind;
-  if (o.$Type === 'CustomWidgets$CustomWidget') return short(o.Type?.WidgetId || 'Pluggable widget');
-  return humanize(o.$Type);
-}
-
 // Containers that take INSERT INTO / MOVE INTO (ALTER PAGE: container, data view, group box, tab page).
 const INTO_TYPES = /^(Forms\$(DivContainer|DataView|GroupBox|TabPage)|Pending\$(container|dataview|groupbox|tabpage))$/i;
 export const takesChildren = (o) => INTO_TYPES.test(o?.$Type || '');
 
-// Structure view. Named widgets carry data-name and are draggable when `editable`; pending edits
-// show as p-new / p-edit / p-drop.
-export function renderPage(doc, onSelect, { editable = false } = {}) {
+// Structure view. Named widgets carry data-name; a before/after marks them p-new / p-edit / p-drop.
+export function renderPage(doc, onSelect) {
   const objects = new Map();
   const box = document.createElement('div');
-  box.className = 'structure' + (editable ? ' editable' : '');
+  box.className = 'structure';
   const title = doc.__title ?? textOf(doc.Title);
   const build = (o) => {
     objects.set(o.$ID, o);
@@ -379,7 +330,6 @@ export function renderPage(doc, onSelect, { editable = false } = {}) {
     if (o.Name && !STRUCTURAL.has(o.$Type)) {
       d.dataset.name = o.Name;
       if (takesChildren(o)) d.dataset.into = '1';
-      if (editable && o.__pending !== 'drop' && !o.__pending?.startsWith?.('new')) d.draggable = true;
     }
     const txt = widgetText(o);
     d.innerHTML = `<div class="wh"><b>${esc(widgetKind(o))}</b><span>${esc(o.Name || '')}</span>${o.Appearance?.Class ? `<span>.${esc(o.Appearance.Class.split(' ').join(' .'))}</span>` : ''}</div>${txt ? `<div class="wt">${esc(txt.slice(0, 160))}</div>` : ''}`;
@@ -404,7 +354,7 @@ export function renderPage(doc, onSelect, { editable = false } = {}) {
   box.addEventListener('click', (e) => {
     const w = e.target.closest('[data-id]');
     box.querySelectorAll('.sel').forEach((n) => n.classList.remove('sel'));
-    if (!w) { if (editable) onSelect(null); return; }
+    if (!w) return;
     e.stopPropagation();
     w.classList.add('sel');
     onSelect(objects.get(w.dataset.id));
@@ -421,13 +371,6 @@ function emptyNote(msg) {
 }
 
 // ---------------------------------------------------------------- activity outputs
-
-// The type of a DataTypes$… value as Studio Pro prints it.
-export function dataTypeName(t) {
-  const k = String(t?.$Type || '').split('$').pop();
-  return ({ BooleanType: 'Boolean', IntegerType: 'Integer/Long', LongType: 'Integer/Long', DecimalType: 'Decimal', FloatType: 'Decimal', StringType: 'String', DateTimeType: 'Date and time', BinaryType: 'Binary' })[k]
-    ?? (k === 'ObjectType' ? t.Entity : k === 'ListType' ? `List of ${t.Entity}` : k === 'EnumerationType' ? t.Enumeration : '');
-}
 
 const listEntity = (t) => (t && t.startsWith('List of ') ? t.slice(8) : null);
 
@@ -521,4 +464,5 @@ function pendingOut(stmt) {
   return [m[1], c && !/^list$/i.test(c[1]) ? c[1] : ''];
 }
 
-export { attrType };
+// kept here for the views that import them with the renderers
+export { attrType, textOf };

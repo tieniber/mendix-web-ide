@@ -1,5 +1,5 @@
 // Where a document goes to and is used, who can open it, usages, and "Ask about this".
-import { esc } from '../../shared/html.js';
+import { esc } from '../../shared/util.js';
 import { $, api } from './core.js';
 import { DIAGRAM, nodeByQn } from './explorer.js';
 import { docs, active, activeDoc, moduleOf, openDoc, showView, activate, select } from './documents.js';

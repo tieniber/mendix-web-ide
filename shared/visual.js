@@ -4,33 +4,38 @@
 //            where they used to be) marked;
 //   Before   the old version, with what is about to go or change marked;
 //   After    the new version, with what is new or changed marked.
-// Tapping a marked element calls onTap({ title, kind, op, rows:[[label, before, after]…], note }).
-import { renderMicroflow, renderDomainModel, attrType, textOf } from '../diagrams.js';
-import { buildSteps, diffSteps, oneLine } from '../../shared/steps.js';
-import { canon } from '../../shared/canon.js';
-import { esc } from '../../shared/html.js';
-import { pageTree, mergeTree, propChanges } from '../../shared/pagetree.js';
+// Tapping a marked element calls onTap({ title, kind, op, rows:[[label, before, after]…], detail }), or
+// onTap({ step }) for a flow step (a step as diffSteps gives it: op, before, changedProps).
+import { renderMicroflow, renderDomainModel, entityBox, attrType, textOf, entityKind, ENTITY_KINDS } from './diagrams.js';
+import { buildSteps, diffSteps, oneLine } from './steps.js';
+import { canon } from './canon.js';
+import { pageDiff, propChanges } from './pagetree.js';
+import { savedDevice, saveDevice, deviceButtons } from './device.js';
+import { esc, OP_WORD } from './util.js';
+import { panZoom } from './panzoom.js';
 
 const clone = (x) => (x == null ? x : JSON.parse(JSON.stringify(x)));
 const pt = (s, d = [0, 0]) => (typeof s === 'string' && s.includes(';') ? s.split(';').map(Number) : d);
 const OPC = { '+': 'v-add', '~': 'v-chg', '-': 'v-del' };
-const OPWORD = { '+': 'added', '~': 'changed', '-': 'removed' };
 const PENDING = { '+': 'new', '~': 'edit', '-': 'drop' };
 const GONE = 'gone-';
 
 // ---------------------------------------------------------------- shell: mode switch, zoom, legend
 
+// zoomable: true (a diagram: zoom buttons, and pan and pinch), 'gestures' (pan and pinch only)
 function shell({ modes, initial = 'changes', draw, counts, zoomable }) {
   const root = document.createElement('div');
   root.className = 'vis';
   root.innerHTML = `<div class="vis-bar"><div class="seg vis-seg" role="tablist"${modes.length < 2 ? ' hidden' : ''}>${['before', 'changes', 'after'].filter((m) => modes.includes(m)).map((m) => `<button role="tab" data-m="${m}">${m[0].toUpperCase() + m.slice(1)}</button>`).join('')}</div>
-    ${zoomable ? '<span class="vis-zoom"><button data-z="-" aria-label="Zoom out">−</button><button data-z="fit" aria-label="Fit">Fit</button><button data-z="+" aria-label="Zoom in">+</button></span>' : ''}</div>
+    ${zoomable === true ? '<span class="vis-zoom"><button data-z="-" aria-label="Zoom out">−</button><button data-z="fit" aria-label="Fit">Fit</button><button data-z="+" aria-label="Zoom in">+</button></span>' : ''}</div>
     <div class="vis-key">${counts}</div><div class="vis-stage"></div>`;
   const stage = root.querySelector('.vis-stage');
   let mode = initial, scale = null, sized = null;
+  // a diagram at its size times the scale; anything else (a page's structure) zoomed whole
   const apply = () => {
+    if (!sized) { if (stage.firstElementChild) stage.firstElementChild.style.zoom = scale === 1 ? '' : scale; return; }
     const svg = stage.querySelector('svg');
-    if (!svg || !sized) return;
+    if (!svg) return;
     svg.setAttribute('width', Math.round(sized.w * scale));
     svg.setAttribute('height', Math.round(sized.h * scale));
   };
@@ -41,8 +46,8 @@ function shell({ modes, initial = 'changes', draw, counts, zoomable }) {
     const r = draw(m);
     stage.replaceChildren(r.el);
     sized = r.size || null;
-    if (zoomable && sized) {
-      if (scale == null) scale = Math.max(fitScale(), Math.min(1, 0.55)); // readable; pan for the rest
+    if (zoomable) {
+      if (scale == null) scale = sized ? Math.max(fitScale(), Math.min(1, 0.55)) : 1; // readable; pan for the rest
       apply();
     }
     {
@@ -62,23 +67,19 @@ function shell({ modes, initial = 'changes', draw, counts, zoomable }) {
     scale = z === 'fit' ? fitScale() : Math.max(0.2, Math.min(2.5, scale * (z === '+' ? 1.25 : 0.8)));
     apply();
   });
-  // pinch to zoom
+  // drag to pan, pinch to zoom (panzoom.js)
   if (zoomable) {
-    const pts = new Map(); let d0 = 0, s0 = 1;
-    const dist = () => { const [a, b] = [...pts.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
-    stage.addEventListener('pointerdown', (e) => { pts.set(e.pointerId, e); if (pts.size === 2) { d0 = dist(); s0 = scale; } });
-    stage.addEventListener('pointermove', (e) => { if (!pts.has(e.pointerId)) return; pts.set(e.pointerId, e); if (pts.size === 2 && d0) { scale = Math.max(0.2, Math.min(2.5, s0 * dist() / d0)); apply(); } });
-    const up = (e) => { pts.delete(e.pointerId); if (pts.size < 2) d0 = 0; };
-    stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
-    stage.style.touchAction = 'pan-x pan-y';
+    stage.classList.add('pz');
+    panZoom(stage, { get: () => scale ?? 1, set: (s) => { scale = s; apply(); }, target: () => stage.querySelector('svg') || stage.firstElementChild });
   }
   queueMicrotask(() => show(mode));
   return root;
 }
 
+const touch = () => !!globalThis.matchMedia?.('(pointer: coarse)').matches;
 const countLine = (c) => {
   const parts = [c['+'] && `<span class="k-add">${c['+']} added</span>`, c['~'] && `<span class="k-chg">${c['~']} changed</span>`, c['-'] && `<span class="k-del">${c['-']} removed</span>`].filter(Boolean);
-  return parts.length ? parts.join(' ') + '<span class="faint"> · tap a marked item for details</span>' : '<span class="faint">Nothing visible changed (positions or layout only).</span>';
+  return parts.length ? parts.join(' ') + `<span class="faint"> · ${touch() ? 'tap' : 'click'} a marked item for details</span>` : '<span class="faint">Nothing visible changed (positions or layout only).</span>';
 };
 
 function svgOf(r, extraClass = '') {
@@ -139,7 +140,7 @@ export function flowVisual(B, A, onTap) {
   for (const [id, x] of opB) if (x === '-' && !info.has(GONE + id)) { const o = ob.get(id)?.o; info.set(GONE + id, { title: o?.Name || o?.Caption || shortType(o), kind: shortType(o) }); info.set('b:' + id, info.get(GONE + id)); }
 
   // flows: an arrow is identified by its ends (mapped into after ids) and its case values
-  const fkey = (f, map) => `${map(f.OriginPointer)}>${map(f.DestinationPointer)}|${JSON.stringify(f.CaseValues || [])}|${!!f.IsErrorHandler}`;
+  const fkey = (f, map) => `${map(f.OriginPointer)}>${map(f.DestinationPointer)}|${canon(f.CaseValues || [])}|${!!f.IsErrorHandler}`;
   const mapB = (id) => toA.get(id) ?? (GONE + id);
   const aKeys = new Set(flowsOf(A).map((f) => fkey(f, (x) => x)));
   const bKeys = new Set(flowsOf(B).map((f) => fkey(f, mapB)));
@@ -222,6 +223,7 @@ export function flowVisual(B, A, onTap) {
       }
       if (!rows.length && s?.was) rows.push(['', s.was, s.detail || s.title]);
     }
+    if (s?.props) return { step: s }; // a step: the same view as in the Steps list
     return { title: oneLine(s?.title || o?.Name || o?.Caption || shortType(o), 90), kind: s?.kind || shortType(o), op: x, detail: x !== '~' ? s?.detail : '', rows };
   }, onTap);
   return { el: root, counts };
@@ -273,10 +275,15 @@ export function domainVisual(B, A, onTap) {
       g.dataset.vid = 'e:' + e.Name;
       const show = x && (side === 'changes' || (side === 'before' ? x !== '+' : x !== '-'));
       if (show) g.classList.add(OPC[x]);
+      if (show && g.dataset.box) {
+        // a corner badge, so a change reads apart from the entity's own colour
+        const [bx, by, bw] = g.dataset.box.split(',').map(Number);
+        const c = { '+': '#16a34a', '~': '#d97706', '-': '#d92d20' }[x];
+        g.insertAdjacentHTML('beforeend', `<g class="dm-badge"><circle cx="${bx + bw}" cy="${by}" r="9" fill="${c}" stroke="#fff" stroke-width="2"/><text x="${bx + bw}" y="${by + 4}" text-anchor="middle" style="font-size:12px;font-weight:700;fill:#fff">${{ '+': '+', '~': '•', '-': '−' }[x]}</text></g>`);
+      }
       const am = attrOps.get(e.Name);
-      if (am) for (const t of g.querySelectorAll('text')) {
-        const nm = t.textContent.split(':')[0];
-        const ao = am.get(nm);
+      if (am) for (const t of g.querySelectorAll('text[data-attr]')) {
+        const ao = am.get(t.dataset.attr);
         if (ao && (side === 'changes' || (side === 'before' ? ao !== '+' : ao !== '-'))) t.classList.add('t-' + OPC[ao]);
       }
     }
@@ -287,7 +294,7 @@ export function domainVisual(B, A, onTap) {
   };
   const merged = () => {
     const d = clone(A);
-    const boxes = (d.Entities || []).map((e) => { const [x, y] = pt(e.Location); return [x, y, 170, 40 + 16 * (e.Attributes || []).length]; });
+    const boxes = (d.Entities || []).map((e) => { const [x, y] = pt(e.Location); const { w, h } = entityBox(e); return [x, y, w, h]; });
     const maxY = Math.max(0, ...boxes.map((b) => b[1] + b[3]));
     let laneX = Math.min(0, ...boxes.map((b) => b[0]));
     for (const e of d.Entities || []) {
@@ -301,8 +308,9 @@ export function domainVisual(B, A, onTap) {
       if (x !== '-') continue;
       const g = clone(eb.get(n)); g.$ID = GONE + g.$ID;
       const [ex, ey] = pt(g.Location);
-      const h = 40 + 16 * (g.Attributes || []).length;
-      if (boxes.some(([x2, y2, w2, h2]) => ex < x2 + w2 && ex + 170 > x2 && ey < y2 + h2 && ey + h > y2)) { g.Location = `${laneX};${maxY + 80}`; laneX += 220; }
+      const { w, h } = entityBox(g);
+      if (boxes.some(([x2, y2, w2, h2]) => ex < x2 + w2 && ex + w > x2 && ey < y2 + h2 && ey + h > y2)) { g.Location = `${laneX};${maxY + 80}`; laneX += w + 30; }
+      boxes.push([...pt(g.Location), w, h]);
       d.Entities.push(g); idByName.set(n, g.$ID);
     }
     for (const [n, x] of assocOp) {
@@ -317,9 +325,11 @@ export function domainVisual(B, A, onTap) {
     return { el, size: r };
   };
   const one = (doc, side) => { const r = renderDomainModel(doc); const el = svgOf(r); paint(el, doc, { side }); return { el, size: r }; };
+  const kinds = new Set([...(A?.Entities || []), ...(B?.Entities || [])].map(entityKind));
+  const legend = Object.entries(ENTITY_KINDS).filter(([k]) => kinds.has(k)).map(([, v]) => `<span class="dm-key"><i style="background:${v.head};box-shadow:inset 3px 0 0 ${v.bar}"></i>${v.label}</span>`).join('');
   const root = shell({
     modes: [B && 'before', B && A && 'changes', A && 'after'].filter(Boolean), initial: B && A ? 'changes' : A ? 'after' : 'before', zoomable: true,
-    counts: countLine(counts),
+    counts: countLine(counts) + (kinds.size > 1 ? `<div class="dm-legend">${legend}</div>` : ''),
     draw: (m) => (m === 'changes' ? merged() : m === 'before' ? one(B, 'before') : one(A, 'after')),
   });
   tapper(root, (id, g) => {
@@ -342,11 +352,20 @@ function mockText(n) {
   return esc(raw).replace(/\{(\d+)\}/g, '<span class="ph">…</span>');
 }
 
-function mockNode(n, mode) {
+// a layout grid column's width for the device shown: its weight out of 12, auto-fill or auto size
+const WEIGHT_KEY = { desktop: 'Weight', tablet: 'TabletWeight', phone: 'PhoneWeight' };
+function colStyle(raw, dev) {
+  const w = raw?.[WEIGHT_KEY[dev]];
+  if (typeof w !== 'number' || w === -1) return 'flex:1 1 0';
+  if (w === -2) return 'flex:0 0 auto';
+  return `flex:0 0 calc(${((Math.min(12, Math.max(1, w)) * 100) / 12).toFixed(4)}% - 6px)`;
+}
+
+function mockNode(n, mode, dev = 'desktop') {
   if (mode === 'before' && n.op === '+') return '';
   if (mode === 'after' && n.op === '-') return '';
   const cls = n.op && (mode === 'changes' || (mode === 'before' ? n.op !== '+' : n.op !== '-')) ? OPC[n.op] : '';
-  const kids = n.kids.map((k) => mockNode(k, mode)).join('');
+  const kids = n.kids.map((k) => mockNode(k, mode, dev)).join('');
   const t = n.type, raw = n.raw || {};
   const attrs = `class="mk ${cls} ${n.kids.some((k) => k.op) ? 'has-chg' : ''}" data-vid="${esc(n.key)}"`;
   const label = (n.name ? `<span class="mk-name">${esc(n.name)}</span>` : '');
@@ -362,36 +381,46 @@ function mockNode(n, mode) {
   if (LIST.test(t) || /Gallery/i.test(n.kind)) return `<div ${attrs.replace('class="mk', 'class="mk mk-list')}><span class="mk-tag">${esc(n.kind)} ${label}</span><div class="mk-rows">${kids}</div><div class="mk-more">⋮ one row per item</div></div>`;
   if (t === 'Forms$DataView' || t === 'Forms$GroupBox' || t === 'Forms$TabControl' || t === 'Forms$TabPage') return `<div ${attrs.replace('class="mk', 'class="mk mk-dv')}><span class="mk-tag">${esc(n.kind)} ${label}</span>${kids}</div>`;
   if (t === 'Forms$LayoutGridRow' || /(^|\s)(row|ds-row|flex-row)(\s|$)/.test(n.cls)) return `<div ${attrs.replace('class="mk', 'class="mk mk-row')}>${kids}</div>`;
-  if (t === 'Forms$LayoutGridColumn') return `<div ${attrs.replace('class="mk', 'class="mk mk-col')}>${kids}</div>`;
+  if (t === 'Forms$LayoutGridColumn') return `<div ${attrs.replace('class="mk', 'class="mk mk-col')} style="${colStyle(raw, dev)}">${kids}</div>`;
   if (t === 'Forms$LayoutGrid' || t === 'Forms$DivContainer' || t === 'Forms$ScrollContainer' || t === 'Forms$Placeholder') return `<div ${attrs.replace('class="mk', 'class="mk mk-box')}>${kids || `<span class="faint">${esc(n.name || n.kind)}</span>`}</div>`;
   return `<div ${attrs.replace('class="mk', 'class="mk mk-cw')}><span class="mk-tag">${esc(n.kind)}</span>${label}${kids}</div>`;
 }
 
 export function pageVisual(B, A, onTap) {
-  const m = mergeTree(B ? pageTree(B) : null, A ? pageTree(A) : null);
+  // the same comparison as the Preview and its list of changes (pagetree.js pageDiff)
+  const { tree: m, counts, pageRows } = pageDiff(B, A);
   const byKey = new Map();
-  const counts = { '+': 0, '~': 0, '-': 0 };
-  const walk = (n, path) => {
-    byKey.set(n.key, n);
-    if (n.op && n.key !== 'root' && !(n.op !== '~' && path.some((p) => p.op === n.op))) counts[n.op]++;
-    n.kids.forEach((k) => walk(k, [...path, n]));
-  };
-  walk(m, []);
-  const pageRows = m.op === '~' ? propChanges(m.was, m) : [];
+  const index = (n) => { byKey.set(n.key, n); n.kids.forEach(index); };
+  index(m);
   const title = (doc) => textOf(doc?.Title) || '';
+  let dev = savedDevice(), shown = null;
   const draw = (mode) => {
+    shown = mode;
     const el = document.createElement('div');
     el.className = 'vis-page';
     const doc = mode === 'before' ? B : A || B;
-    el.innerHTML = `<div class="mk-phone"><div class="mk-top">${esc(String(m.layout || '').split('.').pop() || 'Layout')}</div>
+    el.innerHTML = `<div class="mk-phone mk-${dev}"><div class="mk-top">${esc(String(m.layout || '').split('.').pop() || 'Layout')}</div>
       ${pageRows.length ? `<div class="mk-pagechg v-chg" data-vid="root">Page settings changed: ${esc(pageRows.map(([k]) => k).slice(0, 3).join(', '))}</div>` : ''}
       ${title(doc) ? `<div class="mk-title">${esc(title(doc))}</div>` : ''}
-      <div class="mk-body">${m.kids.map((k) => mockNode(k, mode)).join('') || '<div class="faint">No widgets.</div>'}</div></div>`;
+      <div class="mk-body">${m.kids.map((k) => mockNode(k, mode, dev)).join('') || '<div class="faint">No widgets.</div>'}</div></div>`;
     return { el };
   };
   const root = shell({
-    modes: [B && 'before', B && A && 'changes', A && 'after'].filter(Boolean), initial: B && A ? 'changes' : A ? 'after' : 'before', zoomable: false,
+    modes: [B && 'before', B && A && 'changes', A && 'after'].filter(Boolean), initial: B && A ? 'changes' : A ? 'after' : 'before', zoomable: 'gestures',
     counts: countLine(counts) + (pageRows.length ? ' <span class="k-chg">page settings changed</span>' : ''), draw,
+  });
+  // Web / Tablet / Mobile, shared with the preview's switch
+  const bar = root.querySelector('.vis-bar');
+  bar.insertAdjacentHTML('beforeend', `<span class="vis-zoom vis-dev">${deviceButtons()}</span>`);
+  const mark = () => bar.querySelectorAll('[data-dev]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.dev === dev)));
+  mark();
+  bar.querySelector('.vis-dev').addEventListener('click', (e) => {
+    const d = e.target.closest('[data-dev]')?.dataset.dev;
+    if (!d || d === dev) return;
+    dev = d; saveDevice(d); mark();
+    const stage = root.querySelector('.vis-stage'), el = draw(shown).el;
+    el.style.zoom = stage.firstElementChild?.style.zoom || ''; // as zoomed
+    stage.replaceChildren(el);
   });
   tapper(root, (key) => {
     const n = byKey.get(key);
@@ -402,7 +431,6 @@ export function pageVisual(B, A, onTap) {
   return { el: root, counts };
 }
 
-export const OP_WORD = OPWORD;
 
 // ---------------------------------------------------------------- enumerations
 
@@ -452,7 +480,7 @@ export function enumVisual(B, A, onTap) {
     const capWas = was && was.caption !== v.caption ? `<span class="ev-was">${esc(was.caption || '(no caption)')}</span> → ` : '';
     return `<li class="ev ${op ? OPC[op] : ''}${mode === 'changes' && op === '-' ? ' ghost' : ''}" ${op ? `data-vid="${esc(v.name)}"` : ''}>
       <span class="ev-name">${esc(v.name)}</span><span class="ev-cap">${capWas}${esc(v.caption) || '<span class="faint">(no caption)</span>'}</span>
-      ${op ? `<span class="ev-tag">${x.moved && op === '~' && x.rows.length === 1 ? 'moved' : OPWORD[op]}</span>` : ''}</li>`;
+      ${op ? `<span class="ev-tag">${x.moved && op === '~' && x.rows.length === 1 ? 'moved' : OP_WORD[op]}</span>` : ''}</li>`;
   };
   const draw = (mode) => {
     const el = document.createElement('div');
@@ -474,3 +502,8 @@ export function enumVisual(B, A, onTap) {
   }, onTap);
   return { el: root, counts };
 }
+
+// the shell, count line and tap handling, for the configuration overviews (config.js)
+export { shell, countLine, tapper };
+
+export { OP_WORD };

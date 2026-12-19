@@ -1,11 +1,11 @@
 // Document tabs and what a tab shows: diagram, steps, structure, text, and the properties of
 // the selected element.
-import { renderMicroflow, renderDomainModel, renderPage, activityOutputs } from '../diagrams.js';
-import { mountPreview } from '../preview.js';
+import { renderMicroflow, renderDomainModel, renderPage, activityOutputs } from '../../shared/diagrams.js';
+import { mountPreview } from '../../shared/preview.js';
 import { buildSteps, KINDS as STEP_KINDS, oneLine } from '../../shared/steps.js';
 import { createEditor } from '../editor.js';
 import { widgetOutline } from '../../shared/text.js';
-import { esc } from '../../shared/html.js';
+import { esc } from '../../shared/util.js';
 import { LIVE } from '../../shared/flag-state.js';
 import { $, pt, api, ui } from './core.js';
 import { ICON, PREVIEWABLE, FLOWS, DIAGRAM } from './explorer.js';

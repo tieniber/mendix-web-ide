@@ -2,7 +2,8 @@
 
 import path from 'node:path';
 import { decodeUnit } from '../bson.mjs';
-import { stamp, loadIndex, unitFor, redact, qnOf } from '../model.mjs';
+import { stamp, loadIndex, language, unitFor, redact, qnOf } from '../model.mjs';
+import { setLanguage } from '../shared/language.js';
 import * as mendix from '../mendix.mjs';
 import { unitText, outline, widgetOutline } from '../shared/text.js';
 import { buildSteps } from '../shared/steps.js';
@@ -28,6 +29,7 @@ function partOf(doc, kind, qn) {
 }
 
 function ownText(doc, kind, qn) {
+  setLanguage(language());
   const d = redact(doc);
   if (kind === 'entity' || kind === 'association') return unitText(d, { element: { kind, name: String(qn).split('.').pop() } });
   if (PARTS.includes(kind)) { const part = partOf(d, kind, qn); return part ? outline(part) : ''; }

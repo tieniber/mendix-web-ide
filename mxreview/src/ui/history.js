@@ -2,9 +2,10 @@
 // stop shows that commit (its message, author, date) and what it changed in the document, drawn
 // with the review's own views (src/ui/views.js): compared with the version before it, or with any
 // version picked. Its answers come from the local server (src/gen/history.mjs).
-import { setLanguage } from './text.js';
-import { badgeOf } from './kinds.js';
-import { esc, plural } from './util.js';
+import { setLanguage } from '../../../shared/language.js';
+import './device-prefs.js';
+import { badgeOf } from '../../../shared/kinds.js';
+import { esc, plural } from '../../../shared/util.js';
 import { on, sweepActs, sheetOpen } from './act.js';
 import { docBadge, countBadge } from './summary.js';
 import { foldPref } from './prefs.js';

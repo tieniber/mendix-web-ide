@@ -38,7 +38,9 @@ function previewAssets() {
   const img = path.join(ROOT, 'deployment', 'web', 'img');
   for (const n of (fs.existsSync(img) ? fs.readdirSync(img) : [])) { const m = /^(.+)\.[a-z]+$/i.exec(n); if (m) images[m[1].replace(/\$/g, '.')] = 'img/' + n; }
   const css = ['theme.compiled.css'].filter((n) => fs.existsSync(path.join(ROOT, 'deployment', 'web', n)));
-  return { props, images, css };
+  // what the preview frame loads: the built theme, and its images and fonts relative to it
+  const head = `<base href="/appasset/">${css.map((c) => `<link rel="stylesheet" href="${c}">`).join('')}`;
+  return { props, images, head };
 }
 
 export { PUBLIC, SHARED, uiStamp, previewAssets };

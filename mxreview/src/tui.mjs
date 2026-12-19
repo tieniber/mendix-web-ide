@@ -3,7 +3,7 @@
 import readline from 'node:readline/promises';
 import { listRefs, repoState, previewComparison } from './pick.mjs';
 import { resolveCommit, WORKTREE } from './gen/review.mjs';
-import { plural } from './ui/util.js';
+import { plural } from '../../shared/util.js';
 
 const tty = process.stdout.isTTY;
 const c = (code) => (s) => (tty ? `\x1b[${code}m${s}\x1b[0m` : String(s));

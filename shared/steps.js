@@ -1,18 +1,12 @@
-import { canon } from './canon.js';
 // A microflow or nanoflow as a list of steps in flow order, for a phone: decisions become
 // labelled branches indented under the step, loops indent their body, and a branch that ends
 // (return, error) is shown as a branch while the flow carries on at the same level. Also: a
 // step-by-step diff of two versions of the same flow.
+import { textOf } from './language.js';
+import { short, humanize, oneLine, attrType } from './util.js';
 
-const short = (qn) => String(qn || '').split('.').pop();
-const humanize = (t) => short(String(t).split('$').pop()).replace(/Action$/, '').replace(/([a-z])([A-Z])/g, '$1 $2');
-const one = (s, n = 90) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
 
-function textOf(t) {
-  if (!t || typeof t !== 'object') return typeof t === 'string' ? t : '';
-  if (t.$Type === 'Texts$Text') return t.Items?.[0]?.Text ?? '';
-  return '';
-}
+
 // "{1} archived" with its parameters filled in
 function template(tpl) {
   if (!tpl) return '';
@@ -241,7 +235,13 @@ export function diffSteps(before, after) {
     const b = byId.get(s.id);
     if (b && b.kind === s.kind) { match.set(s, b); used.add(b); byId.delete(s.id); }
   }
-  const same = (a, b) => canon(a.props) === canon(b.props) && a.title === b.title && a.detail === b.detail;
+  // A step is the same when its properties hold the same values, in any order (a re-save or an
+  // upgrade may store them in another order) and ignoring whitespace-only differences: Windows
+  // line endings, re-indented expressions, trailing spaces.
+  const ws = (v) => String(v ?? '').replace(/\r\n?/g, '\n').split('\n').map((l) => l.trim()).filter(Boolean).join('\n');
+  const propMap = (p) => new Map(p.map(([k, v]) => [k, ws(v)]));
+  const sameProps = (a, b) => { const x = propMap(a.props), y = propMap(b.props); return x.size === y.size && [...x].every(([k, v]) => y.get(k) === v); };
+  const same = (a, b) => sameProps(a, b) && ws(a.title) === ws(b.title) && ws(a.detail) === ws(b.detail);
   const out = [];
   let bi = 0;
   const flushRemoved = (upTo) => {
@@ -255,8 +255,9 @@ export function diffSteps(before, after) {
       bi = Math.max(bi, bs.indexOf(b) + 1);
       if (same(s, b)) out.push({ ...s, op: '', bid: b.id });
       else {
-        const was = b.detail !== s.detail ? b.detail : b.title !== s.title ? b.title : '';
-        const changedProps = s.props.filter(([k, val]) => !b.props.some(([k2, v2]) => k2 === k && v2 === val)).map(([k]) => k);
+        const was = ws(b.detail) !== ws(s.detail) ? b.detail : ws(b.title) !== ws(s.title) ? b.title : '';
+        const bp = propMap(b.props);
+        const changedProps = s.props.filter(([k, val]) => bp.get(k) !== ws(val)).map(([k]) => k);
         const gone = b.props.filter(([k]) => !s.props.some(([k2]) => k2 === k)).map(([k]) => k);
         out.push({ ...s, op: '~', bid: b.id, was, before: b, changedProps: [...new Set([...changedProps, ...gone])] });
       }
@@ -266,23 +267,56 @@ export function diffSteps(before, after) {
   return out;
 }
 
-// Line diff (longest common subsequence) for a document's text, with unchanged runs folded
+// Myers' O((N+M)D) shortest edit script over lines (hashed to numbers). Keeps one V slice per
+// edit distance step; past a budget (two very different texts) it gives the old lines removed and
+// the new ones added, which is still a correct diff.
+function myers(A, B) {
+  const ids = new Map(), id = (t) => { let v = ids.get(t); if (v == null) ids.set(t, (v = ids.size)); return v; };
+  const a = Int32Array.from(A, id), b = Int32Array.from(B, id);
+  const n = a.length, m = b.length, max = n + m, off = max + 1;
+  const whole = () => [...A.map((text) => ({ op: '-', text })), ...B.map((text) => ({ op: '+', text }))];
+  if (!n || !m) return whole();
+  const BUDGET = 4e7; // ints kept across the trace
+  const v = new Int32Array(2 * max + 3);
+  const trace = [];
+  let used = 0, D = -1;
+  outer: for (let d = 0; d <= max; d++) {
+    used += 2 * d + 1;
+    if (used > BUDGET) return whole();
+    trace.push(v.slice(off - d, off + d + 1));
+    for (let k = -d; k <= d; k += 2) {
+      let x = k === -d || (k !== d && v[off + k - 1] < v[off + k + 1]) ? v[off + k + 1] : v[off + k - 1] + 1;
+      let y = x - k;
+      while (x < n && y < m && a[x] === b[y]) { x++; y++; }
+      v[off + k] = x;
+      if (x >= n && y >= m) { D = d; break outer; }
+    }
+  }
+  // walk back: trace[d] holds V as it was before step d, for k in [-d, d]
+  const rev = [];
+  let x = n, y = m;
+  for (let d = D; d > 0; d--) {
+    const V = trace[d], at = (k) => V[k + d];
+    const k = x - y;
+    const down = k === -d || (k !== d && at(k - 1) < at(k + 1));
+    const pk = down ? k + 1 : k - 1, px = at(pk), py = px - pk;
+    const mx = down ? px : px + 1, my = down ? py + 1 : py; // the point after the edit, where the snake starts
+    while (x > mx && y > my) { rev.push({ op: '', text: A[x - 1] }); x--; y--; }
+    rev.push(down ? { op: '+', text: B[py] } : { op: '-', text: A[px] });
+    x = px; y = py;
+  }
+  while (x > 0 && y > 0) { rev.push({ op: '', text: A[x - 1] }); x--; y--; }
+  return rev.reverse();
+}
+
+// Line diff (Myers) for MDL and other text, with unchanged runs folded
 export function diffLines(a, b) {
   const A0 = String(a || '').split('\n'), B0 = String(b || '').split('\n');
   let head = 0; while (head < A0.length && head < B0.length && A0[head] === B0[head]) head++;
   let tail = 0; while (tail < A0.length - head && tail < B0.length - head && A0[A0.length - 1 - tail] === B0[B0.length - 1 - tail]) tail++;
   const A = A0.slice(head, A0.length - tail), B = B0.slice(head, B0.length - tail);
-  const n = A.length, m = B.length;
-  if (n * m > 4e6) return [{ op: '~', text: 'Too large to compare line by line on a phone.' }];
-  const dp = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
-  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) dp[i][j] = A[i] === B[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
   const out = A0.slice(0, head).map((text) => ({ op: '', text }));
-  let i = 0, j = 0;
-  while (i < n || j < m) {
-    if (i < n && j < m && A[i] === B[j]) { out.push({ op: '', text: A[i] }); i++; j++; }
-    else if (i < n && (j === m || dp[i + 1][j] >= dp[i][j + 1])) out.push({ op: '-', text: A[i++] });
-    else out.push({ op: '+', text: B[j++] });
-  }
+  out.push(...myers(A, B));
   out.push(...A0.slice(A0.length - tail).map((text) => ({ op: '', text })));
   // fold unchanged runs longer than 6 lines, keeping 2 lines of context either side
   const folded = [];
@@ -305,20 +339,48 @@ export function diffLines(a, b) {
   return folded;
 }
 
-export const oneLine = one;
+
+// Steps folded for the Changes list: a run of unchanged rows longer than the context kept either
+// side (FOLD_CTX) becomes one row { fold, key, n, depth }, keyed by where it starts; a key in
+// `unfolded` stays open. The branch labels ("if true", "otherwise") that lead to the first row
+// after a fold stay, with the decisions they belong to, so it still reads where in the flow that row is. Lists up to FOLD_MIN rows
+// are not folded.
+export const FOLD_CTX = 2, FOLD_MIN = 12;
+export function foldSteps(rows, unfolded = new Set()) {
+  if (rows.length <= FOLD_MIN) return rows;
+  const out = [];
+  for (let k = 0; k < rows.length;) {
+    if (rows[k].op) { out.push(rows[k++]); continue; }
+    let e = k; while (e < rows.length && !rows[e].op) e++;
+    const lead = k === 0 ? 0 : FOLD_CTX, tail = e === rows.length ? 0 : FOLD_CTX;
+    const hidden = rows.slice(k + lead, e - tail);
+    if (hidden.filter((r) => !r.label).length < 3 || unfolded.has(k + lead)) { out.push(...rows.slice(k, e)); k = e; continue; }
+    // the labels on the way to the first row after the fold
+    let target = e < rows.length ? rows[e - tail].depth : 0;
+    const keep = [];
+    for (let j = hidden.length - 1; j >= 0 && target > 0; j--) {
+      if (!hidden[j].label || hidden[j].depth > target || /^↩/.test(hidden[j].label)) continue;
+      const lab = hidden[j];
+      // and the decision (or loop) the label belongs to: the step one level up before it
+      let q = j - 1; while (q >= 0 && (hidden[q].label || hidden[q].depth !== lab.depth - 1)) q--;
+      keep.unshift(...(q >= 0 ? [hidden[q], lab] : [lab]));
+      target = lab.depth - 1;
+      if (q >= 0) j = q;
+    }
+    out.push(...rows.slice(k, k + lead));
+    out.push({ fold: true, key: k + lead, n: hidden.filter((r) => !r.label).length, depth: Math.min(...hidden.map((r) => r.depth)) });
+    out.push(...keep, ...rows.slice(e - tail, e));
+    k = e;
+  }
+  return out;
+}
+
 
 // A domain model as short lines (entity, its attributes, associations, access rules), so a diff
 // of two versions reads on a phone
 export function domainText(dm) {
   if (!dm) return '';
   const ents = new Map((dm.Entities || []).map((e) => [e.$ID, e.Name]));
-  const attrType = (a) => {
-    const t = a.NewType || a.Type || {};
-    const k = String(t.$Type || '').split('$').pop().replace(/AttributeType$/, '');
-    if (k === 'String') return t.Length ? `String(${t.Length})` : 'String(unlimited)';
-    if (k === 'Enumeration') return 'Enum ' + short(t.Enumeration);
-    return k || '?';
-  };
   const out = [];
   for (const e of [...(dm.Entities || [])].sort((a, b) => a.Name.localeCompare(b.Name))) {
     const g = e.MaybeGeneralization || e.Generalization || {};
@@ -331,12 +393,14 @@ export function domainText(dm) {
     }
     for (const r of e.AccessRules || []) {
       const rights = [r.AllowCreate && 'create', r.AllowDelete && 'delete', `default ${r.DefaultMemberAccessRights}`].filter(Boolean).join(', ');
-      out.push(`  access ${(r.AllowedModuleRoles || []).map(short).join(', ')}: ${rights}${r.XPathConstraint ? ` where ${one(r.XPathConstraint, 120)}` : ''}`);
+      out.push(`  access ${(r.AllowedModuleRoles || []).map(short).join(', ')}: ${rights}${r.XPathConstraint ? ` where ${oneLine(r.XPathConstraint, 120)}` : ''}`);
     }
-    if (e.Documentation) out.push(`  -- ${one(e.Documentation, 160)}`);
+    if (e.Documentation) out.push(`  -- ${oneLine(e.Documentation, 160)}`);
   }
   for (const a of [...(dm.Associations || []), ...(dm.CrossAssociations || [])].sort((x, y) => x.Name.localeCompare(y.Name))) {
     out.push(`association ${a.Name}: ${ents.get(a.ParentPointer) || short(a.Parent) || '?'} → ${ents.get(a.ChildPointer) || a.Child || '?'} (${a.Type || 'Reference'}${a.Owner === 'Both' ? ', both' : ''})`);
   }
   return out.join('\n');
 }
+
+export { oneLine };

@@ -1,11 +1,17 @@
 // Phone web IDE: an inbox for flags, a review of what the agent changed, and the model as step
 // lists. It talks to the same server as the desktop IDE; model writes stay on the desktop.
 import { buildSteps, diffSteps, diffLines, domainText, KINDS, oneLine } from '../../shared/steps.js';
-import { flowVisual, domainVisual, pageVisual, enumVisual, OP_WORD } from './visual.js';
-import { mountCompare, mountPreview } from '../preview.js';
-import { esc } from '../../shared/html.js';
+import { pageDiff } from '../../shared/pagetree.js';
+import { setLanguage } from '../../shared/language.js';
+import { setDevicePrefs } from '../../shared/device.js';
+import { flowVisual, domainVisual, pageVisual, enumVisual, OP_WORD } from '../../shared/visual.js';
+import { mountCompare, mountPreview } from '../../shared/preview.js';
+import { esc } from '../../shared/util.js';
 import { STATUS_LABEL, toReview, notClosed, stalled, attention as waiting, wantsPending, agentCount, flagState as sharedState } from '../../shared/flag-state.js';
 const PV = new Set(['page', 'snippet', 'layout']);
+
+// always the phone size here, whatever the desktop page last showed in this browser
+setDevicePrefs({ key: 'mxide.m.pvDevice', fallback: 'phone' });
 
 const $app = document.getElementById('app');
 const $tabs = document.getElementById('tabs');
@@ -607,7 +613,7 @@ async function loadDiff(d, i, f) {
       el.className = 'pv-host';
       const { counts: k } = mountCompare(el, { before: bu, after: au, kind: d.kind, api, revBefore: before, revAfter: after, layout: 'toggle', device: 'phone', onPick: (id, side, ids) => widgetSheet(side === 'before' ? bu : au, id, ids) });
       // a changed widget may look the same (paging, a data source, an action): say what changed in it
-      const wl = widgetDiffs(bu, au);
+      const wl = pageDiff(bu, au).widgets;
       if (wl.length) {
         const list = document.createElement('div');
         list.className = 'wchg';
@@ -620,7 +626,7 @@ async function loadDiff(d, i, f) {
       html = top + `<div class="vis-mount" data-i="${i}"></div>`;
     } else if (mode === 'picture') {
       const [bu, au] = await Promise.all([before ? unitAt(d.path, before) : null, after ? unitAt(d.path, after) : null]);
-      const v = (FLOWS.has(d.kind) ? flowVisual : d.kind === 'domainmodel' ? domainVisual : d.kind === 'enumeration' ? enumVisual : pageVisual)(bu, au, detailSheet);
+      const v = (FLOWS.has(d.kind) ? flowVisual : d.kind === 'domainmodel' ? domainVisual : d.kind === 'enumeration' ? enumVisual : pageVisual)(bu, au, (x) => (x.step ? stepSheet(x.step, { review: { d, f, c } }) : detailSheet(x)));
       review.vis.set(i, v.el);
       const k = v.counts || {};
       count = `${k['+'] ? `<span class="plus">+${k['+']}</span> ` : ''}${k['-'] ? `<span class="minus">−${k['-']}</span> ` : ''}${k['~'] ? `<span class="tilde">~${k['~']}</span>` : ''}`;
@@ -654,47 +660,8 @@ async function loadDiff(d, i, f) {
   if (f ? location.hash === `#/flag/${f.id}` : location.hash.startsWith('#/review/' + c.hash.slice(0, 7))) renderReview(f);
 }
 
-// The property differences of each widget a page change kept but changed, for the list under the
-// preview. Child widgets are compared on their own; property names of pluggable widgets come from
-// their type's PropertyKey.
+// what a widget is, in a stored page
 const WIDGET_RE = /^(Forms\$(?!Page$|Snippet$|Layout$)|CustomWidgets\$CustomWidget$)/;
-const NOISE = new Set(['$ID', '$Type', 'TypePointer', 'Type', 'RelativeMiddlePoint', 'Size', 'Location', 'StableId']);
-function widgetDiffs(B, A) {
-  if (!B || !A) return [];
-  const collect = (d) => { const m = new Map(); const w = (o) => { if (!o || typeof o !== 'object') return; if (Array.isArray(o)) return o.forEach(w); if (o.$ID && 'Name' in o && WIDGET_RE.test(o.$Type || '')) m.set(o.$ID, o); for (const k in o) if (k !== 'Type') w(o[k]); }; w(d); return m; };
-  const wb = collect(B), wa = collect(A), ids = new Set([...wb.keys(), ...wa.keys()]);
-  const leaves = (o) => {
-    const keys = new Map();
-    const tw = (x) => { if (!x || typeof x !== 'object') return; if (Array.isArray(x)) return x.forEach(tw); if (x.$ID && x.PropertyKey) keys.set(x.$ID, x.PropertyKey); Object.values(x).forEach(tw); };
-    tw(o.Type);
-    const out = new Map();
-    const walk = (x, path) => {
-      if (x && typeof x === 'object' && x !== o && x.$ID && ids.has(x.$ID)) return; // a child widget
-      if (Array.isArray(x)) { const items = x.filter((y) => typeof y !== 'number' || x.indexOf(y) > 0); if (!items.length) return; items.forEach((y, n) => walk(y, path)); if (items.every((y) => typeof y !== 'object')) out.set(path, items.join(', ')); return; }
-      if (x && typeof x === 'object') {
-        const seg = x.TypePointer && keys.get(x.TypePointer);
-        for (const [k, v] of Object.entries(x)) if (!NOISE.has(k)) walk(v, seg ? seg : path ? `${path}.${k}` : k);
-        return;
-      }
-      if (x === '' || x == null) return;
-      const p = path.replace(/\.(PrimitiveValue|Value|Expression|Text|Translations|Items|Object|Properties)(?=\.|$)/g, '');
-      out.set(p || path, out.has(p || path) ? `${out.get(p || path)}; ${x}` : String(x));
-    };
-    walk(o, '');
-    return out;
-  };
-  const res = [];
-  for (const [id, a] of wa) {
-    const b = wb.get(id);
-    if (!b) continue;
-    const lb = leaves(b), la = leaves(a), rows = [];
-    for (const k of new Set([...lb.keys(), ...la.keys()])) if (lb.get(k) !== la.get(k)) rows.push([k, lb.get(k), la.get(k)]);
-    if (!rows.length) continue;
-    const visible = rows.some(([k]) => /caption|text|label|class|style|icon|image|title|placeholder|content/i.test(k));
-    res.push({ name: a.Name || '(unnamed)', type: String(a.$Type).split('$').pop(), rows: rows.slice(0, 40), visible });
-  }
-  return res;
-}
 
 function detailSheet(x) {
   const val = (v) => (v === undefined ? '<span class="faint">—</span>' : esc(oneLine(String(v), 200)) || '<span class="faint">(empty)</span>');
@@ -1120,7 +1087,7 @@ async function viewApp(my) {
 (async () => {
   try {
     const me = await (await fetch('/api/m/me')).json();
-    state.paired = me.paired; state.project = me.project; state.appPort = me.appPort; state.ui = me.ui;
+    state.paired = me.paired; state.project = me.project; state.appPort = me.appPort; state.ui = me.ui; setLanguage(me.language);
   } catch { state.paired = false; }
   if (state.paired) await refresh();
   route();

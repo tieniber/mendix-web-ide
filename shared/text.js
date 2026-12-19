@@ -7,6 +7,7 @@
 // are left out, so two versions differ only where something a person would see differs.
 
 import { buildSteps, domainText } from './steps.js';
+import { textOf as translated } from './language.js';
 import { childWidgets, widgetKind, widgetText, dataTypeName } from './widgets.js';
 
 const SKIP = new Set(['$ID', '$Type', 'Name', 'RelativeMiddlePoint', 'Size', 'Location', 'StableId', 'GUID',
@@ -14,7 +15,7 @@ const SKIP = new Set(['$ID', '$Type', 'Name', 'RelativeMiddlePoint', 'Size', 'Lo
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const QNAME = /^[A-Za-z_]\w*(\.[A-Za-z_]\w*){1,2}$/;
 const short = (t) => String(t || '').split('$').pop();
-const textOf = (t) => t?.Items?.find((i) => i.Text)?.Text ?? '';
+const textOf = (t) => translated(t) || (t?.Items?.find((i) => i?.Text)?.Text ?? '');
 const val = (v) => (typeof v === 'string' ? (QNAME.test(v) || /^[\w-]+$/.test(v) ? v : JSON.stringify(v)) : String(v));
 const roles = (doc) => (doc.AllowedModuleRoles?.length ? [`  allowed roles: ${doc.AllowedModuleRoles.join(', ')}`] : []);
 

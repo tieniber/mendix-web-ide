@@ -92,6 +92,9 @@ function summarize(doc) {
       // demo users, for signing in to take a flag's pictures: kept in memory, never sent to a browser
       u.demo = doc.EnableDemoUsers ? (doc.DemoUsers || []).filter((d) => d.UserName && d.Password).map((d) => ({ u: d.UserName, p: d.Password })) : [];
       break;
+    case 'Settings$ProjectSettings':
+      u.language = (doc.Settings || []).find((x) => x?.DefaultLanguageCode)?.DefaultLanguageCode || null;
+      break;
     case 'Navigation$NavigationDocument':
       u.profiles = (doc.Profiles || []).map((p) => ({ name: p.Name || p.Kind, home: p.HomePage?.Page || p.HomePage?.Microflow || '', menu: menuItems(p.Menu?.Items) }));
       break;
@@ -152,6 +155,9 @@ function mprTime() {
 
 // The model's version, for "has it changed?": the .mpr's write time, plus a count of the times
 // units turned out to have changed without it (see the second look in loadIndex).
+// the app's default language (project settings): translatable text is shown in it
+export const language = () => { const ix = loadIndex(); return ix.units.get(ix.byKey.get('settings'))?.language || null; };
+
 export const stamp = () => loadIndex().stamp;
 
 function moduleOf(units, u) {
