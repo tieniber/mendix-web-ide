@@ -6,7 +6,7 @@
 //
 // It needs a Node 22.13+ that is an official build (nodejs.org, nvm, fnm, volta, setup-node; not
 // Homebrew's). On macOS it builds for the Mac's own architecture. The release workflow
-// (.github/workflows/release.yml) runs it on Windows, macOS and Linux runners, one per platform.
+// (.github/workflows/mxreview-release.yml) runs it on Windows, macOS and Linux runners, one per platform.
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';

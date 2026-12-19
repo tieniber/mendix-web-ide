@@ -12,6 +12,6 @@ jobs:
     steps:
       # No checkout needed: MxReview fetches the two commits it compares, without history, and only
       # the files it reads. A checkout with fetch-depth: 0 before this step is used as it is.
-      - uses: tieniber/mxreview@main
+      - uses: tieniber/mendix-web-ide/mxreview@main
         # with:
         #   mxcli-version: v0.35.0   # adds the MDL view

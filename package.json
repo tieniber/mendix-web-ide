@@ -2,6 +2,7 @@
   "name": "mendix-web-ide",
   "version": "0.2.0",
   "description": "A read-only web IDE for Mendix projects: browse, search and diff the model in a browser, on a phone, or in a Claude Code side panel.",
+  "license": "Apache-2.0",
   "type": "module",
   "bin": {
     "mendix-web-ide": "bin/mendix-web-ide.mjs",

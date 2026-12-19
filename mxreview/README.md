@@ -41,11 +41,11 @@ Compare any two versions of an app (branches, tags, commits, or your uncommitted
 pushing anything. MxReview needs [git](https://git-scm.com/downloads) on the PATH, and either:
 
 - **the executable**: download `mxreview` for your system from the
-  [releases](../../releases) (Windows x64, macOS Apple silicon and Intel, Linux x64 and arm64),
+  [releases](https://github.com/tieniber/mendix-web-ide/releases) named MxReview (Windows x64, macOS Apple silicon and Intel, Linux x64 and arm64),
   unpack it, and put it on your PATH or double-click it. It brings its own Node.js. It is not
   code-signed yet: Windows SmartScreen asks once ("More info", "Run anyway"), and on macOS remove
   the download mark first: `xattr -d com.apple.quarantine mxreview`.
-- **Node.js 22.13+** and a checkout of MxReview: `npm ci`, then `node bin/mxreview.mjs` (or
+- **Node.js 22.13+** and a checkout of this repository: in `mxreview/`, `npm ci`, then `node bin/mxreview.mjs` (or
   `npm link` once, for an `mxreview` command).
 
 ```bash
@@ -161,20 +161,22 @@ pull request gives under 1 MB. Served locally the same review is ready in 0.1 s,
 
 ## Development
 
+From this folder (`mxreview/`):
+
 ```bash
 npm ci && npm run build && npm test
 ```
 
 `node scripts/build-exe.mjs` builds the executable for the machine it runs on into `build/`
 (Node's single executable applications: one bundled script, the UI files as assets).
-`.github/workflows/release.yml` builds all five on their own runners, checks each one by reviewing
-the test app, and attaches them to a release when a `v*` tag is pushed.
+`.github/workflows/mxreview-release.yml` (at the repository's root) builds all five on their own runners, checks each one by reviewing
+the test app, and attaches them to a release when an `mxreview-v*` tag is pushed.
 
 To release a version: set `version` in `package.json` (the only place it is kept; `mxreview
 --version` reads it), push that to `main`, then tag the commit and push the tag:
 
 ```bash
-git tag -a v0.7.0 -m "MxReview 0.7.0" && git push origin v0.7.0
+git tag -a mxreview-v0.7.1 -m "MxReview 0.7.1" && git push origin mxreview-v0.7.1
 ```
 
 The release appears with the platforms that built; if one did not (GitHub sometimes has no macOS

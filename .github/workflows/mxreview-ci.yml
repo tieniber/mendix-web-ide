@@ -1,5 +1,15 @@
-name: CI
-on: [push, pull_request]
+name: mxreview
+on:
+  push:
+    branches: [main]
+    paths: ['mxreview/**', '.github/workflows/mxreview-ci.yml']
+  pull_request:
+    paths: ['mxreview/**', '.github/workflows/mxreview-ci.yml']
+permissions:
+  contents: read
+defaults:
+  run:
+    working-directory: mxreview
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -17,7 +27,7 @@ jobs:
         run: |
           node scripts/build-exe.mjs
           git clone -q test/fixtures/testapp.bundle "$RUNNER_TEMP/app" && cd "$RUNNER_TEMP/app" && git branch -q feature origin/feature
-          "$GITHUB_WORKSPACE/build/mxreview" main feature --out review.html --json summary.json
+          "$GITHUB_WORKSPACE/mxreview/build/mxreview" main feature --out review.html --json summary.json
           test "$(node -p "require('./summary.json').documents.length")" = 5
   studio-pro:
     # The Studio Pro extension builds for both API lines, and drives mxreview serve as it would in Studio Pro.
@@ -37,4 +47,4 @@ jobs:
           git clone -q test/fixtures/testapp.bundle "$RUNNER_TEMP/app"
           MXREVIEW_NODE="$(command -v node)" dotnet run --project studio-pro/check -- "$RUNNER_TEMP/app" MyFirstModule
       - uses: actions/upload-artifact@v6
-        with: { name: studio-pro-extension, path: build/mxreview-studio-pro-*.zip }
+        with: { name: studio-pro-extension, path: mxreview/build/mxreview-studio-pro-*.zip }
