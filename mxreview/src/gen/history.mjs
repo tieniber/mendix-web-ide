@@ -11,7 +11,7 @@ import { commitSide, worktreeSide, WORKTREE } from './source.mjs';
 import { loadModel, findMpr, topStrings } from './model.mjs';
 import { unitHistory } from '../../../shared/node/changes.mjs';
 import { resolveCommit } from './review.mjs';
-import { makeAnswers, mxcliVersion } from './answers.mjs';
+import { makeAnswers } from './answers.mjs';
 
 export const HISTORY_MAX = 200;
 
@@ -65,7 +65,7 @@ async function findDeleted(repo, head, contents, name, reader, modelBefore) {
 }
 
 // o: { repo, doc (a name findDocument knows), head (default HEAD), worktree (default true: uncommitted
-//      changes are the newest version), mpr, mxcli, theme, max, log, progress }
+//      changes are the newest version), mpr, theme, max, log, progress }
 // progress (optional): called with { step, done, total } as the history is read, step being
 //   'model' (the units of the newest version read; no total yet while its files are listed),
 //   'commits' or 'versions' (each one read)
@@ -115,7 +115,6 @@ async function readHistory(o, opened) {
   const { versions: list, more } = await unitHistory(repo, unit.path, { head: headSha, worktree: withWorktree, max, reader, progress });
   if (!list.length) throw new Error(`${unit.qn} has no history: its file ${unit.path} was never committed`);
 
-  const mxcliVer = await mxcliVersion(o.mxcli);
   const lang = await (async () => {
     const s = [...newest.units.values()].find((x) => x.type === 'Settings$ProjectSettings');
     const d = s ? await newest.doc(s) : null;
@@ -124,7 +123,7 @@ async function readHistory(o, opened) {
   const history = {
     repo: o.repoName || path.basename(repo), doc: { qn: unit.qn, kind: unit.kind, type: unit.type, module: unit.module, path: unit.path, id: unit.id, deleted: unit.deletedIn ? true : undefined },
     versions: list, more: more || undefined, partial: (await git(repo, ['rev-parse', '--is-shallow-repository']).catch(() => 'false')).trim() === 'true' || undefined,
-    mendix: newest.version, mxcli: mxcliVer, language: lang || undefined, generated: new Date().toISOString(),
+    mendix: newest.version, language: lang || undefined, generated: new Date().toISOString(),
   };
   log(`${unit.qn}: ${list.length} version(s)${more ? ` (the newest ${max})` : ''} in ${Date.now() - t0} ms`);
 
@@ -132,11 +131,11 @@ async function readHistory(o, opened) {
   const current = sideOf(list.at(-1).rev);
   const answers = makeAnswers({
     sideOf: (rev) => (known.has(rev) ? sideOf(rev) : null), modelOf, current, mprPath, log,
-    mxcli: mxcliVer ? o.mxcli : null, theme: o.theme, onTheme: (t) => { history.theme = t; },
+    theme: o.theme, onTheme: (t) => { history.theme = t; },
     extra: (p) => (p === '/api/history' ? history : undefined),
   });
   return {
     repo, history, unit, answer: answers.answer,
-    close() { reader.close(); for (const s of sides.values()) if (s.worktree) s.close(); answers.close(); },
+    close() { reader.close(); for (const s of sides.values()) if (s.worktree) s.close(); },
   };
 }

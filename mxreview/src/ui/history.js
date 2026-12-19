@@ -25,7 +25,7 @@ if (DATA.server?.progress) {
   });
 }
 const H = await api('/api/history');
-const views = makeViews({ api, mdl: () => !!H.mxcli });
+const views = makeViews({ api });
 setLanguage(H.language);
 const d = { ...H.doc, file: false };
 document.title = `${d.qn} · history · MxReview`;

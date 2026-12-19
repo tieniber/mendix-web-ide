@@ -1,5 +1,5 @@
 // One side of a review: a commit, or the working tree (what Studio Pro saved, committed or not).
-// Everything that reads the app (the model, other files, the theme, mxcli's copy) goes through
+// Everything that reads the app (the model, other files, the theme) goes through
 // this interface, so a review can compare any commit with any commit, or with uncommitted work.
 //
 //   side.id        the name the review's URLs use: a commit id, or 'worktree'

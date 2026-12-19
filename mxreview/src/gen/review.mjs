@@ -11,18 +11,18 @@ import { commitSide, worktreeSide, WORKTREE } from './source.mjs';
 import { changedFiles } from '../../../shared/node/changes.mjs';
 import { sameContent, splitResaved } from '../../../shared/changes.js';
 import { loadModel, findMpr } from './model.mjs';
-import { kindOfType, PREVIEW_KINDS, DESCRIBE } from '../../../shared/kinds.js';
+import { kindOfType, PREVIEW_KINDS } from '../../../shared/kinds.js';
 import { decodeUnit } from '../../../bson.mjs';
 import { canon } from '../../../shared/canon.js';
-import { makeAnswers, mxcliVersion } from './answers.mjs';
+import { makeAnswers } from './answers.mjs';
 
 // containers, not documents
 const CONTAINER = /^Projects\$(Folder|Module|ModuleImpl|Project)/;
 // A document is "converted" only when at least this many of its kind share its exact change pattern.
 const UPGRADE_PATTERN_MIN = 3;
 
-// which kinds get a preview, and their mxcli DESCRIBE keywords: the kind table
-export { PREVIEW_KINDS, DESCRIBE };
+// which kinds get a preview: the kind table
+export { PREVIEW_KINDS };
 
 // A commit id for a ref, or a clear error.
 export async function resolveCommit(repo, ref) {
@@ -129,7 +129,7 @@ export async function openReview(o) {
     return decoded.get(key);
   };
 
-  // ---- re-saved, not changed: a Mendix upgrade, or Studio Pro and mxcli writing a unit again,
+  // ---- re-saved, not changed: a Mendix upgrade, or Studio Pro writing a unit again,
   // rewrites its bytes (field order, new $IDs, empty lists for new fields) without changing it.
   // Compared by content, those leave the list; the page names them in one collapsed line.
   let resaved = [];
@@ -176,8 +176,6 @@ export async function openReview(o) {
   let title, at;
   if (headSide.worktree) { title = 'Uncommitted changes'; at = new Date().toISOString(); }
   else [title, at] = (await git(repo, ['show', '-s', '--format=%s%x09%cI', headSha])).trim().split('\t');
-  const mxcliVer = await mxcliVersion(o.mxcli);
-  if (o.mxcli && !mxcliVer) log(`mxcli at ${o.mxcli} did not run: no MDL view`);
   const language = await defaultLanguage(mH).catch(() => null);
   const commits = await commitLog(repo, baseSide.id, headSide.worktree ? 'HEAD' : headSha).catch(() => null);
   const review = {
@@ -185,19 +183,19 @@ export async function openReview(o) {
     hash: headSide.id, short: headSide.worktree ? 'uncommitted' : headSha.slice(0, 7), parent: baseSide.id, at, docs, files,
     resaved: resaved.map(({ qn, kind, module }) => ({ qn, kind, module })), converted,
     upgrade: upgraded ? { from: mB.version, to: mH.version } : null, generated: new Date().toISOString(),
-    mendix: mH.version, mxcli: mxcliVer, worktree: headSide.worktree || undefined, commits, language: language || undefined,
+    mendix: mH.version, worktree: headSide.worktree || undefined, commits, language: language || undefined,
   };
 
   // ---- answers, by URL
   const answers = makeAnswers({
     sideOf: (rev) => side[rev], modelOf: (rev) => model[rev], current: headSide, mprPath, log,
-    mxcli: mxcliVer ? o.mxcli : null, theme: o.theme, onTheme: (t) => { review.theme = t; }, docAt,
+    theme: o.theme, onTheme: (t) => { review.theme = t; }, docAt,
     extra: (p) => (p === '/api/review' ? review : undefined),
   });
 
   return {
     repo, review, docs, files, base: baseSide, head: headSide, models: model, mprPath, answer: answers.answer,
-    close() { baseSide.close(); headSide.close(); answers.close(); },
+    close() { baseSide.close(); headSide.close(); },
   };
 }
 

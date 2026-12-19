@@ -64,7 +64,7 @@ function renderReview() {
   h += `<div class="card" style="flex-direction:column;gap:4px"><span class="ttl">${plural(docs.length, 'model document')} changed${files.length ? `, ${plural(files.length, 'other file')}` : ''}</span>
     <span class="small muted">${[...byKind].map(([k, n]) => `${docBadge(k)} ${n}`).join(' &nbsp; ') || 'No model documents changed.'}</span>
     ${budgetNote(c.budget)}
-    <span class="small muted">Compared: merge base ${esc(String(c.parent || '').slice(0, 7))} → ${esc(c.short)}. Generated ${esc(new Date(c.generated || Date.now()).toLocaleString())}${c.mxcli ? ` · MDL by mxcli ${esc(c.mxcli)}` : ''}.</span>
+    <span class="small muted">Compared: merge base ${esc(String(c.parent || '').slice(0, 7))} → ${esc(c.short)}. Generated ${esc(new Date(c.generated || Date.now()).toLocaleString())}.</span>
     ${commitsHtml(c, review.groups)}</div>`;
   if (docs.length + files.length > 1) h += `<div class="find"><input type="search" id="find" placeholder="Find a document: name, module or type  ( / )" value="${esc(review.query)}" autocomplete="off" spellcheck="false" aria-label="Find a document"><span class="small muted" id="findn"></span></div>`;
   let mod = null;
@@ -159,7 +159,7 @@ function docCardHtml(d, i) {
 // next to a Preview, Overview for the configuration documents) and Steps (flows) or Text. Flows
 // open on their steps, pages on the preview, the rest on the picture or text.
 
-const views = makeViews({ api, mdl: () => !!review.data.mxcli });
+const views = makeViews({ api });
 const modeOf = (d, i) => review.mode.get(i) || defaultMode(d);
 function setMode(d, i, m) { review.mode.set(i, m); review.diffs.delete(i); loadDiff(d, i); }
 
