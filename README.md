@@ -47,7 +47,7 @@ It finds the one `.mpr` in the folder (or takes an `.mpr`, `--project <App.mpr>`
 | git | Changes by day, before/after, flag commits | no history views |
 | `docs/flags/` | flags; created on the first one | — |
 | demo users enabled (project security) | signing in for the before/after pictures of a flag | no pictures |
-| Playwright (`PW_DIR`, or the project's `tests/e2e`) | the same pictures | no pictures |
+| Playwright (looked for in `PW_DIR`, the project's `tests/e2e`, the project folder, the IDE's folder, in that order) | the same pictures | no pictures |
 | the `DevFeedback` module (`/add-feedback`, below) | flags raised from inside the running app | flags come from the IDE and the bookmarklet only |
 
 Settings: `--app-url` or `MXIDE_APP_URL` (the running app, default `http://127.0.0.1:8080`);

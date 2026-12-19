@@ -34,7 +34,11 @@ function ownText(doc, kind, qn) {
   return unitText(d);
 }
 
-// { ok, text, source: 'mendix' | 'ide', steps? }. `wait` bounds how long the CLI's view is waited
+// when the model on disk was last written: what the IDE shows is the model as saved, not what an
+// agent's session holds unsaved (the CLI leaves no sign of that for the IDE to read)
+const savedAt = () => { const t = loadIndex().mtime; return t ? new Date(t).toISOString() : null; };
+
+// { ok, text, source: 'mendix' | 'ide', savedAt, steps? }. `wait` bounds how long the CLI's view is waited
 // for (a flag's snapshot should not hold the flag up); past it, the IDE's own text is the answer.
 async function describe(kind, qn, { own = false, wait = 60000 } = {}) {
   const u = unitFor(kind, qn);
@@ -44,9 +48,9 @@ async function describe(kind, qn, { own = false, wait = 60000 } = {}) {
   }
   if (!own) {
     const v = await Promise.race([mendix.view(kind, qn, { stamp: stamp() }), new Promise((r) => setTimeout(r, wait, null).unref())]);
-    if (v) return { ok: true, source: 'mendix', text: v.text, ...(v.steps ? { steps: v.steps, stepText: v.stepText } : {}) };
+    if (v) return { ok: true, source: 'mendix', savedAt: savedAt(), text: v.text, ...(v.steps ? { steps: v.steps, stepText: v.stepText } : {}) };
   }
-  return { ok: true, source: 'ide', text: ownText(u.doc, kind, qn) };
+  return { ok: true, source: 'ide', savedAt: savedAt(), text: ownText(u.doc, kind, qn) };
 }
 
 // The same document at another revision, always as the IDE's own text, so two sides compare like
@@ -63,17 +67,24 @@ async function describeAt(side, kind, qn, rel) {
 
 // `mendix app check` over the whole project (a few seconds), kept until the model changes. Without
 // the Mendix CLI there is no check: the answer says why, and the IDE works without it.
-let checkCache = { stamp: null, p: null };
-function problems() {
+// A check that failed (no CLI, a project it could not open) is kept for 30 seconds only, and
+// `fresh` runs it again now ("Check again" in the Problems tab).
+let checkCache = { stamp: null, p: null, failedAt: 0 };
+function problems({ fresh = false } = {}) {
   const s = stamp();
-  if (checkCache.stamp !== s || !checkCache.p) {
-    checkCache = { stamp: s, p: mendix.check().then((r) => {
+  const stale = checkCache.failedAt && Date.now() - checkCache.failedAt > mendix.RETRY_MS;
+  if (checkCache.stamp !== s || !checkCache.p || stale || (fresh && checkCache.done)) {
+    const mine = { stamp: s, p: null, failedAt: 0, done: false };
+    checkCache = mine;
+    mine.p = mendix.check().then((r) => {
+      mine.done = true;
+      if (!r.ok) mine.failedAt = Date.now();
       const ix = loadIndex();
       return { stamp: s, source: r.ok ? 'mendix app check' : null, unavailable: r.ok ? null : r.why, violations: r.problems.map((x) => {
         const u = ix.units.get(x.unitId);
         return { rule: x.rule, severity: x.severity, message: x.message, element: x.element, suggestion: x.suggestion, type: u ? u.kind : '', qn: (u && qnOf(u)) || x.module, module: u?.module || x.module, elementId: x.elementId || null };
       }) };
-    }) };
+    });
   }
   return checkCache.p;
 }
