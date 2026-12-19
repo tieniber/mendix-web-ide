@@ -87,16 +87,18 @@ async function loadDeps(doc, kind, api, rev = null) {
   };
   scan(doc);
   const seen = new Set();
-  while (want.length) {
-    const [k, qn] = want.shift();
-    if (seen.has(qn)) continue;
-    seen.add(qn);
+  const get = async ([k, qn]) => {
     // the layout and snippets as they were at `rev` (a commit), else as they are now
     const url = `/api/unit?kind=${k}&qn=${encodeURIComponent(qn)}`;
     let u = null;
     if (rev && REV_OK.test(rev)) u = await api(`${url}&rev=${encodeURIComponent(rev)}`).catch(() => null);
     if (!u) u = await api(url).catch(() => null);
-    if (u?.doc) { docs.set(qn, u.doc); scan(u.doc); }
+    return [qn, u?.doc];
+  };
+  // level by level: everything a level names is asked for at once, in the order it was named
+  while (want.length) {
+    const level = want.splice(0).filter(([, qn]) => !seen.has(qn) && seen.add(qn));
+    for (const [qn, d] of await Promise.all(level.map(get))) if (d) { docs.set(qn, d); scan(d); }
   }
   return docs;
 }

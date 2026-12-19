@@ -233,7 +233,7 @@ function drawPins(d) {
 function flagsInProps(d) {
   if (!d || d.key !== active) return;
   const body = $('#props');
-  body.querySelector('.flagbox')?.remove();
+  const was = body.querySelector('.flagbox'); // replaced where it stands: the poller redraws it
   const sel = selectedElement(d);
   const id = sel ? anchorObjectId(d, sel.element) : null;
   const here = flags.filter((f) => flagOnDoc(f, d) && (sel ? f.anchor.element && anchorObjectId(d, f.anchor.element) === id : !f.anchor.element));
@@ -243,7 +243,7 @@ function flagsInProps(d) {
     <button data-a="flag">⚑ Flag ${sel ? 'this ' + esc(sel.element.kind) : 'this document'}…</button>`;
   box.querySelector('[data-a=flag]').addEventListener('click', () => flagDialog(d, sel));
   box.querySelectorAll('.fl').forEach((x) => x.addEventListener('click', () => { openFlag.add(x.dataset.id); ui.flagFilter = 'all'; showPanel('flags'); renderFlags(x.dataset.id); }));
-  body.appendChild(box);
+  if (was) was.replaceWith(box); else body.appendChild(box);
 }
 
 const anchorLabel = (a) => {

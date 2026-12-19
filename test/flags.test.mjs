@@ -90,3 +90,15 @@ test('archive: closed flags and their pictures move out of the list, and come ba
   const out = execFileSync(process.execPath, [bin('mendix-web-ide-flags.mjs'), 'list', '--archived'], { encoding: 'utf8', cwd: fx.root, env: { ...process.env, MXIDE_PROJECT: fx.mpr } });
   assert.match(out, new RegExp(wont.id));
 });
+
+test('a project that is not there is an error to catch: importing never ends the process', async () => {
+  const keep = process.env.MXIDE_PROJECT;
+  process.env.MXIDE_PROJECT = path.join(fx.root, 'Nowhere.mpr');
+  try {
+    await assert.rejects(import('../project.mjs?missing'), (e) => e.usage === true && /No such project/.test(e.message));
+  } finally { process.env.MXIDE_PROJECT = keep; }
+  // and the launcher still says it in one line and exits 2
+  const r = spawnSync(process.execPath, [bin('mendix-web-ide-flags.mjs'), 'list', '--project', path.join(fx.root, 'Nowhere.mpr')], { encoding: 'utf8', cwd: fx.root });
+  assert.equal(r.status, 2);
+  assert.match(r.stderr.trim(), /^web-ide: No such project: .*Nowhere\.mpr$/);
+});
