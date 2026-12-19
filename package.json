@@ -31,6 +31,6 @@
   },
   "scripts": {
     "start": "node bin/mendix-web-ide.mjs",
-    "test": "node --test test/"
+    "test": "node --test \"test/*.test.mjs\""
   }
 }

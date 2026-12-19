@@ -27,7 +27,7 @@ Larger work, one PR per step, each leaving behaviour as it was unless the step s
 - Tests start the server on a free port over the fixture project (now a git repository) and
   cover: the tree, a unit, search, flags (create, update, delete), the cross-site check, pairing
   (a wrong code, the lock after five), and a commit diff.
-- CI: `.github/workflows/test.yml` runs `node --test test/` on Node 22 and 24.
+- CI: `.github/workflows/test.yml` runs the tests on Node 22 and 24.
 
 Taking a picture (`server/shots.mjs` starting `capture.mjs`) was checked by hand as far as the
 sign-in page; a whole capture needs the project's app running, and no test covers it.
