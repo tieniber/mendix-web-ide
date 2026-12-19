@@ -2,9 +2,8 @@ import { renderMicroflow, renderDomainModel, renderPage, activityOutputs } from 
 import { mountPreview, mountCompare } from './preview.js';
 import { canon } from './m/canon.js';
 import { buildSteps, diffSteps, KINDS as STEP_KINDS, oneLine } from './m/steps.js';
-import { parsePageMdl, unquote } from './pages.js';
 import { createEditor } from './editor.js';
-import { parseHandles, handleMap } from './handles.js';
+import { widgetOutline } from './text.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -159,7 +158,7 @@ async function openDoc(n, view = null) {
   d.el.className = 'doc';
   d.el.innerHTML = `<div class="doc-bar">
       <span class="qn">${esc(n.qualifiedName || n.label)}</span><span class="src"></span>${tools}
-      <span class="seg">${PREVIEWABLE.has(n.type) ? '<button data-v="preview" title="Design view: the page in the app\'s theme">Preview</button>' : ''}${DIAGRAM.has(n.type) ? '<button data-v="diagram">Diagram</button>' : ''}${FLOWS.has(n.type) ? '<button data-v="steps" title="The flow as a list of steps, top to bottom, with branches indented">Steps</button>' : ''}<button data-v="mdl">MDL</button><button data-v="json">Model JSON</button></span>
+      <span class="seg">${PREVIEWABLE.has(n.type) ? '<button data-v="preview" title="Design view: the page in the app\'s theme">Preview</button>' : ''}${DIAGRAM.has(n.type) ? '<button data-v="diagram">Diagram</button>' : ''}${FLOWS.has(n.type) ? '<button data-v="steps" title="The flow as a list of steps, top to bottom, with branches indented">Steps</button>' : ''}<button data-v="mdl" title="The document as text">Text</button><button data-v="json">Model JSON</button></span>
       ${n.type === 'page' ? '<button data-a="inapp" title="Open this page in the running app">↗ In app</button>' : ''}
       <button data-a="flag" class="flagbtn" title="Flag the selected element, or the whole document, for an agent to change (F)">⚑ Flag<span class="fc"></span></button>
       <button data-a="reload" title="Reload from the model">Reload</button>
@@ -284,9 +283,13 @@ async function showView(d, v) {
       d.preview.select(d.sel || null);
       if (d.key === active) linksInProps(d);
     } else if (v === 'mdl') {
-      const r = await api(`/api/describe?kind=${n.type === 'domainmodel' ? '' : n.type}&qn=${encodeURIComponent(n.qualifiedName || '')}`);
-      d.editor = createEditor(n.type === 'domainmodel' ? '-- A domain model has no single MDL document; open an entity or association.\n' : r.text, null, { readOnly: true });
-      host.replaceChildren(d.editor.el);
+      const r = await api(`/api/describe?kind=${encodeURIComponent(n.type)}&qn=${encodeURIComponent(n.qualifiedName || n.label)}`);
+      d.editor = createEditor(r.text, null, { readOnly: true });
+      const src = Object.assign(document.createElement('div'), { className: 'textsrc muted' });
+      src.textContent = r.source === 'mendix' ? 'As the Mendix CLI shows it: the notation the agent reads and writes.' : r.ok ? 'Made by the IDE from the stored document.' : '';
+      const wrap = Object.assign(document.createElement('div'), { className: 'textview' });
+      wrap.append(src, d.editor.el);
+      host.replaceChildren(wrap);
     } else if (v === 'steps') {
       await mountSteps(d, host);
       d.loaded.steps = false; // always rebuild: it reflects new flags
@@ -332,7 +335,7 @@ function mountDiagram(d, host) {
   host.replaceChildren(c);
   c.addEventListener('pointerdown', (e) => onPointerDown(d, e));
   renderDiagram(d);
-  if (d.ek === 'mf' && !d.handles) loadHandles(d).catch(() => {});
+  if (d.ek === 'mf' && !d.handles) loadSteps(d).catch(() => {});
 }
 
 function renderDiagram(d) {
@@ -411,49 +414,27 @@ function onPointerDown(d, e) {
 
 // ------------------------------------------------------------ microflow activities
 
-// statements typed into a branch or body field, one per line, indented
-
-// Each palette entry: fields for the dialog, and a builder that turns them into one MDL statement.
-
-async function loadHandles(d) {
-  const r = await api(`/api/describe?kind=${d.node.type}&qn=${encodeURIComponent(d.node.qualifiedName)}&handles=1`);
-  const records = r.ok ? parseHandles(r.text) : [];
-  d.handles = { ok: records.length > 0, map: handleMap(d.unit.doc, records), types: varTypes(r.text), vars: [...new Set((r.text.match(/\$[A-Za-z_]\w*/g) || []).map((v) => v.slice(1)))].sort() };
+// The Mendix CLI numbers a flow's steps, and the agent addresses an activity as "step N". When
+// the CLI is installed the IDE shows the same numbers; without it an activity goes by its id.
+async function loadSteps(d) {
+  const r = await api(`/api/describe?kind=${d.node.type}&qn=${encodeURIComponent(d.node.qualifiedName)}`).catch(() => ({}));
+  d.handles = { ok: !!r.steps, steps: r.steps || {}, stepText: r.stepText || {} };
+  if (d.key === active && d.sel && d.objects?.has(d.sel) && d.view === 'diagram') selectPanel(d, d.sel);
   return d.handles;
 }
-
-
-// Where on a flow mxcli can insert: after its origin when that is a plain activity with one way
-// out, else before its destination when that has one way in. Decisions and merges are refused by
-// ALTER, so they are refused here first, with the reason.
-
-
-
-// the loop whose body holds this object, if any
-
-
-
+// an activity as one line, from the stored flow
+const ownStep = (d, id) => { const st = buildSteps(d.finalDoc || d.unit?.doc).find((x) => x.id === id); return st ? `${st.title}${st.detail ? `: ${st.detail}` : ''}` : ''; };
 
 function activityPanel(d, o) {
-  const h = d.handles?.map.get(o.$ID);
-  const isLoop = h && (h.kind === 'loop' || h.kind === 'while');
-  const stmt = (isLoop ? h.body : h?.kind === 'activity' ? h.stmt : h?.block) ?? '';
+  const n = d.handles?.steps[o.$ID];
+  const cli = n != null ? d.handles.stepText[n] : '';
+  const own = cli ? '' : ownStep(d, o.$ID);
   $('#props').innerHTML = `<h4>${esc(String(o.$Type || '').replace('$', ' › '))}</h4>
-    ${stmt ? `<div class="muted" style="font-size:11px">${isLoop ? 'Loop body' : 'MDL'}</div><div class="stmt-pre">${esc(stmt)}</div>` : ''}
+    ${cli ? `<div class="muted" style="font-size:11px">Step ${n}, as the agent reads it</div><div class="stmt-pre">${esc(cli)}</div>` : own ? `<div class="stmt-pre">${esc(own)}</div>` : ''}
     <details style="margin-top:12px"><summary>All properties</summary>${rawProps(o)}</details>`;
 }
 
 // ------------------------------------------------------------ properties
-
-// the variables a flow has, with their type where describe says it (declare / create / parameter)
-function varTypes(text) {
-  const t = {};
-  for (const m of text.matchAll(/\$(\w+)\s*:\s*([\w.]+)/g)) t[m[1]] ??= m[2];
-  for (const m of text.matchAll(/\$(\w+) = create ([\w.]+)/g)) t[m[1]] ??= m[2];
-  for (const m of text.matchAll(/declare \$(\w+) ([\w.]+\.[\w.]+)/g)) t[m[1]] ??= m[2];
-  for (const m of text.matchAll(/retrieve \$(\w+) from ([A-Z]\w*\.\w+)/g)) t[m[1]] ??= m[2];
-  return t;
-}
 
 // ------------------------------------------------------------ pages and snippets
 
@@ -464,10 +445,7 @@ function varTypes(text) {
 
 async function mountPage(d, host) {
   await getUnit(d);
-  const r = await api(`/api/describe?kind=${d.node.type}&qn=${encodeURIComponent(d.node.qualifiedName)}`);
-  d.pmdl = r.ok ? parsePageMdl(r.text) : { widgets: new Map(), header: '' };
-  d.pmdlText = r.ok ? r.text : '';
-  d.params = [...(r.text.match(/Params:\s*\(([^)]*)\)/)?.[1].matchAll(/\$(\w+)\s*:/g) || [])].map((m) => '$' + m[1]);
+  d.params = (d.unit.doc.Parameters || []).map((x) => '$' + x.Name);
   const wrap = document.createElement('div');
   wrap.className = 'pagecanvas';
   d.canvas = wrap;
@@ -503,29 +481,18 @@ function renderPageView(d) {
 // Undo a pending insert, and every later edit aimed at a widget it declared.
 
 
-// Which simple properties a widget kind has: [MDL key, label, kind of value]
-const PROP_SETS = {
-  button: [['Caption', 'Caption', 's'], ['ButtonStyle', 'Button style', ['Default', 'Primary', 'Success', 'Info', 'Warning', 'Danger']]],
-  text: [['Content', 'Text', 's'], ['RenderMode', 'Render as', ['Text', 'Paragraph', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6']]],
-  input: [['Label', 'Label', 's']],
-};
-
 function widgetPanel(d, o) {
-  const body = $('#props');
-  const name = o.Name;
-  const w = name ? d.pmdl.widgets.get(name) : null;
-  body.innerHTML = `<h4>${esc(w?.kind || o.__kind || String(o.$Type).split('$').pop())} ${esc(name || '')}</h4>
-    ${w ? `<div class="sub">MDL</div><pre class="mdlsnip">${esc(w.text)}</pre>` : ''}
-    ${w?.entity ? `<p class="muted" style="font-size:11px">In context: ${esc(w.entity)}</p>` : ''}
-    <details${w ? '' : ' open'}><summary>All properties</summary>${rawProps(o)}</details>`;
+  $('#props').innerHTML = `<h4>${esc(o.__kind || String(o.$Type).split('$').pop())} ${esc(o.Name || '')}</h4>
+    <div class="sub">Outline</div><pre class="mdlsnip">${esc(widgetOutline(o).join('\n'))}</pre>
+    <details><summary>All properties</summary>${rawProps(o)}</details>`;
 }
 
 function pagePanel(d) {
-  const title = /^\s*Title:\s*('(?:[^']|'')*')/m.exec(d.pmdl.header)?.[1];
-  $('#props').innerHTML = `<h4>${d.node.type === 'snippet' ? 'Snippet' : 'Page'}</h4>
-    ${title ? `<table><tr><td>Title</td><td>${esc(unquote(title))}</td></tr></table>` : ''}
+  const title = d.unit.doc.Title?.Items?.find((i) => i.Text)?.Text;
+  $('#props').innerHTML = `<h4>${d.node.type === 'snippet' ? 'Snippet' : d.node.type === 'layout' ? 'Layout' : 'Page'}</h4>
+    ${title ? `<table><tr><td>Title</td><td>${esc(title)}</td></tr></table>` : ''}
     <p class="muted">${d.params.length ? 'Parameters: ' + esc(d.params.join(', ')) : 'No parameters.'}</p>
-    <p class="muted">Select a widget to see its MDL and properties.</p>`;
+    <p class="muted">Select a widget to see its outline and properties.</p>`;
 }
 
 function rawProps(o, depth = 0) {
@@ -740,7 +707,7 @@ function flagOnDoc(f, d) {
 
 const firstLine = (s) => String(s || '').trim().split('\n')[0].slice(0, 80);
 
-// The selected element as an anchor, with its current MDL where the IDE already has it.
+// The selected element as an anchor. The server adds what it looks like now (the flag's snapshot).
 function selectedElement(d) {
   if ((d.view !== 'diagram' && d.view !== 'steps') || !d.sel) return null;
   const o = d.objects?.get(d.sel);
@@ -752,14 +719,10 @@ function selectedElement(d) {
     return null;
   }
   if (d.ek === 'mf') {
-    const h = d.handles?.map.get(o.$ID);
-    const stmt = h ? (h.kind === 'activity' ? h.stmt : h.block || h.body) : '';
-    return { element: { kind: 'activity', id: o.$ID, handle: h?.handle, label: firstLine(stmt) || t.split('$').pop() }, snapshot: stmt || '' };
+    const step = d.handles?.steps[o.$ID];
+    return { element: { kind: 'activity', id: o.$ID, ...(step != null ? { step } : {}), label: firstLine(ownStep(d, o.$ID)) || t.split('$').pop() } };
   }
-  if (d.ek === 'pg') {
-    const w = o.Name ? d.pmdl?.widgets.get(o.Name) : null;
-    return { element: { kind: 'widget', name: o.Name || undefined, id: o.Name ? undefined : o.$ID, label: w?.kind || t.split('$').pop() }, snapshot: w?.text || '' };
-  }
+  if (d.ek === 'pg') return { element: { kind: 'widget', name: o.Name || undefined, id: o.Name ? undefined : o.$ID, label: t.split('$').pop() } };
   return null;
 }
 
@@ -790,7 +753,7 @@ function flagDialogCore({ doc, where, sel, also = [], context = null, snapshot =
       ${attrs?.length ? `<label>Attribute <select name="attr"><option value="">(the entity as a whole)</option>${attrs.map((a) => `<option>${esc(a)}</option>`).join('')}</select></label>` : ''}
       <label>Kind <select name="kind"><option value="change">Change: make it do something different</option><option value="bug">Bug: it is wrong</option><option value="question">Question: explain or advise</option></select></label>
       <label>Note <textarea name="note" rows="6" required placeholder="What should change, and why. Write it as you would to a colleague.">${esc(prefill.note || '')}</textarea></label>
-      <p class="hint">${context ? 'The review context (commits, before and after) is attached.' : sel ? 'The element’s current MDL is attached, so the agent sees what you saw.' : 'Select an element on the diagram first to flag just that; Shift+F adds more elements to one flag.'} Run /work-flags in Claude Code, or use Send to agent in the Flags tab.</p>
+      <p class="hint">${context ? 'The review context (commits, before and after) is attached.' : sel ? 'The element as it is now is attached, so the agent sees what you saw.' : 'Select an element on the diagram first to flag just that; Shift+F adds more elements to one flag.'} Run /work-flags in Claude Code to have them worked.</p>
       <menu><button type="button" data-a="cancel">Cancel</button><button class="primary">Flag</button></menu></form>`;
     document.body.appendChild(dlg);
     let done = false;
@@ -803,7 +766,7 @@ function flagDialogCore({ doc, where, sel, also = [], context = null, snapshot =
       let element = sel?.element || null;
       if (f.attr) element = { kind: 'attribute', entity: element.name, name: f.attr, id: element.id };
       try {
-        const flag = await api('/api/flags', { kind: f.kind, note: f.note, anchor: { doc, element }, also, context, snapshot: snapshot ?? (f.attr ? '' : sel?.snapshot || '') });
+        const flag = await api('/api/flags', { kind: f.kind, note: f.note, anchor: { doc, element }, also, context, snapshot: snapshot || '' });
         finish(flag);
         flagSig = '';
         await pollFlags();
@@ -846,7 +809,6 @@ function anchorObjectId(d, e) {
   }
   if (d.ek === 'mf') {
     if (e.id && d.objects?.has(e.id)) return e.id;
-    if (e.handle && d.handles?.map) for (const [id, h] of d.handles.map) if (h.handle === e.handle) return id;
     return null;
   }
   if (d.ek === 'pg') {
@@ -958,7 +920,7 @@ function renderFlags(focusId) {
         ${f.thread.map((m) => `<div class="msg ${m.by}"><b>${m.by === 'agent' ? 'Agent' : 'You'}</b> <span class="muted">${ago(m.at)}</span><div>${esc(m.text)}</div></div>`).join('')}
         ${f.resolution?.summary ? `<div class="msg agent fix"><b>The fix</b> <span class="muted">${ago(f.resolution.at)}</span><div>${esc(f.resolution.summary)}</div></div>` : ''}
         ${f.commit ? `<div class="msg agent"><b>Commit</b> <code>${esc(f.commit.hash)}</code> ${esc(f.commit.subject)}</div>` : ''}
-        ${f.snapshot ? `<details><summary>MDL when flagged</summary><pre class="mdlsnip">${esc(f.snapshot)}</pre></details>` : ''}
+        ${f.snapshot ? `<details><summary>As it was when flagged</summary><pre class="mdlsnip">${esc(f.snapshot)}</pre></details>` : ''}
         <form class="reply"><textarea name="t" rows="2" placeholder="${f.status === 'needs-info' ? 'Answer the agent’s question…' : 'Add a note…'}"></textarea><button>${f.status === 'needs-info' ? 'Answer' : 'Add'}</button></form>
         ${f.reviewed ? `<div class="muted">You approved this ${ago(f.reviewed)}.</div>` : ''}
         ${toReview(f) ? `<div class="verdict"><span>${f.commit || wantsPending(f) ? 'Check the change, then:' : 'Done, with no commit naming it. Then:'}</span><button data-a="cmp" class="primary">Review the change</button><button data-a="good" class="ok">✓ Looks good</button><button data-a="nq">Not quite…</button></div>` : ''}
@@ -1013,7 +975,7 @@ async function gotoFlag(f) {
   if (!e) return;
   for (let i = 0; i < 50 && (!d.finalDoc || (d.ek === 'mf' && !d.handles)); i++) await new Promise((r) => setTimeout(r, 100));
   const id = anchorObjectId(d, e);
-  if (!id) return alert('The flagged element is not on the diagram any more: it may have been renamed or removed. The flag’s MDL snapshot shows what it was.');
+  if (!id) return alert('The flagged element is not on the diagram any more: it may have been renamed or removed. The flag’s snapshot shows what it was.');
   select(d, id);
   d.canvas?.querySelector(`[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'center', inline: 'center' });
 }
@@ -1023,7 +985,7 @@ async function gotoFlag(f) {
 // What changed since a flag was made. Before = the document at the parent of the commit that
 // resolved the flag, or, with no such commit yet, at the last commit before the flag was made.
 // After = the model now. Diagrams are drawn side by side with added, removed and changed
-// objects marked; the MDL tab diffs the element's MDL when flagged against its MDL now.
+// objects marked; the Text tab diffs the element as it was when flagged against how it is now.
 
 function lineDiff(a, b) {
   const A = String(a || '').replace(/\s+$/, '').split('\n'), B = String(b || '').replace(/\s+$/, '').split('\n');
@@ -1066,22 +1028,9 @@ function flagNode(f) {
   return findNode(a.doc.type, a.doc.qn);
 }
 
-// the anchored element's MDL as the model has it now
+// the anchored element's text as the model has it now, made the way its snapshot was
 async function currentMdl(f) {
-  const a = f.anchor, e = a.element;
-  const describe = async (kind, qn, handles = false) => (await api(`/api/describe?kind=${kind}&qn=${encodeURIComponent(qn)}${handles ? '&handles=1' : ''}`)).text;
-  if (!e) return DM_TYPES.has(a.doc.type) && a.doc.type === 'domainmodel' ? '' : describe(a.doc.type, a.doc.qn);
-  if (e.kind === 'entity' || e.kind === 'attribute') return describe('entity', `${a.doc.module}.${e.entity || e.name}`);
-  if (e.kind === 'association') return describe('association', `${a.doc.module}.${e.name}`);
-  if (e.kind === 'activity') {
-    const rec = parseHandles(await describe(a.doc.type, a.doc.qn, true)).find((r) => r.handle === e.handle);
-    return rec ? (rec.kind === 'activity' || rec.kind === 'return' ? rec.stmt : rec.block) : '-- not found: the activity was removed, or its handle changed (see the diagram)';
-  }
-  if (e.kind === 'widget') {
-    const w = e.name && parsePageMdl(await describe(a.doc.type, a.doc.qn)).widgets.get(e.name);
-    return w ? w.text : '-- not found: the widget was removed or renamed (see the diagram)';
-  }
-  return '';
+  return (await api('/api/snapshot', { anchor: f.anchor })).text || '-- not found: it was removed or renamed (see the diagram)';
 }
 
 function drawReadOnly(kind, doc) {
@@ -1256,7 +1205,7 @@ async function compareFlag(f) {
   dlg.className = 'cmpdlg';
   const what = f.commit ? `the commit before ${f.commit.hash} (${esc(f.commit.subject)})` : `the last commit before the flag (${esc(before || '?')})`;
   dlg.innerHTML = `<div class="cmp-head"><h3>Before / after · ${esc(anchorLabel(f.anchor))}</h3>
-      <span class="seg">${PV_KINDS.has(kind) ? '<button data-v="preview">Preview</button>' : ''}<button data-v="diagram">Diagram</button><button data-v="mdl">MDL</button></span><button data-a="follow" title="Not right yet? Raise a new flag on the same element, linked to this one">⚑ Follow-up</button><button data-a="close">Close</button></div>
+      <span class="seg">${PV_KINDS.has(kind) ? '<button data-v="preview">Preview</button>' : ''}<button data-v="diagram">Diagram</button><button data-v="mdl">Text</button></span><button data-a="follow" title="Not right yet? Raise a new flag on the same element, linked to this one">⚑ Follow-up</button><button data-a="close">Close</button></div>
     <p class="muted cmp-sub">Before: ${what}. After: the model now. <span class="key"><i class="k-new"></i>added <i class="k-chg"></i>changed <i class="k-del"></i>removed <i class="k-anc"></i>flagged</span></p>
     <div class="cmp-body" data-v="diagram"><div class="empty spin">Loading</div></div><div class="cmp-body" data-v="mdl"><div class="empty spin">Loading</div></div><div class="cmp-body cmp-pv" data-v="preview"></div>`;
   document.body.appendChild(dlg);
@@ -1298,7 +1247,7 @@ async function compareFlag(f) {
 //
 // Go to definition: any qualified name inside the selected object that names a document (a
 // called microflow, a shown page, a snippet, a generalization) is a link; Cmd/Ctrl+click on the
-// diagram follows the first one. Find usages runs `mxcli refs`; search runs `mxcli search`.
+// diagram follows the first one. Usages and search are answered by the server from the model files.
 // Opening a result marks the objects in it that mention what was looked for.
 
 const QN_RE = /^[A-Za-z_]\w*\.[A-Za-z_]\w*(\.[A-Za-z_]\w*)?$/;
@@ -1433,7 +1382,7 @@ async function infoInProps(d) {
     }
   } catch { /* leave it out */ }
   if (stale()) return;
-  const note = t === 'nanoflow' ? '<div class="muted nanote">On a nanoflow the diagram can move activities but not add or change them: those edits go through the activity handles mxcli prints, which it does not give for nanoflows yet. Edit the MDL view, or flag the change for the agent.</div>' : '';
+  const note = '';
   box.innerHTML = `${html}${note}<div class="askrow"><button data-a="ask" title="Ask Claude about ${o ? 'the selected element' : 'this document'}; it can read the project but not change it">? Ask about this</button></div>`;
   box.querySelector('[data-a=ask]').addEventListener('click', () => askAbout(d));
 }
@@ -1445,7 +1394,7 @@ async function askAbout(d) {
   dlg.className = 'askdlg';
   dlg.innerHTML = `<form method="dialog"><h3>Ask about ${esc(sel?.element?.label || sel?.element?.name || qn)}</h3>
     <textarea name="q" placeholder="Why does this… / What happens when… / Where is this used for…"></textarea>
-    <div class="muted">Claude answers from the element's MDL and the project's files (the brain, the briefs, the scripts). It can read but not run or change anything.</div>
+    <div class="muted">Claude answers from the element as it is now and the project's files. It can read but not run or change anything.</div>
     <div class="ans"></div>
     <p class="r"><button type="button" data-a="go" class="primary">Ask</button> <button value="x">Close</button></p></form>`;
   document.body.appendChild(dlg);
@@ -1458,9 +1407,9 @@ async function askAbout(d) {
     if (!question) return ta.focus();
     go.disabled = true;
     ans.innerHTML = '<span class="spin">Thinking</span>';
-    let mdl = sel?.snapshot || '';
-    if (!mdl) try { mdl = (await api(`/api/describe?kind=${encodeURIComponent(d.node.type)}&qn=${encodeURIComponent(qn)}`)).text; } catch { /* the agent can still read */ }
-    let r = await api('/api/ask', { question, qn, kind: d.node.type, element: sel ? `${sel.element.kind} ${sel.element.name || sel.element.label || ''}` : '', mdl });
+    let text = '';
+    try { text = (await api('/api/snapshot', { anchor: { doc: docAnchor(d), element: sel?.element || null } })).text; } catch { /* the agent can still read */ }
+    let r = await api('/api/ask', { question, qn, kind: d.node.type, element: sel ? `${sel.element.kind} ${sel.element.name || sel.element.label || ''}` : '', text });
     while (r.running && dlg.open) {
       ans.innerHTML = `<div class="muted">${(r.log || []).filter((l) => l.kind === 'tool').slice(-3).map((l) => '› ' + esc(l.text)).join('<br>')}</div><span class="spin">Thinking</span>`;
       await new Promise((ok) => setTimeout(ok, 1500));
@@ -1537,7 +1486,7 @@ async function runSearch(text) {
   const t = String(text).trim();
   if (!t) return;
   const seq = ++findSeq;
-  findPanel(`Search <b>${esc(t)}</b>`, '<div class="ok muted spin">Searching (the first search builds an index, about 5 s)…</div>');
+  findPanel(`Search <b>${esc(t)}</b>`, '<div class="ok muted spin">Searching…</div>');
   try {
     const list = await api(`/api/search?q=${encodeURIComponent(t)}`);
     if (seq !== findSeq) return;
@@ -1593,16 +1542,16 @@ document.addEventListener('keydown', (e) => {
   if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'f') { e.preventDefault(); $('#search').focus(); $('#search').select(); }
 });
 
-// ------------------------------------------------------------ problems (lint)
+// ------------------------------------------------------------ problems (the check)
 //
-// `mxcli lint` reports per document; the element is usually named in the message: a quoted
-// widget name, an 'Entity.Attribute', or a microflow position "(x, y)". Those become pins on
-// the diagram; the rest stay on the document. Each problem can be turned into a flag.
+// `mendix app check` (run by the server when the Mendix CLI is installed) names the document and
+// the element of each finding by id, so a finding becomes a pin on the diagram. Without the CLI
+// there is no check, and the tab says so. Each problem can be turned into a flag.
 
 let problems = [];
 let problemsBusy = false;
 
-let lintProblems = [];
+let lintProblems = [], checkNote = 'The check has not reported yet.';
 const otherProblems = { runtime: [], build: [], test: [] };
 const allProblems = () => [...otherProblems.build, ...otherProblems.test, ...otherProblems.runtime, ...lintProblems];
 
@@ -1617,7 +1566,11 @@ function setProblems() {
 async function loadProblems() {
   if (problemsBusy) return;
   problemsBusy = true;
-  try { lintProblems = ((await api('/api/lint')).violations || []).map((p) => ({ ...p, source: 'lint' })); } catch { /* lint unavailable */ } finally { problemsBusy = false; }
+  try {
+    const r = await api('/api/problems');
+    lintProblems = (r.violations || []).map((p) => ({ ...p, source: 'lint' }));
+    checkNote = r.unavailable ? `No consistency check: ${r.unavailable}` : '';
+  } catch { /* the check is unavailable */ } finally { problemsBusy = false; }
   await loadRuntimeErrors(true);
   setProblems();
 }
@@ -1700,6 +1653,12 @@ function problemsFor(d) {
 // the diagram object a problem is about, or null for the document as a whole
 function problemObjectId(d, p) {
   if (!d.finalDoc || !d.objects) return null;
+  // the check names the element by id; a finding inside an object lands on the object that holds it
+  if (p.elementId) {
+    if (d.objects.has(p.elementId)) return p.elementId;
+    for (const [id, o] of d.objects) if (JSON.stringify(o).includes(`"${p.elementId}"`)) return id;
+    if (p.source === 'lint') return null;
+  }
   if (d.ek === 'dm') {
     const name = p.qn.split('.').pop();
     return (d.finalDoc.Entities || []).find((e) => e.Name === name)?.$ID ?? null;
@@ -1753,13 +1712,13 @@ function drawProblemPins(d) {
   const n = problemsFor(d).length;
   const fc = d.el.querySelector('.flagbtn');
   let badge = d.el.querySelector('.probbadge');
-  if (!badge) { badge = document.createElement('button'); badge.className = 'probbadge'; badge.title = 'Problems in this document: lint, app log, mxbuild and tests'; badge.addEventListener('click', () => { showPanel('problems'); renderProblems(); }); fc.before(badge); }
+  if (!badge) { badge = document.createElement('button'); badge.className = 'probbadge'; badge.title = 'Problems in this document: the consistency check and the app log'; badge.addEventListener('click', () => { showPanel('problems'); renderProblems(); }); fc.before(badge); }
   badge.textContent = `⚠ ${n}`;
   badge.hidden = !n;
 }
 
-const problemNote = (p) => (p.source || 'lint') === 'lint' ? `Lint ${p.rule} (${p.severity}): ${p.message}${p.suggestion ? `\nSuggestion: ${p.suggestion}` : ''}\n\n`
-  : `${p.rule} (${p.source === 'runtime' ? "from the running app's log" : p.source === 'build' ? 'from mxbuild' : 'from mxcli test'}): ${p.message}${p.suggestion ? `\n${p.suggestion}` : ''}\n\n`;
+const problemNote = (p) => (p.source || 'lint') === 'lint' ? `${p.rule} (${p.severity}, from mendix app check): ${p.message}${p.element ? `\nOn: ${p.element}` : ''}${p.suggestion ? `\nAdvice: ${p.suggestion}` : ''}\n\n`
+  : `${p.rule} (${p.source === 'runtime' ? "from the running app's log" : p.source === 'build' ? 'from the build' : 'from a test'}): ${p.message}${p.suggestion ? `\n${p.suggestion}` : ''}\n\n`;
 
 function problemsInProps(d) {
   if (!d || d.key !== active) return;
@@ -1785,11 +1744,11 @@ function renderProblems() {
   $('#probCount').textContent = list.length;
   $('#probCount').classList.toggle('pending', warn > 0);
   const p = $('#panel-problems');
-  const SRC = { lint: 'lint', runtime: 'app log', build: 'mxbuild', test: 'test' };
+  const SRC = { lint: 'check', runtime: 'app log', build: 'build', test: 'test' };
   const tools = `<div class="probtools">${hiddenRt.n ? `<button data-a="unhide" title="Hidden app-log errors come back when they happen again">Show ${hiddenRt.n} hidden error${hiddenRt.n > 1 ? 's' : ''}</button>` : ''}</div>`;
   if (!d) {
-    const others = problems.filter((x) => x.source && x.source !== 'lint' && x.severity !== 'info');
-    p.innerHTML = tools + `<div class="ok muted">${problems.length ? `${lintProblems.length} lint problems${others.length ? `; ${others.length} from the app log, below` : ''}. Open a document to see its own.` : 'Lint has not reported yet.'}</div>${others.length ? `<ul class="probs">${others.slice(0, 80).map((x, i) => `<li class="${x.severity}" data-o="${i}"><span class="sev">${x.severity === 'error' ? '✖' : '⚠'}</span><span class="src">${SRC[x.source]}</span><b>${esc(x.rule)}</b> <code>${esc(x.qn || x.docName || '')}</code> <span>${esc(x.message)}</span>${x.source === 'runtime' ? '<button data-h title="Hide it until it happens again">Hide</button><button data-f title="Flag it for the agent">⚑</button>' : ''}</li>`).join('')}</ul>` : ''}`;
+    const others = problems.filter((x) => x.source && (x.source !== 'lint' || x.severity === 'error') && x.severity !== 'info');
+    p.innerHTML = tools + `<div class="ok muted">${checkNote ? esc(checkNote) + ' ' : ''}${lintProblems.length ? `${lintProblems.length} findings from the check${others.length ? `; the errors, and those from the app log, are below` : ''}. Open a document to see its own.` : checkNote ? '' : 'The check found nothing.'}</div>${others.length ? `<ul class="probs">${others.slice(0, 80).map((x, i) => `<li class="${x.severity}" data-o="${i}"><span class="sev">${x.severity === 'error' ? '✖' : '⚠'}</span><span class="src">${SRC[x.source]}</span><b>${esc(x.rule)}</b> <code>${esc(x.qn || x.docName || '')}</code> <span>${esc(x.message)}</span>${x.source === 'runtime' ? '<button data-h title="Hide it until it happens again">Hide</button><button data-f title="Flag it for the agent">⚑</button>' : ''}</li>`).join('')}</ul>` : ''}`;
     wireProbTools(p);
     p.querySelectorAll('li[data-o]').forEach((li) => li.addEventListener('click', (e) => {
       const x = others[+li.dataset.o];
@@ -1800,7 +1759,7 @@ function renderProblems() {
     return;
   }
   p.innerHTML = tools + (list.length ? `<div class="find-h">${esc(d.node.qualifiedName || d.node.label)}: ${list.length} problem${list.length > 1 ? 's' : ''}. Click one to select its element; ⚑ turns it into a flag.</div>
-    <ul class="probs">${list.map((x, i) => `<li class="${x.severity}" data-i="${i}"><span class="sev">${x.severity === 'info' ? 'ℹ' : x.severity === 'error' ? '✖' : '⚠'}</span><span class="src">${SRC[x.source || 'lint']}</span><b>${esc(x.rule)}</b> <span>${esc(x.message)}</span>${x.suggestion && x.source !== 'lint' ? `<div class="muted pre">${esc(x.suggestion)}</div>` : ''}${x.source === 'runtime' ? '<button data-h title="Hide it until it happens again">Hide</button>' : ''}<button data-f="${i}" title="Flag it for the agent">⚑</button></li>`).join('')}</ul>`
+    <ul class="probs">${list.map((x, i) => `<li class="${x.severity}" data-i="${i}"><span class="sev">${x.severity === 'info' ? 'ℹ' : x.severity === 'error' ? '✖' : '⚠'}</span><span class="src">${SRC[x.source || 'lint']}</span><b>${esc(x.rule)}</b> <span>${esc(x.message)}</span>${x.element ? ` <span class="muted">${esc(x.element)}</span>` : ''}${x.suggestion && x.source !== 'lint' ? `<div class="muted pre">${esc(x.suggestion)}</div>` : ''}${x.source === 'runtime' ? '<button data-h title="Hide it until it happens again">Hide</button>' : ''}<button data-f="${i}" title="Flag it for the agent">⚑</button></li>`).join('')}</ul>`
     : '<div class="ok muted">No problems in this document.</div>');
   wireProbTools(p);
   p.querySelectorAll('li[data-i]').forEach((li) => li.addEventListener('click', (e) => {
@@ -2054,16 +2013,16 @@ async function openDayDiff(opts = {}) {
     const [b, a] = await Promise.all([d.status === 'A' ? null : get(data.before), d.status === 'D' ? null : get(data.after)]);
     const node = nodeByQn.get(d.qn) || (d.kind === 'domainmodel' ? findNode('domainmodel', d.module) : null);
     const diagram = DIFF_KINDS.has(d.kind) && (a || b);
-    const describable = d.kind !== 'domainmodel' && /^\w+\.\w+$/.test(d.qn) && ['microflow', 'nanoflow', 'page', 'snippet', 'layout', 'enumeration', 'constant', 'javaaction', 'javascriptaction'].includes(d.kind);
+    const describable = true;
     view.innerHTML = `<div class="dv-head"><b>${esc(d.qn)}</b> <span class="muted">${esc(d.kind)} · ${STATUS[d.status] || d.status}${d.commits.length ? ` · commits ${d.commits.map(esc).join(', ')}` : ''}</span>
-        <span class="seg">${diagram && PV_KINDS.has(d.kind) ? '<button data-v="preview">Preview</button>' : ''}${diagram ? '<button data-v="diagram">Diagram</button>' : ''}${FLOWS.has(d.kind) ? '<button data-v="steps" title="The flow as a list, with the steps added, removed or changed marked">Steps</button>' : ''}<button data-v="props">Properties</button>${describable ? '<button data-v="mdl">MDL</button>' : ''}</span>${node && d.status !== 'D' ? '<button data-a="open">Open</button>' : ''}</div>
+        <span class="seg">${diagram && PV_KINDS.has(d.kind) ? '<button data-v="preview">Preview</button>' : ''}${diagram ? '<button data-v="diagram">Diagram</button>' : ''}${FLOWS.has(d.kind) ? '<button data-v="steps" title="The flow as a list, with the steps added, removed or changed marked">Steps</button>' : ''}<button data-v="props">Properties</button>${describable ? '<button data-v="mdl">Text</button>' : ''}</span>${node && d.status !== 'D' ? '<button data-a="open">Open</button>' : ''}</div>
       <div class="dv-acts"><button data-a="rv">${isReviewed(d) ? '✓ Seen' : 'Mark seen'}</button><button data-a="flag">⚑ Flag</button></div>
       <div class="cmp-body" data-v="diagram"></div><div class="cmp-body cmp-pv" data-v="preview"></div><div class="cmp-body" data-v="steps"></div><div class="cmp-body" data-v="props"></div><div class="cmp-body" data-v="mdl"><div class="empty">Loading</div></div>`;
     view.querySelector('[data-a=rv]').addEventListener('click', () => toggleReviewed(d));
     view.querySelector('[data-a=flag]').addEventListener('click', () => flagFromDiff(d, null));
     if (describable) {
       const mdlHost = view.querySelector('.cmp-body[data-v=mdl]');
-      const side = (s2) => (s2 ? api(`/api/describeat?side=${s2}&kind=${d.kind}&qn=${encodeURIComponent(d.qn)}`).then((r) => (r.ok ? r.text : '')).catch(() => '') : Promise.resolve(''));
+      const side = (s2) => (s2 ? api(`/api/describeat?side=${s2}&kind=${encodeURIComponent(d.kind)}&qn=${encodeURIComponent(d.qn)}&path=${encodeURIComponent(d.path)}`).then((r) => (r.ok ? r.text : '')).catch(() => '') : Promise.resolve(''));
       Promise.all([d.status === 'A' ? '' : side(data.before), d.status === 'D' ? '' : side(data.after)])
         .then(([x, y]) => { mdlHost.innerHTML = diffTable(x, y).replace('When flagged', 'Before').replace('<th>Now</th>', '<th>After</th>'); });
     }
@@ -2206,7 +2165,7 @@ async function openPhoneDialog() {
     })()}
     <p>Then type this pairing code:</p>
     <p style="font:600 34px/1.2 ui-monospace,Menlo,monospace;letter-spacing:.25em">${esc(r.code)}</p>
-    <div class="muted">It works once, until ${esc(new Date(r.expiresAt).toLocaleTimeString())}. A paired phone can read the model, raise and answer flags, review changes and send flags to the agent; it cannot apply MDL, revert, run the gates or stop a run.</div>
+    <div class="muted">It works once, until ${esc(new Date(r.expiresAt).toLocaleTimeString())}. A paired phone can read the model, raise and answer flags, review changes and send flags to the agent; it cannot hand out pairing codes, sign phones out or delete a flag.</div>
     <h4>Paired phones</h4><ul>${phones}</ul>
     <p class="r">${r.phones.length ? '<button type="button" data-a="out">Sign all phones out</button> ' : ''}<button value="ok" class="primary">Done</button></p></form>`;
   document.body.appendChild(dlg);

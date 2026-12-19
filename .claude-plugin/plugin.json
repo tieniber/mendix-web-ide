@@ -4,5 +4,5 @@
   "description": "A read-only web IDE for the Mendix project you are working on, opened in Claude Code's side panel. /web-ide opens it; /work-flags works the notes you pin on the model.",
   "author": { "name": "tieniber" },
   "repository": "https://github.com/tieniber/mendix-web-ide",
-  "keywords": ["mendix", "mxcli", "ide", "model viewer"]
+  "keywords": ["mendix", "mendix cli", "ide", "model viewer"]
 }

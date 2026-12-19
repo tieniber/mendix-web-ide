@@ -327,7 +327,7 @@ export function mountPreview(host, { getDoc, kind, api, onSelect, device = local
   host.innerHTML = `<div class="pv-pane">
     <div class="pv-bar"><span class="seg">${Object.keys(DEVICES).map((k) => `<button data-dev="${k}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</span>
       <span class="hint">Design view: the app's theme, placeholder data, every widget shown. Click a widget to select it; Cmd/Ctrl+click follows its link.</span></div>
-    <div class="pv-stage"><div class="pv-frame"><iframe title="Page preview"></iframe></div></div></div>`;
+    <div class="pv-stage"><div class="pv-frame"><iframe title="Page preview" sandbox="allow-same-origin"></iframe></div></div></div>`;
   const stage = host.querySelector('.pv-stage'), frameBox = host.querySelector('.pv-frame'), iframe = host.querySelector('iframe');
   let sel = null, cur = device;
   const fit = () => {
@@ -400,7 +400,7 @@ export function widgetChanges(B, A) {
 }
 
 function frameIn(box, device, onPick = null) {
-  box.innerHTML = '<div class="pv-frame"><iframe title="Page preview"></iframe></div>';
+  box.innerHTML = '<div class="pv-frame"><iframe title="Page preview" sandbox="allow-same-origin"></iframe></div>';
   const frameBox = box.firstElementChild, iframe = box.querySelector('iframe');
   const fit = () => {
     const [w, h] = DEVICES[device()];

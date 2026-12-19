@@ -219,7 +219,7 @@ export function buildSteps(doc) {
 }
 
 // Two versions of a flow, step by step: each step is same, added (+), removed (-) or changed (~).
-// Steps are aligned by what they do (longest common subsequence of kind + title), because mxcli
+// Steps are aligned by what they do (longest common subsequence of kind + title), because a tool
 // may hand an object's id to a different step when it rewrites a flow; a step left over on both
 // sides with the same id is then a change to that step. The result follows the new order, with
 // removed steps placed after the step that preceded them before.
@@ -265,7 +265,7 @@ export function diffSteps(before, after) {
   return out;
 }
 
-// Line diff (longest common subsequence) for MDL and other text, with unchanged runs folded
+// Line diff (longest common subsequence) for a document's text, with unchanged runs folded
 export function diffLines(a, b) {
   const A0 = String(a || '').split('\n'), B0 = String(b || '').split('\n');
   let head = 0; while (head < A0.length && head < B0.length && A0[head] === B0[head]) head++;
@@ -320,8 +320,9 @@ export function domainText(dm) {
   };
   const out = [];
   for (const e of [...(dm.Entities || [])].sort((a, b) => a.Name.localeCompare(b.Name))) {
-    const gen = e.Generalization?.Generalization ? ` extends ${e.Generalization.Generalization}` : '';
-    const persist = e.Generalization?.Persistable === false || e.MaybeGeneralization?.Persistable === false ? ' (non-persistent)' : '';
+    const g = e.MaybeGeneralization || e.Generalization || {};
+    const gen = g.Generalization ? ` extends ${g.Generalization}` : '';
+    const persist = g.Persistable === false ? ' (non-persistent)' : '';
     out.push(`entity ${e.Name}${gen}${persist}`);
     for (const a of e.Attributes || []) {
       const dv = a.Value?.DefaultValue ? ` = ${a.Value.DefaultValue}` : a.Value?.Microflow ? ` calculated by ${short(a.Value.Microflow)}` : '';

@@ -13,6 +13,8 @@
   "files": [
     "bin/",
     "public/",
+    "model.mjs",
+    "mendix.mjs",
     "server.mjs",
     "project.mjs",
     "flags.mjs",
@@ -25,5 +27,9 @@
   "repository": {
     "type": "git",
     "url": "https://github.com/tieniber/mendix-web-ide.git"
+  },
+  "scripts": {
+    "start": "node bin/mendix-web-ide.mjs",
+    "test": "node --test test/"
   }
 }

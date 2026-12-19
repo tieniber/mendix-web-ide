@@ -6,7 +6,7 @@ description: Add the in-app ⚑ Feedback button to a Mendix web app, so testers 
 # Add the in-app ⚑ Feedback button
 
 This skill says **what to build and where it goes**, not how to type it: build it with whatever
-the project already uses to change its model (the Mendix CLI, Studio Pro, mxcli…). Everything
+the project already uses to change its model (the Mendix CLI, Studio Pro…). Everything
 below is a specification; the only files to copy verbatim are the three in `feedback/`.
 
 The files live in this plugin's root, two folders above this skill's base directory:
