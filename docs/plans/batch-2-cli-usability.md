@@ -1,4 +1,4 @@
-# Batch 2: usability beside the Mendix CLI
+# Batch 2: usability beside the Mendix CLI (done)
 
 What a developer working through the Mendix CLI runs into. Two PRs: the server side (1, 2, 4), then
 the pages (3, 5).
@@ -45,3 +45,18 @@ then the project root, and nothing else. When none has it, the note on the flag 
 - `--help` lists `MXIDE_MENDIX` and `MXIDE_RUNTIME_LOG`, and says an unknown option is an error.
 - README: a quick start of about fifteen lines on top (install, open, flag, work flags), the
   rest below it as reference. No content is removed.
+
+## As done
+
+1. **It cannot.** The CLI leaves no session or lock file in the project (`.mendix-cache/cli/` holds
+   only a read cache) and has no command that reports a session. So the Text view's source line
+   says "The model as last saved, <time>", and the README's quick start says the same.
+2. As planned; "Check again" shows in the Problems tab when there is no check.
+3. At 500 px nothing fitted: the three columns need 580 px before the document gets any. Below
+   820 px the document now has the whole width, the App Explorer and Properties slide over it
+   from buttons in the top bar, and the top bar wraps. The tab strip keeps the active tab in view.
+   The Text view already scrolled sideways once it had room. The alert in the phone preview was a
+   Label widget drawn as an inline `span`: with an alert's padding it lay over the next field. It
+   is an inline block now. Not confirmed against the running app's own markup.
+4. As planned, plus the IDE's own folder as the last place looked.
+5. As planned.

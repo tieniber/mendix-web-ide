@@ -1,5 +1,5 @@
 // The bottom panels (which one shows) and the project's types.
-import { api, ui, store } from './core.js';
+import { $, api, ui, store } from './core.js';
 import { docs, renderDiagram } from './documents.js';
 import { setHash } from './workspace.js';
 
@@ -83,5 +83,12 @@ async function loadTypes() {
 }
 
 // ------------------------------------------------------------ top bar: Check / Run
+
+// In a narrow window the App Explorer and Properties slide over the document (style.css).
+const drawer = (name, other) => () => { document.body.classList.remove(other); document.body.classList.toggle(name); };
+$('#btnExplorer').addEventListener('click', drawer('show-explorer', 'show-props'));
+$('#btnProps').addEventListener('click', drawer('show-props', 'show-explorer'));
+// a click on the document puts them away
+$('.editor-area').addEventListener('pointerdown', () => document.body.classList.remove('show-explorer', 'show-props'));
 
 export { showPanel, projectTypes, loadTypes };

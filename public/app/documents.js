@@ -174,7 +174,10 @@ async function showView(d, v) {
       const r = await api(`/api/describe?kind=${encodeURIComponent(n.type)}&qn=${encodeURIComponent(n.qualifiedName || n.label)}`);
       d.editor = createEditor(r.text, null, { readOnly: true });
       const src = Object.assign(document.createElement('div'), { className: 'textsrc muted' });
-      src.textContent = r.source === 'mendix' ? 'As the Mendix CLI shows it: the notation the agent reads and writes.' : r.ok ? 'Made by the IDE from the stored document.' : '';
+      // the IDE reads the model on disk: what an agent's session holds unsaved is not here
+      const saved = r.savedAt ? ` The model as last saved, ${new Date(r.savedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}.` : '';
+      src.textContent = (r.source === 'mendix' ? 'As the Mendix CLI shows it: the notation the agent reads and writes.' : r.ok ? 'Made by the IDE from the stored document.' : '') + (r.ok ? saved : '');
+      src.title = 'A change an agent has made but not saved yet does not show here until it saves.';
       const wrap = Object.assign(document.createElement('div'), { className: 'textview' });
       wrap.append(src, d.editor.el);
       host.replaceChildren(wrap);
@@ -198,6 +201,9 @@ function activate(key) {
   if (key && key !== active) recordNav(key);
   active = key;
   for (const [k, d] of docs) { d.tab.classList.toggle('active', k === key); d.el.classList.toggle('active', k === key); }
+  // the strip scrolls sideways when it is full: keep the tab in front in view
+  docs.get(key)?.tab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  document.body.classList.remove('show-explorer'); // narrow window: the explorer has done its job
   $('.empty', $('#docs')).style.display = docs.size ? 'none' : '';
   renderFlags();
   renderProblems();

@@ -8,6 +8,21 @@ dependencies: Node 22.5+ only, for `node:sqlite`.
 It is built to sit beside an agent: open it in Claude Code's side panel while Claude changes the
 model, and pin notes (**flags**) on any element for the agent to act on.
 
+## Quick start
+
+1. In Claude Code, in the project's folder: `/plugin marketplace add tieniber/mendix-web-ide`, then
+   `/plugin install mendix-web-ide@mendix-web-ide`.
+2. `/web-ide` opens the IDE in the side panel. Without Claude Code:
+   `npx github:tieniber/mendix-web-ide .` and open http://127.0.0.1:4317.
+3. Open a document from the App Explorer (☰ in a narrow window), or press ⌘G and type its name.
+4. Select an element and press **F** to pin a note on it for the agent: a flag.
+5. `/work-flags` has the agent work the flags. Its answers and changes show in the Flags tab.
+6. On a flag marked *To review*, **Review the change**, then **✓ Looks good** or **Not quite**.
+
+The IDE shows the model **as last saved**: a change the agent has made but not saved yet does
+not show until it saves. The Mendix CLI and Playwright are optional; what each adds is in the
+table under *What it expects in the project*. Everything below is reference.
+
 ## Run it
 
 In a Claude Code session, install the plugin once, then ask for it:

@@ -12,8 +12,19 @@ if (process.argv.includes('-h') || process.argv.includes('--help')) {
 Opens a read-only web IDE on the Mendix project in the given folder (default: the current one).
   --port      where it listens (default 4317); one server per project
   --app-url   the running app, for "open in app" and flag screenshots (default http://127.0.0.1:8080)
+  --project   the project, when not given first (a folder or an .mpr)
   --lan       also listen on the local network, so a paired phone can use /m/
-Environment: MXIDE_PROJECT, MXIDE_APP_URL, MXIDE_CAPTURE_USER, PW_DIR (a folder with node_modules/playwright).`);
+An option it does not know is an error, not ignored.
+
+Environment:
+  MXIDE_PROJECT       the project, when none is given
+  MXIDE_APP_URL       the running app, when --app-url is not given
+  MXIDE_MENDIX        the Mendix CLI to use (default: mendix on PATH); off leaves it out
+  MXIDE_RUNTIME_LOG   the running app's log, for its errors in the Problems tab
+  MXIDE_CAPTURE_USER  the demo user who is signed in for a flag's pictures
+  PW_DIR              a folder with node_modules/playwright, for those pictures
+
+Flags from a terminal: mendix-web-ide-flags (list, show, start, ask, reply, done, wontfix, archive).`);
   process.exit(0);
 }
 await (await import('../server.mjs')).main();
