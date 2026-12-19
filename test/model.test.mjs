@@ -62,6 +62,21 @@ test('passwords never leave the server: the project security unit is served with
   assert.equal(model.loadIndex().units.get(model.unitFor('projectsecurity', '').id).demo[0].p, 'demosecret');
 });
 
+test('passwords are not in the search index either', () => {
+  assert.deepEqual(model.searchModel('demosecret'), []);
+  assert.deepEqual(model.searchModel('adminsecret'), []);
+  assert.ok(model.searchModel('demo_clerk').some((h) => h.qn === 'ProjectSecurity'), 'the rest of project security is still found');
+});
+
+test('steps: a decision nothing leaves yet ends the flow instead of throwing', async () => {
+  const { buildSteps } = await import('../public/m/steps.js');
+  const flow = (from, to) => ({ $ID: `f-${from}-${to}`, $Type: 'Microflows$SequenceFlow', OriginPointer: from, DestinationPointer: to, IsErrorHandler: false });
+  const steps = buildSteps({ $Type: 'Microflows$Microflow', Name: 'Half',
+    ObjectCollection: { Objects: [{ $ID: 's', $Type: 'Microflows$StartEvent' }, { $ID: 'd', $Type: 'Microflows$ExclusiveSplit', Caption: 'Ready?' }] },
+    Flows: [flow('s', 'd')] });
+  assert.ok(steps.some((x) => x.id === 'd'), 'the decision is listed');
+});
+
 test('the index re-reads only what changed, and tries a half-written unit again', async () => {
   const bump = () => { const t = new Date(Date.now() + 5000 + Math.random() * 1e6); fs.utimesSync(fx.mpr, t, t); };
   const file = fx.files.SUB_Check;

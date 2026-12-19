@@ -1,0 +1,47 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { makeProject } from './fixture.mjs';
+
+const fx = makeProject();
+process.env.MXIDE_PROJECT = fx.mpr;
+const flags = await import('../flags.mjs');
+test.after(() => fx.cleanup());
+
+const bin = (name) => path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', name);
+
+test('flags: only a file with a flag\'s shape is a flag', () => {
+  const f = flags.createFlag({ kind: 'bug', note: 'It breaks', anchor: { doc: { type: 'page', qn: 'Shop.Order_Edit' } } });
+  const put = (name, o) => fs.writeFileSync(path.join(flags.FLAG_DIR, name), typeof o === 'string' ? o : JSON.stringify(o));
+  // markup where the pages expect a status, an id that is not the file's, something that is no flag at all
+  put('F-20260101-000000-aaa.json', { ...f, id: 'F-20260101-000000-aaa', status: 'x"><img src=x onerror=alert(1)>' });
+  put('F-20260101-000000-bbb.json', { ...f, id: '"><script>' });
+  put('package.json', { name: 'stray' });
+  put('F-20260101-000000-ccc.json', 'not json');
+  // a real flag whose thread someone edited by hand
+  put('F-20260101-000000-ddd.json', { ...f, id: 'F-20260101-000000-ddd', thread: [{ by: '"><b>', at: f.created, text: 'hi' }, null] });
+  const list = flags.listFlags();
+  assert.deepEqual(list.map((x) => x.id).sort(), [f.id, 'F-20260101-000000-ddd'].sort());
+  assert.deepEqual(list.find((x) => x.id.endsWith('ddd')).thread.map((m) => m.by), ['user']);
+  assert.throws(() => flags.readFlag('F-20260101-000000-aaa'), /not a readable flag/);
+});
+
+test('launcher: the project may come after the options, and a typo is an error', () => {
+  const run = (...args) => spawnSync(process.execPath, [bin('mendix-web-ide.mjs'), ...args], { encoding: 'utf8', cwd: fx.root, env: { ...process.env, MXIDE_PROJECT: '' }, timeout: 20000 });
+  const nope = path.join(fx.root, 'nope');
+  assert.match(run('--port', '4399', nope).stderr, /No \.mpr in .*nope/);
+  assert.match(run(fx.root, '--prot', '4399').stderr, /Unknown option --prot/);
+  assert.match(run(fx.root, '--port').stderr, /--port needs a value/);
+  assert.match(run(fx.root, '--port', 'abc').stderr, /--port must be a number/);
+  assert.match(run(fx.root, fx.root).stderr, /One project at a time/);
+});
+
+test('flags CLI: its free text is not read as options', () => {
+  const id = flags.listFlags()[0].id;
+  const out = execFileSync(process.execPath, [bin('mendix-web-ide-flags.mjs'), 'reply', id, 'use', '--port', 'instead'], { encoding: 'utf8', cwd: fx.root, env: { ...process.env, MXIDE_PROJECT: fx.mpr } });
+  assert.match(out, /noted/);
+  assert.equal(flags.readFlag(id).thread.at(-1).text, 'use --port instead');
+});

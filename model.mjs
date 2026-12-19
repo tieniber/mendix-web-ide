@@ -47,6 +47,7 @@ const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const QNAME = /^[A-Za-z_]\w*(\.[A-Za-z_]\w*){1,2}$/;
 const INLINE = /[A-Za-z_]\w*\.[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?/g;
 const LAYOUT_KEYS = new Set(['$ID', '$Type', 'RelativeMiddlePoint', 'Size', 'Location', 'StableId', 'OriginBezierVector', 'DestinationBezierVector']);
+const SECRET_KEYS = new Set(['Password', 'AdminPassword']);
 
 const textOf = (t) => (t && typeof t === 'object' ? t.Items?.find((i) => i.Text)?.Text ?? '' : typeof t === 'string' ? t : '');
 
@@ -63,10 +64,12 @@ function menuItems(items) {
 function summarize(doc) {
   const u = { type: doc.$Type, name: doc.Name ?? null, refs: new Map(), strings: [] };
   const ref = (qn, how) => { if (!u.refs.has(qn)) u.refs.set(qn, how); };
+  // project security holds the admin's and the demo users' passwords: never in the search index
+  const secret = doc.$Type === 'Security$ProjectSecurity';
   const walk = (o, key) => {
     if (o == null) return;
     if (Array.isArray(o)) { for (const x of o) walk(x, key); return; }
-    if (typeof o === 'object') { for (const [k, v] of Object.entries(o)) if (!LAYOUT_KEYS.has(k)) walk(v, k); return; }
+    if (typeof o === 'object') { for (const [k, v] of Object.entries(o)) if (!LAYOUT_KEYS.has(k) && !(secret && SECRET_KEYS.has(k))) walk(v, k); return; }
     if (typeof o !== 'string' || o.length < 2 || GUID.test(o)) return;
     u.strings.push([key, o]);
     if (QNAME.test(o)) ref(o, key);

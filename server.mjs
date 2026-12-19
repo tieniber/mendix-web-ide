@@ -18,7 +18,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { decodeUnit } from './bson.mjs';
 import { listFlags, readFlag, createFlag, updateFlag, deleteFlag, saveScreenshot, screenshotPath, saveAfterShot, saveBeforeShot, FLAG_DIR } from './flags.mjs';
-import { MPR, ROOT, PROJECT_NAME, APP_URL, STATE_DIR, RUNTIME_LOGS } from './project.mjs';
+import { MPR, ROOT, PROJECT_NAME, APP_URL, STATE_DIR, RUNTIME_LOGS, PORT, LAN } from './project.mjs';
 import { stamp, unitFile, unitHash, loadIndex, readUnit, unitFor, redact, kindOfType, isContainer, isHidden, qnOf, projectTree, refsTo, searchModel } from './model.mjs';
 import * as mendix from './mendix.mjs';
 import { changedNames } from './public/m/pagetree.js';
@@ -26,9 +26,6 @@ import { unitText, outline, widgetOutline } from './public/text.js';
 import { buildSteps } from './public/m/steps.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const args = process.argv.slice(2);
-const opt = (name, dflt) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : dflt; };
-const PORT = Number(opt('--port', 4317));
 const PUBLIC = path.join(here, 'public');
 
 // a request the caller got wrong (400), or one for something that is not there (404)
@@ -528,7 +525,7 @@ function inappCors(req, res) {
 // ---------- ask about this ----------
 //
 // "Ask about this" runs a read-only Claude (the `claude` command, if this machine has it): only the
-// Read, Grep and Glob tools, no MCP servers, no saved session. The element's text is in the prompt;
+// Read, Grep and Glob tools, confined to the project folder (--restricted), no MCP servers, no saved session. The element's text is in the prompt;
 // the project's files can be read for the why. It cannot run commands or change anything.
 
 const asks = new Map();
@@ -546,7 +543,7 @@ ${String(text || mdl || '(not available)').slice(0, 30000)}
 \`\`\`
 
 Question: ${q}`;
-  const argv = ['-p', prompt, '--output-format', 'stream-json', '--verbose', '--tools', 'Read,Grep,Glob', '--strict-mcp-config', '--no-session-persistence'];
+  const argv = ['-p', prompt, '--output-format', 'stream-json', '--verbose', '--restricted', '--tools', 'Read,Grep,Glob', '--strict-mcp-config', '--no-session-persistence'];
   const child = spawn('claude', argv, { cwd: ROOT, env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
   const r = { id, running: true, question: q, qn, startedAt: new Date().toISOString(), log: [], result: null, cost: null, exit: null, child };
   asks.set(id, r);
@@ -820,7 +817,6 @@ function previewAssets() {
 // five minutes, five wrong guesses lock pairing for ten). A session lasts 90 days. Handing out codes,
 // signing phones out and deleting a flag stay on this machine whatever the cookie says.
 
-const LAN = args.includes('--lan');
 const SESSIONS_FILE = path.join(STATE_DIR, 'phone-sessions.json');
 const sha = (t) => crypto.createHash('sha256').update(t).digest('hex');
 const loadSessions = () => { try { return JSON.parse(fs.readFileSync(SESSIONS_FILE, 'utf8')); } catch { return {}; } };
@@ -1107,6 +1103,12 @@ const server = http.createServer(async (req, res) => {
 });
 
 loadIndex();
+server.on('error', (e) => {
+  if (e.code === 'EADDRINUSE') console.error(`web-ide: port ${PORT} is already in use, probably by another project's IDE. Give this one its own: --port ${PORT + 1}`);
+  else if (e.code === 'EACCES') console.error(`web-ide: not allowed to listen on port ${PORT}. Pick one above 1024 with --port.`);
+  else console.error(`web-ide: ${e.message}`);
+  process.exit(2);
+});
 server.listen(PORT, LAN ? '0.0.0.0' : '127.0.0.1', () => {
   console.log(`Mendix web IDE: http://127.0.0.1:${PORT}  (${MPR})`);
   if (LAN) console.log(`Phone: ${lanUrls().join('  ')}  (pair with the code from the Phone button)`);
