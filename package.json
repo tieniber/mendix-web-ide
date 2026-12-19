@@ -13,6 +13,7 @@
   "files": [
     "bin/",
     "public/",
+    "shared/",
     "model.mjs",
     "mendix.mjs",
     "server.mjs",

@@ -4,13 +4,13 @@ import path from 'node:path';
 import { decodeUnit } from '../bson.mjs';
 import { stamp, loadIndex, unitFor, redact, qnOf } from '../model.mjs';
 import * as mendix from '../mendix.mjs';
-import { unitText, outline, widgetOutline } from '../public/text.js';
-import { buildSteps } from '../public/m/steps.js';
+import { unitText, outline, widgetOutline } from '../shared/text.js';
+import { buildSteps } from '../shared/steps.js';
 import { readAt } from './git.mjs';
 
 // ---------- a document as text ----------
 //
-// Two sources. The IDE's own text (public/text.js) is made from the stored unit, so it is always
+// Two sources. The IDE's own text (shared/text.js) is made from the stored unit, so it is always
 // there and exists for any revision. When the Mendix CLI is installed, the live model's Text view
 // shows the CLI's view instead: the notation the agent reads and writes, with its step numbers.
 

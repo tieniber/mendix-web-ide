@@ -9,7 +9,7 @@
 // widget's own rendering (a few common ones are drawn in their usual shape, the rest as a labelled
 // box with their content slots inside).
 
-import { canon } from './m/canon.js';
+import { canon } from '../shared/canon.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const DEVICES = { phone: [390, 844], tablet: [768, 1024], desktop: [1280, 800] };
@@ -375,7 +375,7 @@ export function mountPreview(host, { getDoc, kind, api, onSelect, device = local
 // ---------------------------------------------------------------- before / after
 
 // Which widgets a change added, changed or removed, matched by $ID and compared by content (field
-// order, nested $IDs and child widgets left out: see m/canon.js).
+// order, nested $IDs and child widgets left out: see shared/canon.js).
 export function widgetChanges(B, A) {
   const widgets = (d) => {
     const m = new Map();

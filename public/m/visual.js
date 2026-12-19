@@ -6,9 +6,9 @@
 //   After    the new version, with what is new or changed marked.
 // Tapping a marked element calls onTap({ title, kind, op, rows:[[label, before, after]…], note }).
 import { renderMicroflow, renderDomainModel, attrType, textOf } from '../diagrams.js';
-import { buildSteps, diffSteps, oneLine } from './steps.js';
-import { canon } from './canon.js';
-import { pageTree, mergeTree, propChanges } from './pagetree.js';
+import { buildSteps, diffSteps, oneLine } from '../../shared/steps.js';
+import { canon } from '../../shared/canon.js';
+import { pageTree, mergeTree, propChanges } from '../../shared/pagetree.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const clone = (x) => (x == null ? x : JSON.parse(JSON.stringify(x)));

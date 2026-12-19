@@ -1,13 +1,13 @@
 // A document as plain text, made from the stored unit alone: the Text view, a flag's snapshot, and
 // both sides of a before/after text diff. It needs no tool and no open project, so it works for any
-// revision git can show. Shared by the browser and the server (as m/pagetree.js is).
+// revision git can show. Shared by the browser and the server (as pagetree.js is).
 //
 // Flows read as their steps, a domain model as entities and associations, a page as its widget
 // outline; everything else is an outline of what the unit stores. Ids, positions and empty values
 // are left out, so two versions differ only where something a person would see differs.
 
-import { buildSteps, domainText } from './m/steps.js';
-import { childWidgets, widgetKind, widgetText, dataTypeName } from './diagrams.js';
+import { buildSteps, domainText } from './steps.js';
+import { childWidgets, widgetKind, widgetText, dataTypeName } from './widgets.js';
 
 const SKIP = new Set(['$ID', '$Type', 'Name', 'RelativeMiddlePoint', 'Size', 'Location', 'StableId', 'GUID',
   'OriginBezierVector', 'DestinationBezierVector', 'OriginConnectionIndex', 'DestinationConnectionIndex', 'Line']);

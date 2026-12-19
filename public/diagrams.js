@@ -1,20 +1,14 @@
 // Read-only renderers for decoded .mxunit documents.
 // Each render* returns a DOM element and calls onSelect(obj) when an element is clicked.
 
+import { textOf, short, humanize, STRUCTURAL, childWidgets, widgetText, widgetKind, dataTypeName } from '../shared/widgets.js';
+
+// kept here for the pages that import them from the renderers
+export { textOf, childWidgets, widgetText, widgetKind, dataTypeName };
+
 const SVGNS = 'http://www.w3.org/2000/svg';
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const pt = (s, d = [0, 0]) => (typeof s === 'string' && s.includes(';') ? s.split(';').map(Number) : d);
-const short = (qn) => String(qn || '').split('.').pop();
-const humanize = (t) => short(String(t).split('$').pop()).replace(/Action$/, '').replace(/([a-z])([A-Z])/g, '$1 $2');
-
-export function textOf(t) {
-  // Texts$Text → first translation
-  if (!t || typeof t !== 'object') return '';
-  if (t.$Type === 'Texts$Text') return t.Items?.[0]?.Text ?? '';
-  if (t.Template) return textOf(t.Template);
-  if (t.Caption) return textOf(t.Caption);
-  return '';
-}
 
 function wrap(text, max) {
   const words = String(text).split(/\s+/).filter(Boolean);
@@ -270,45 +264,6 @@ export function renderDomainModel(doc) {
 
 // ---------------------------------------------------------------- pages / snippets / layouts (structure mode)
 
-const STRUCTURAL = new Set(['Forms$LayoutGridRow', 'Forms$LayoutGridColumn', 'Forms$FormCallArgument']);
-const SKIP_KEYS = new Set(['Appearance', 'Type', 'ConditionalVisibilitySettings', 'ConditionalEditabilitySettings']);
-
-const isWidget = (o) => o && typeof o === 'object' && typeof o.$Type === 'string' &&
-  ((/^(Forms|CustomWidgets|Pages|Pending)\$/.test(o.$Type) && typeof o.Name === 'string' && o.$Type !== 'Forms$LayoutCall' && !/(Parameter|LocalVariable|Variable)$/.test(o.$Type)) || STRUCTURAL.has(o.$Type));
-
-export function childWidgets(o) {
-  const out = [];
-  const visit = (v, key) => {
-    if (SKIP_KEYS.has(key)) return;
-    if (Array.isArray(v)) v.forEach((x) => visit(x));
-    else if (v && typeof v === 'object') {
-      if (isWidget(v)) out.push(v);
-      else for (const [k, x] of Object.entries(v)) visit(x, k);
-    }
-  };
-  // a data view's footer shows below its body, as in Studio Pro
-  const keys = Object.keys(o).filter((k) => k !== '$ID' && k !== '$Type').sort((a, b) => (a === 'FooterWidgets') - (b === 'FooterWidgets'));
-  for (const k of keys) visit(o[k], k);
-  return out;
-}
-
-export function widgetText(o) {
-  if (o.__text != null) return o.__text;
-  for (const k of ['Caption', 'Content', 'Label', 'ButtonCaption', 'LabelTemplate']) {
-    const t = textOf(o[k]);
-    if (t) return t;
-  }
-  if (o.$Type === 'Forms$FormCallArgument') return short(o.Parameter);
-  if (o.Weight != null && o.$Type === 'Forms$LayoutGridColumn') return o.Weight > 0 ? `col ${o.Weight}` : 'col auto';
-  return '';
-}
-
-export function widgetKind(o) {
-  if (o.__kind) return o.__kind;
-  if (o.$Type === 'CustomWidgets$CustomWidget') return short(o.Type?.WidgetId || 'Pluggable widget');
-  return humanize(o.$Type);
-}
-
 // Containers that take INSERT INTO / MOVE INTO (ALTER PAGE: container, data view, group box, tab page).
 const INTO_TYPES = /^(Forms\$(DivContainer|DataView|GroupBox|TabPage)|Pending\$(container|dataview|groupbox|tabpage))$/i;
 export const takesChildren = (o) => INTO_TYPES.test(o?.$Type || '');
@@ -370,13 +325,6 @@ function emptyNote(msg) {
 }
 
 // ---------------------------------------------------------------- activity outputs
-
-// The type of a DataTypes$… value as Studio Pro prints it.
-export function dataTypeName(t) {
-  const k = String(t?.$Type || '').split('$').pop();
-  return ({ BooleanType: 'Boolean', IntegerType: 'Integer/Long', LongType: 'Integer/Long', DecimalType: 'Decimal', FloatType: 'Decimal', StringType: 'String', DateTimeType: 'Date and time', BinaryType: 'Binary' })[k]
-    ?? (k === 'ObjectType' ? t.Entity : k === 'ListType' ? `List of ${t.Entity}` : k === 'EnumerationType' ? t.Enumeration : '');
-}
 
 const listEntity = (t) => (t && t.startsWith('List of ') ? t.slice(8) : null);
 

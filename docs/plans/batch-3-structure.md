@@ -32,23 +32,18 @@ Larger work, one PR per step, each leaving behaviour as it was unless the step s
 Taking a picture (`server/shots.mjs` starting `capture.mjs`) was checked by hand as far as the
 sign-in page; a whole capture needs the project's app running, and no test covers it.
 
-## Step 1b: move the shared code out of `public/`
+## Step 1b: move the shared code out of `public/` (done)
 
-The server still imports `public/text.js`, `public/m/steps.js` and `public/m/pagetree.js`. They
-were left where they are because they are not self-contained: `text.js` and `pagetree.js` import
-`childWidgets`, `widgetKind`, `widgetText` and `dataTypeName` from `public/diagrams.js`, which
-also draws SVG.
-
-- Move those four helpers (and what they need: `textOf`, `short`, `humanize`) from `diagrams.js`
-  into `shared/widgets.js`; `diagrams.js` imports them from there.
-- Move `text.js`, `steps.js`, `canon.js` and `pagetree.js` to `shared/`, served at `/shared/`
-  (open to an unpaired phone like `/m/`, since the pairing page loads them) and counted in the
-  UI stamp.
-- Update the imports in `app.js`, `preview.js`, `m/m.js`, `m/visual.js`, the server and the tests,
-  and add `shared/` to `package.json` `files`.
-
-Check: both pages load with no console error, and a flow, a page preview and a before/after
-all draw.
+- `shared/` holds `text.js`, `steps.js`, `canon.js`, `pagetree.js` and a new `widgets.js`: what a
+  widget is, its text and kind, and a data type's name, taken out of `public/diagrams.js` (which
+  still exports them for the pages that import them from there). No file in `shared/` imports
+  from `public/`, and the server imports nothing from `public/`.
+- Served at `/shared/`, counted in the UI stamp, listed in `package.json` `files`.
+- Found on the way and fixed: a phone that was not paired yet could load `/m/m.js` but not the
+  files it imports from the folder above (`preview.js`, `diagrams.js`), which answered with a
+  redirect, so the pairing form could not draw. An unpaired device may now fetch the IDE's own
+  `.js` and `.css` (never `/api/`, `/appasset/` or `/resources/`). A test covers it; it was not
+  tried on a real phone.
 
 ## Step 2: get synchronous work off the request path
 

@@ -7,7 +7,7 @@ import { decodeUnit } from '../bson.mjs';
 const fx = makeProject();
 process.env.MXIDE_PROJECT = fx.mpr;
 const model = await import('../model.mjs');
-const { unitText, outline } = await import('../public/text.js');
+const { unitText, outline } = await import('../shared/text.js');
 test.after(() => fx.cleanup());
 
 const flat = (nodes, out = []) => { for (const n of nodes) { out.push(n); flat(n.children || [], out); } return out; };
@@ -69,7 +69,7 @@ test('passwords are not in the search index either', () => {
 });
 
 test('steps: a decision nothing leaves yet ends the flow instead of throwing', async () => {
-  const { buildSteps } = await import('../public/m/steps.js');
+  const { buildSteps } = await import('../shared/steps.js');
   const flow = (from, to) => ({ $ID: `f-${from}-${to}`, $Type: 'Microflows$SequenceFlow', OriginPointer: from, DestinationPointer: to, IsErrorHandler: false });
   const steps = buildSteps({ $Type: 'Microflows$Microflow', Name: 'Half',
     ObjectCollection: { Objects: [{ $ID: 's', $Type: 'Microflows$StartEvent' }, { $ID: 'd', $Type: 'Microflows$ExclusiveSplit', Caption: 'Ready?' }] },
