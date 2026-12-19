@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The MxReview extension for Mendix Studio Pro: "Show history" on a document, and a review of
+       the uncommitted changes, both drawn by the mxreview command (mxreview serve) in a Studio Pro tab. -->
+  <PropertyGroup>
+    <NoWarn>$(NoWarn);NU1902;NU1903</NoWarn>
+    <!-- net8.0: Studio Pro 10.24 to 11.6 (API 10.18; 10.24 is the first with a Node.js mxreview runs on); net10.0: Studio Pro 11.7 and later (API 11.7, its first on .NET 10) -->
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>MxReview.StudioPro</RootNamespace>
+    <AssemblyName>MxReview.StudioPro</AssemblyName>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Mendix.StudioPro.ExtensionsAPI" Version="10.18.0" ExcludeAssets="runtime" Condition="'$(TargetFramework)' == 'net8.0'" />
+    <PackageReference Include="System.ComponentModel.Composition" Version="8.0.0" ExcludeAssets="runtime" Condition="'$(TargetFramework)' == 'net8.0'" />
+    <PackageReference Include="Mendix.StudioPro.ExtensionsAPI" Version="11.7.0" ExcludeAssets="runtime" Condition="'$(TargetFramework)' == 'net10.0'" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- check/ is its own project -->
+    <Compile Remove="check/**" />
+    <None Remove="check/**" />
+    <None Include="manifest.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

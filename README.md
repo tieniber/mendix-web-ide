@@ -8,6 +8,10 @@ dependencies: Node 22.5+ only, for `node:sqlite`.
 It is built to sit beside an agent: open it in Claude Code's side panel while Claude changes the
 model, and pin notes (**flags**) on any element for the agent to act on.
 
+This repository also holds **[MxReview](mxreview/README.md)**, in `mxreview/`: a visual review of the
+model changes between any two versions, as a GitHub Action, a command, or a Studio Pro extension.
+It has its own dependencies, tests and releases; the IDE needs none of them.
+
 ## Quick start
 
 1. In Claude Code, in the project's folder: `/plugin marketplace add tieniber/mendix-web-ide`, then
@@ -387,3 +391,7 @@ Not built yet:
 - the navigation menu as a view of its own (the App Explorer lists it);
 - the rest of the document types as diagrams;
 - push notifications on the phone (they need HTTPS; the phone polls while it is open).
+
+## License
+
+Apache License 2.0: see [LICENSE](LICENSE).

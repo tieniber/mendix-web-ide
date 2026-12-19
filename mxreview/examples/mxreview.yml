@@ -1,0 +1,17 @@
+# Copy to .github/workflows/mxreview.yml in your Mendix app's repository.
+name: MxReview
+on:
+  pull_request:
+    paths: ['**/*.mpr', '**/mprcontents/**', 'themesource/**', 'theme/**', 'javasource/**']
+permissions:
+  contents: read
+  pull-requests: write   # for the summary comment
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      # No checkout needed: MxReview fetches the two commits it compares, without history, and only
+      # the files it reads. A checkout with fetch-depth: 0 before this step is used as it is.
+      - uses: tieniber/mendix-web-ide/mxreview@main
+        # with:
+        #   mxcli-version: v0.35.0   # adds the MDL view

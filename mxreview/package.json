@@ -1,0 +1,25 @@
+{
+  "name": "mxreview",
+  "version": "0.7.0",
+  "private": true,
+  "description": "Visual review of Mendix model changes: between any two versions on your machine, or in pull requests",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "bin": {
+    "mxreview": "bin/mxreview.mjs"
+  },
+  "scripts": {
+    "build": "esbuild src/ui/review.js --bundle --format=esm --minify --target=es2022 --outfile=dist/ui.js && esbuild src/ui/picker.js --bundle --format=esm --minify --target=es2022 --outfile=dist/picker.js && esbuild src/ui/history.js --bundle --format=esm --minify --target=es2022 --outfile=dist/history.js",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "sass": "^1.83.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.12",
+    "postject": "^1.0.0-alpha.6"
+  }
+}
