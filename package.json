@@ -16,6 +16,7 @@
     "model.mjs",
     "mendix.mjs",
     "server.mjs",
+    "server/",
     "project.mjs",
     "flags.mjs",
     "capture.mjs",
