@@ -7,7 +7,7 @@ import { $, api, store } from './core.js';
 import { FLOWS, nodeByQn } from './explorer.js';
 import { stepRowHtml } from './documents.js';
 import { flags, DM_TYPES, flagDialogCore, anchorLabel, ago, findNode } from './flags.js';
-import { diffTable, POSITIONAL, PV_KINDS, renderCompare, hasScreen, mountScreen, looksGood, notQuite } from './compare.js';
+import { diffTable, POSITIONAL, PV_KINDS, renderCompare, hasScreen, mountScreen, looksGood, notQuite, sideLayout } from './compare.js';
 import { openAt } from './links.js';
 import { openAppDialog, openPhoneDialog } from './running.js';
 
@@ -342,7 +342,7 @@ async function openDayDiff(opts = {}) {
     view.querySelector('[data-a=open]')?.addEventListener('click', () => { close(); openAt(node); });
     let groups;
     if (diagram) {
-      if (PV_KINDS.has(d.kind)) mountCompare(view.querySelector('.cmp-body[data-v=preview]'), { before: b, after: a, kind: d.kind, api, revBefore: beforeOf(d), revAfter: afterOf(d) });
+      if (PV_KINDS.has(d.kind)) mountCompare(view.querySelector('.cmp-body[data-v=preview]'), { before: b, after: a, kind: d.kind, api, revBefore: beforeOf(d), revAfter: afterOf(d), layout: sideLayout() });
       const res = renderCompare(view.querySelector('.cmp-body[data-v=diagram]'), d.kind, b, a);
       groups = [];
       const objOf = (id) => res.A?.objects.get(id) || res.B?.objects.get(id);

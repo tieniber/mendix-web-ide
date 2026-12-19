@@ -1,6 +1,6 @@
 {
   "name": "mendix-web-ide",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "A read-only web IDE for the Mendix project you are working on, opened in Claude Code's side panel. /web-ide opens it; /work-flags works the notes you pin on the model.",
   "license": "Apache-2.0",
   "author": { "name": "tieniber" },
