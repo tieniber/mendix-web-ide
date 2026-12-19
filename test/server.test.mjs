@@ -2,12 +2,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { makeProject } from './fixture.mjs';
 
 const fx = makeProject();
 process.env.MXIDE_PROJECT = fx.mpr;
 process.env.MXIDE_MENDIX = 'off';
+const log = path.join(fx.root, 'runtime.log');
+process.env.MXIDE_RUNTIME_LOG = log;
 const git = (...a) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', ...a], { cwd: fx.root, encoding: 'utf8' });
 git('init', '-q');
 git('add', '-A');
@@ -110,4 +114,38 @@ test('history: the commits that changed the model, and what one changed', async 
   assert.equal(diff.parent, null);
   assert.equal((await call('/api/fileat?side=WORKTREE&path=.git/config')).status, 400);
   assert.equal((await call('/api/fileat?side=WORKTREE&path=../outside')).status, 400);
+});
+
+test('the app log: read as it grows, a trace cut in two counted once', async () => {
+  assert.deepEqual((await call('/api/runtime-errors')).body, { log: null, errors: [] });
+  const lines = [
+    '2026-12-01 10:00:00.000 INFO - Core: Mendix Runtime 11.6.0 (build 1234) is starting',
+    "2026-12-01 10:00:05.123 ERROR - Connector: Exception while retrieving data for 'Shop.Order_Edit.grid1' on document 'Shop.Order_Edit'",
+    'com.mendix.modules.microflowengine.MicroflowException: The order has no customer',
+    "\tat Shop.ACT_Save (CallMicroflow : 'Check the order')",
+    "\tat Shop.SUB_Check (End : 'end')",
+    '2026-12-01 10:00:06.000 INFO - Core: something else',
+  ];
+  // the log so far ends in the middle of the trace, and in the middle of a line
+  fs.writeFileSync(log, lines.slice(0, 4).join('\n') + '\n\tat Shop.SUB_Ch');
+  let r = (await call('/api/runtime-errors')).body;
+  assert.equal(r.errors.length, 1);
+  assert.deepEqual(r.errors[0].frames.map((f) => f.qn), ['Shop.ACT_Save'], 'the trace as far as whole lines go');
+  fs.appendFileSync(log, "eck (End : 'end')\n" + lines[5] + '\n');
+  r = (await call('/api/runtime-errors')).body;
+  assert.equal(r.errors.length, 1, 'one error, not the half and the whole');
+  assert.equal(r.errors[0].count, 1);
+  assert.deepEqual(r.errors[0].frames.map((f) => f.qn), ['Shop.ACT_Save', 'Shop.SUB_Check']);
+  assert.equal(r.errors[0].message, 'The order has no customer');
+  assert.deepEqual(r.errors[0].page, { qn: 'Shop.Order_Edit', widget: 'grid1' });
+  assert.equal(r.runs, 1);
+  assert.equal(r.errors[0].current, true);
+  // the same error again after a restart, then the log starts over
+  fs.appendFileSync(log, [lines[0], ...lines.slice(1, 6)].join('\n') + '\n');
+  r = (await call('/api/runtime-errors')).body;
+  assert.equal(r.errors[0].count, 2);
+  assert.equal(r.runs, 2);
+  fs.writeFileSync(log, lines[0] + '\n');
+  r = (await call('/api/runtime-errors')).body;
+  assert.deepEqual([r.runs, r.errors.length], [1, 0], 'a log that got shorter is read from the start');
 });
