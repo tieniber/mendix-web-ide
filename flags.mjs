@@ -32,12 +32,16 @@
 //   node <web-ide>/flags.mjs reply <id> <text>     agent note on the thread, status unchanged
 //   node <web-ide>/flags.mjs done <id> <summary>   status → done, with a one-line summary
 //   node <web-ide>/flags.mjs wontfix <id> <reason> status → wontfix
+//   node <web-ide>/flags.mjs archive [--before <date>]   closed flags not touched since then (default
+//                                                  30 days ago) → docs/flags/archive/, with their pictures
+//   node <web-ide>/flags.mjs list --archived       what is there
+//   node <web-ide>/flags.mjs unarchive <id>        bring one back
 // The commit that resolves a flag carries a `Flag: <id>` trailer; the IDE finds it by that.
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { FLAG_DIR } from './project.mjs';
+import { FLAG_DIR, STATE_DIR } from './project.mjs';
 export { FLAG_DIR };
 
 export const STATUSES = ['open', 'in-progress', 'needs-info', 'done', 'wontfix'];
@@ -85,9 +89,35 @@ function write(f) {
   fs.mkdirSync(FLAG_DIR, { recursive: true });
   f.updated = now();
   const p = file(f.id);
-  fs.writeFileSync(p + '.tmp', JSON.stringify(f, null, 2) + '\n');
-  fs.renameSync(p + '.tmp', p);
+  // its own temp name: two writers must not share one
+  const tmp = `${p}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(f, null, 2) + '\n');
+  fs.renameSync(tmp, p);
   return f;
+}
+
+// The IDE's server and the flags CLI (the agent) both read a flag, change it and write it back.
+// One at a time per flag, or the later write would drop the earlier one's change: a lock file
+// in .web-ide/locks/ (never in git), made with "fail if it exists". Whoever finds it waits a
+// moment and tries again; a lock left by a process that died is taken over after ten seconds.
+const LOCK_STALE = 10000, LOCK_WAIT = 5000;
+const nap = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+function locked(id, fn) {
+  file(id); // a flag id, or it throws
+  const dir = path.join(STATE_DIR, 'locks');
+  fs.mkdirSync(dir, { recursive: true });
+  const lock = path.join(dir, id + '.lock');
+  const until = Date.now() + LOCK_WAIT;
+  for (;;) {
+    try { fs.closeSync(fs.openSync(lock, 'wx')); break; } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      let age = 0; try { age = Date.now() - fs.statSync(lock).mtimeMs; } catch { continue; /* just released */ }
+      if (age > LOCK_STALE) { fs.rmSync(lock, { force: true }); continue; }
+      if (Date.now() > until) throw new Error(`${id} is being written by something else; try again`);
+      nap(15 + Math.random() * 25);
+    }
+  }
+  try { return fn(); } finally { fs.rmSync(lock, { force: true }); }
 }
 
 function newId() {
@@ -100,8 +130,11 @@ export function createFlag({ kind, note, anchor, snapshot, also, context, screen
   if (!String(note || '').trim()) throw new Error('a flag needs a note');
   if (!anchor?.doc?.qn && !anchor?.doc?.type) throw new Error('a flag needs a document');
   const at = now();
-  return write({
-    id: newId(), created: at, updated: at, status: 'open', kind, note: String(note).trim(),
+  // an id is a second and three letters: one already taken (a flag or an archived one) is not reused
+  let id = newId();
+  while (fs.existsSync(file(id)) || fs.existsSync(path.join(ARCHIVE_DIR, id + '.json'))) id = newId();
+  return locked(id, () => write({
+    id, created: at, updated: at, status: 'open', kind, note: String(note).trim(),
     anchor: { doc: anchor.doc, element: anchor.element || null },
     // more elements the same request is about (selected together in the IDE)
     ...(Array.isArray(also) && also.length ? { also: also.slice(0, 50) } : {}),
@@ -110,7 +143,7 @@ export function createFlag({ kind, note, anchor, snapshot, also, context, screen
     snapshot: snapshot || '', thread: [], resolution: null,
     // a picture of the screen when it was raised (in-app feedback): docs/flags/<file>
     ...(screenshot ? { screenshot } : {}),
-  });
+  }));
 }
 
 // A screenshot sent with a flag (a data: URL), kept next to it as <id>.png / <id>.jpg
@@ -119,28 +152,25 @@ export function saveScreenshot(id, dataUrl) {
   if (!m) return null;
   const name = `${id}.${m[1] === 'jpeg' ? 'jpg' : 'png'}`;
   fs.writeFileSync(path.join(FLAG_DIR, name), Buffer.from(m[2], 'base64'));
-  const f = readFlag(id);
-  f.screenshot = name;
-  write(f);
+  locked(id, () => { const f = readFlag(id); f.screenshot = name; write(f); });
   return name;
 }
 export const screenshotPath = (name) => (/^F-[\w-]+(\.after|\.before)?\.(png|jpg)$/.test(name || '') ? path.join(FLAG_DIR, name) : null);
 
 // The after picture (or why there is none): written by the IDE's capture, never by hand
 export function saveAfterShot(id, shot) {
-  const f = readFlag(id);
-  f.afterShot = shot;
-  return write(f);
+  return locked(id, () => { const f = readFlag(id); f.afterShot = shot; return write(f); });
 }
 export function saveBeforeShot(id, shot) {
-  const f = readFlag(id);
-  f.beforeShot = shot;
-  return write(f);
+  return locked(id, () => { const f = readFlag(id); f.beforeShot = shot; return write(f); });
 }
 
 // What the IDE may change: the note and kind while open, a user reply (re-opens a needs-info
 // flag), and the status (re-open, close, or set aside). Agent-side changes go through the CLI.
-export function updateFlag(id, { note, kind, status, reply, reviewed }) {
+export function updateFlag(id, change) {
+  return locked(id, () => update(id, change));
+}
+function update(id, { note, kind, status, reply, reviewed }) {
   const f = readFlag(id);
   if (reviewed === true) f.reviewed = now();
   if (reviewed === false) delete f.reviewed;
@@ -163,17 +193,61 @@ export function updateFlag(id, { note, kind, status, reply, reviewed }) {
   return write(f);
 }
 
+const PICTURES = ['png', 'jpg', 'after.jpg', 'before.jpg'];
+
 export function deleteFlag(id) {
-  for (const ext of ['png', 'jpg', 'after.jpg', 'before.jpg']) fs.rmSync(path.join(FLAG_DIR, `${id}.${ext}`), { force: true });
-  fs.rmSync(file(id), { force: true });
+  locked(id, () => {
+    for (const ext of PICTURES) fs.rmSync(path.join(FLAG_DIR, `${id}.${ext}`), { force: true });
+    fs.rmSync(file(id), { force: true });
+  });
 }
 
 function agentSays(id, text, status, resolve = false) {
-  const f = readFlag(id);
-  if (text) f.thread.push({ by: 'agent', at: now(), text });
-  if (status) f.status = status;
-  if (resolve) f.resolution = { summary: text, at: now() };
-  return write(f);
+  return locked(id, () => {
+    const f = readFlag(id);
+    if (text) f.thread.push({ by: 'agent', at: now(), text });
+    if (status) f.status = status;
+    if (resolve) f.resolution = { summary: text, at: now() };
+    return write(f);
+  });
+}
+
+// ---------- archive ----------
+//
+// Closed flags and their pictures pile up in docs/flags/. Archiving moves a closed flag (approved,
+// or won't fix) and its pictures to docs/flags/archive/, which the IDE does not list. Nothing is
+// deleted: git still has both places, and `unarchive` brings one back.
+
+export const ARCHIVE_DIR = path.join(FLAG_DIR, 'archive');
+const closed = (f) => (f.status === 'done' && !!f.reviewed) || f.status === 'wontfix';
+
+function move(id, from, to) {
+  fs.mkdirSync(to, { recursive: true });
+  for (const name of [`${id}.json`, ...PICTURES.map((ext) => `${id}.${ext}`)]) {
+    if (fs.existsSync(path.join(from, name))) fs.renameSync(path.join(from, name), path.join(to, name));
+  }
+}
+
+// closed flags last changed before `before` (a date; default: 30 days ago) → their ids
+export function archiveFlags({ before } = {}) {
+  const limit = before ? Date.parse(before) : Date.now() - 30 * 86400000;
+  if (!Number.isFinite(limit)) throw new Error(`not a date: ${before}`);
+  const ids = listFlags().filter((f) => closed(f) && Date.parse(f.updated || f.created) < limit).map((f) => f.id);
+  for (const id of ids) locked(id, () => move(id, FLAG_DIR, ARCHIVE_DIR));
+  return ids;
+}
+
+export function listArchived() {
+  if (!fs.existsSync(ARCHIVE_DIR)) return [];
+  return fs.readdirSync(ARCHIVE_DIR).filter((f) => f.endsWith('.json'))
+    .map((f) => { try { return valid(JSON.parse(fs.readFileSync(path.join(ARCHIVE_DIR, f), 'utf8')), f); } catch { return null; } })
+    .filter(Boolean).sort((a, b) => a.created.localeCompare(b.created));
+}
+
+export function unarchiveFlag(id) {
+  file(id); // a flag id, or it throws
+  if (!fs.existsSync(path.join(ARCHIVE_DIR, id + '.json'))) throw Object.assign(new Error(`no archived flag ${id}`), { code: 'ENOENT' });
+  locked(id, () => move(id, ARCHIVE_DIR, FLAG_DIR));
 }
 
 export function anchorText(a) {
@@ -221,6 +295,12 @@ if (globalThis.__MXIDE_FLAGS_CLI || (process.argv[1] && path.resolve(process.arg
   try {
     switch (cmd) {
       case 'list': {
+        if (id === '--archived') {
+          const fl = listArchived();
+          if (!fl.length) console.log('No archived flags.');
+          for (const f of fl) console.log(`${f.id}  ${f.status.padEnd(11)} ${f.kind.padEnd(8)} ${anchorText(f.anchor)}\n    ${f.note.split('\n')[0].slice(0, 110)}`);
+          break;
+        }
         const all = id === '--all';
         const fl = listFlags().filter((f) => all || ['open', 'in-progress'].includes(f.status));
         const waiting = listFlags().filter((f) => f.status === 'needs-info').length;
@@ -235,8 +315,16 @@ if (globalThis.__MXIDE_FLAGS_CLI || (process.argv[1] && path.resolve(process.arg
       case 'reply': need('text'); agentSays(id, text, null); console.log(`${id} noted`); break;
       case 'done': need('a one-line summary'); agentSays(id, text, 'done', true); console.log(`${id} done`); break;
       case 'wontfix': need('a reason'); agentSays(id, text, 'wontfix', true); console.log(`${id} wontfix`); break;
+      case 'archive': {
+        // archive [--before <date>]: closed flags not touched since then (default: 30 days ago)
+        const bi = argv.indexOf('--before');
+        const ids = archiveFlags({ before: bi >= 0 ? argv[bi + 1] : undefined });
+        console.log(ids.length ? `Archived ${ids.length} to docs/flags/archive/:\n${ids.map((x) => '  ' + x).join('\n')}` : 'Nothing to archive.');
+        break;
+      }
+      case 'unarchive': unarchiveFlag(id); console.log(`${id} is back in docs/flags/`); break;
       default:
-        console.error('usage: mendix-web-ide-flags list [--all] | show <id> | start <id> | ask <id> <q> | reply <id> <t> | done <id> <summary> | wontfix <id> <reason>');
+        console.error('usage: mendix-web-ide-flags list [--all | --archived] | show <id> | start <id> | ask <id> <q> | reply <id> <t> | done <id> <summary> | wontfix <id> <reason> | archive [--before <date>] | unarchive <id>');
         process.exit(2);
     }
   } catch (e) {

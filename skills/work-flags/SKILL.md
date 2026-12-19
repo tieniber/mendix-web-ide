@@ -32,6 +32,9 @@ FLAGS done <id> "…"   # one-line summary → done
 FLAGS wontfix <id> "…"
 ```
 
+`FLAGS archive` (closed flags not touched for 30 days → `docs/flags/archive/`) is the user's to
+run: do not archive unless they ask.
+
 ## Procedure
 
 With arguments (`/work-flags F-20261208-…`), work only those ids; otherwise every flag `list`
