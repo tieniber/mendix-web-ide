@@ -93,13 +93,21 @@ Left as they are, and why:
   leaves the element's kind out) and `ago` (the phone says "yesterday" and then the date).
 - `basket` and `toggleBasket`: batch 1 gives them their key (Shift+F).
 
-## Step 4: flag lifecycle
+## Step 4: flag lifecycle (done, one question open)
 
-- Writes: a unique temp name and a lock file per flag, so the IDE and the flags CLI cannot lose
-  each other's update.
-- Archiving: `mendix-web-ide-flags archive --before <date>` moves closed flags and their pictures
-  to `docs/flags/archive/`, which the IDE lists only on request. Whether pictures belong in git
-  at all is the user's call: ask before changing it.
+- **Writes.** Every read-change-write of a flag (`updateFlag`, the agent's `start`/`ask`/`reply`/
+  `done`/`wontfix`, the pictures, delete) takes a lock for that flag: a file in
+  `.web-ide/locks/`, made with "fail if it exists". A writer that finds it waits and tries again
+  (up to 5 s); a lock older than 10 s was left by a process that died and is taken over. Each
+  write has its own temp name. A new flag never takes an id already in use, archived ones
+  included.
+- **Archiving.** `mendix-web-ide-flags archive [--before <date>]` moves closed flags (approved, or
+  won't fix) not touched since then (default 30 days ago) and their pictures to
+  `docs/flags/archive/`; `list --archived` and `unarchive <id>` are the way back. The IDE does
+  not list archived flags. Nothing is deleted and nothing is committed for the user.
+
+Open, the user's call: **whether pictures belong in git at all.** Today every flag's pictures
+(up to three each) are committed with it. Not changed here.
 
 ## Step 5: split `app.js`
 

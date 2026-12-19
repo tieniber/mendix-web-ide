@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { makeProject } from './fixture.mjs';
 
@@ -44,4 +44,47 @@ test('flags CLI: its free text is not read as options', () => {
   const out = execFileSync(process.execPath, [bin('mendix-web-ide-flags.mjs'), 'reply', id, 'use', '--port', 'instead'], { encoding: 'utf8', cwd: fx.root, env: { ...process.env, MXIDE_PROJECT: fx.mpr } });
   assert.match(out, /noted/);
   assert.equal(flags.readFlag(id).thread.at(-1).text, 'use --port instead');
+});
+
+test('the IDE and the flags CLI writing one flag at once lose nothing', async () => {
+  const f = flags.createFlag({ kind: 'change', note: 'Busy flag', anchor: { doc: { type: 'page', qn: 'Shop.Order_Edit' } } });
+  const cli = (...args) => new Promise((resolve, reject) => execFile(process.execPath, [bin('mendix-web-ide-flags.mjs'), ...args], { cwd: fx.root, env: { ...process.env, MXIDE_PROJECT: fx.mpr } }, (e, out) => (e ? reject(e) : resolve(out))));
+  const N = 12;
+  const agents = Array.from({ length: N }, (_, i) => cli('reply', f.id, `agent ${i}`));
+  // the server's side, in this process, while those run
+  for (let i = 0; i < N; i++) { flags.updateFlag(f.id, { reply: `user ${i}` }); await new Promise((r) => setTimeout(r, 5)); }
+  await Promise.all(agents);
+  const texts = flags.readFlag(f.id).thread.map((m) => m.text).sort();
+  assert.deepEqual(texts, [...Array.from({ length: N }, (_, i) => `agent ${i}`), ...Array.from({ length: N }, (_, i) => `user ${i}`)].sort());
+  assert.deepEqual(fs.readdirSync(flags.FLAG_DIR).filter((n) => /\.(tmp|lock)$/.test(n)), [], 'nothing left behind in docs/flags/');
+});
+
+test('new flags never take an id that is in use', () => {
+  const ids = new Set(Array.from({ length: 60 }, () => flags.createFlag({ kind: 'bug', note: 'x', anchor: { doc: { type: 'page', qn: 'Shop.Home' } } }).id));
+  assert.equal(ids.size, 60);
+  for (const id of ids) flags.deleteFlag(id);
+});
+
+test('archive: closed flags and their pictures move out of the list, and come back', () => {
+  const mk = (note) => flags.createFlag({ kind: 'change', note, anchor: { doc: { type: 'page', qn: 'Shop.Home' } } });
+  const open = mk('still open'), wont = mk('not doing this'), done = mk('done, not reviewed'), ok = mk('done and approved');
+  flags.updateFlag(wont.id, { status: 'wontfix' });
+  flags.updateFlag(done.id, { status: 'done' });
+  flags.updateFlag(ok.id, { status: 'done', reviewed: true });
+  flags.saveScreenshot(ok.id, 'data:image/png;base64,iVBORw0KGgo=');
+  assert.deepEqual(flags.archiveFlags(), [], 'nothing is 30 days old yet');
+  const moved = flags.archiveFlags({ before: '2100-01-01' }).sort();
+  assert.deepEqual(moved, [wont.id, ok.id].sort(), 'only what is closed: approved, or won\'t fix');
+  const listed = flags.listFlags().map((f) => f.id);
+  assert.ok(listed.includes(open.id) && listed.includes(done.id) && !listed.includes(ok.id) && !listed.includes(wont.id));
+  assert.deepEqual(flags.listArchived().map((f) => f.id).sort(), moved);
+  assert.ok(fs.existsSync(path.join(flags.ARCHIVE_DIR, ok.id + '.png')), 'its picture went with it');
+  assert.throws(() => flags.readFlag(ok.id), { code: 'ENOENT' });
+  flags.unarchiveFlag(ok.id);
+  assert.equal(flags.readFlag(ok.id).screenshot, ok.id + '.png');
+  assert.ok(fs.existsSync(path.join(flags.FLAG_DIR, ok.id + '.png')));
+  assert.throws(() => flags.unarchiveFlag(ok.id), /no archived flag/);
+  assert.throws(() => flags.archiveFlags({ before: 'someday' }), /not a date/);
+  const out = execFileSync(process.execPath, [bin('mendix-web-ide-flags.mjs'), 'list', '--archived'], { encoding: 'utf8', cwd: fx.root, env: { ...process.env, MXIDE_PROJECT: fx.mpr } });
+  assert.match(out, new RegExp(wont.id));
 });
