@@ -5,9 +5,8 @@ and step lists, domain models as diagrams, pages as a structure view and a theme
 property or text diff for everything else. It runs as a GitHub Action and produces **one
 self-contained HTML file** that opens offline, on a desktop or a phone.
 
-Forked from the web IDE in [mxcli-project-toolkit](https://github.com/MendixMau/mxcli-project-toolkit)
-(branch `new/web-ide`): its renderers and diff logic are reused, read-only, with everything the page
-needs captured at build time instead of served.
+It draws and compares documents with the same code as the [web IDE](../README.md) (`../shared/`), with
+everything the page needs captured at build time instead of served.
 
 **Status: early.** Mendix 10 and up, MPR v2 (an `mprcontents/` folder) only. GitHub only.
 
