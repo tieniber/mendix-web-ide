@@ -272,6 +272,15 @@ The Properties pane shows more under **Goes to** and **Used by**:
   - **Properties** lists, per added, changed or removed object, each stored property that differs: before → after. References are shown by what they point to, and flows as "from → to". Positions are left out.
 - **Other documents:** a property list.
 - **Other files:** a line diff.
+- **Saved again with no change:** a Mendix upgrade, Studio Pro or a script may rewrite a document's file (field order, internal ids) without changing it. Those documents are named in one line at the end of the list, not listed as changes, here and on the phone.
+
+### Comparing two versions
+
+**Compare versions…** in Changes by day compares any two branches, tags or commits, with the same list and views. Leave *After* empty for the files on disk, committed or not. **From where they split** (on by default) compares as a pull request does: what landed on *Before* since the two parted is left out.
+
+### A document's history
+
+**History** on an open document lists every commit that changed it, newest first, with an uncommitted change on top (the newest 200). Each shows what it changed against the version before, or against any version picked in *Compare with*. **Whole commit** opens everything that commit changed.
 
 ### Reviewing a day
 

@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { git } from './gen/git.mjs';
-import { commitSide, worktreeSide, changedFiles, WORKTREE } from './gen/source.mjs';
+import { commitSide, worktreeSide, WORKTREE } from './gen/source.mjs';
+import { changedFiles } from '../../shared/node/changes.mjs';
 import { findMpr, mendixVersion } from './gen/model.mjs';
 import { resolveCommit } from './gen/review.mjs';
 
@@ -82,7 +83,7 @@ export async function previewComparison(repo, base, head) {
     }
     const contents = mpr ? (path.posix.dirname(mpr) === '.' ? '' : path.posix.dirname(mpr) + '/') + 'mprcontents/' : null;
     if (mpr && !(await headSide.list([contents.slice(0, -1)])).size) warnings.push('This app uses the single-file format (MPR v1), which MxReview does not read yet.');
-    const changed = await changedFiles(repo, baseSide, headSide);
+    const changed = await changedFiles(repo, baseSide.id, headSide.id);
     const units = changed.filter((c) => contents && c.path.startsWith(contents) && c.path.endsWith('.mxunit')).length;
     const others = changed.filter((c) => !(contents && c.path.startsWith(contents)) && c.path !== mpr).length;
     if (!changed.length) warnings.push(worktree ? 'Nothing changed: there are no uncommitted changes to the app.' : 'Nothing changed between these two.');

@@ -14,6 +14,7 @@ import { flags, flagOnDoc, flagSelected, drawPins, flagsInProps, renderFlags } f
 import { targetsOf, linksInProps, infoInProps, openAt, recordNav } from './links.js';
 import { problemsInProps, renderProblems } from './problems.js';
 import { openInApp } from './running.js';
+import { openDayDiff } from './daydiff.js';
 import { saveTabs } from './workspace.js';
 
 // ------------------------------------------------------------ documents
@@ -48,11 +49,13 @@ async function openDoc(n, view = null) {
       <span class="seg">${PREVIEWABLE.has(n.type) ? '<button data-v="preview" title="Design view: the page in the app\'s theme">Preview</button>' : ''}${DIAGRAM.has(n.type) ? '<button data-v="diagram">Diagram</button>' : ''}${FLOWS.has(n.type) ? '<button data-v="steps" title="The flow as a list of steps, top to bottom, with branches indented">Steps</button>' : ''}<button data-v="mdl" title="The document as text">Text</button><button data-v="json">Model JSON</button></span>
       ${n.type === 'page' ? '<button data-a="inapp" title="Open this page in the running app">↗ In app</button>' : ''}
       <button data-a="flag" class="flagbtn" title="Flag the selected element, or the whole document, for an agent to change (F)">⚑ Flag<span class="fc"></span></button>
+      <button data-a="history" title="Every commit that changed this document, and what each changed">History</button>
       <button data-a="reload" title="Reload from the model">Reload</button>
     </div>
     <div class="view" data-view="diagram"></div><div class="view" data-view="preview"></div><div class="view" data-view="steps"></div><div class="view" data-view="mdl"></div><div class="view" data-view="json"></div>`;
   d.el.querySelector('.seg').addEventListener('click', (e) => { const v = e.target.dataset.v; if (v) showView(d, v); });
   d.el.querySelector('[data-a=reload]').addEventListener('click', () => reloadDoc(d));
+  d.el.querySelector('[data-a=history]').addEventListener('click', () => openDayDiff({ history: { kind: diagramKind(n), qn: n.qualifiedName || n.label, module: moduleOf(d) } }));
   d.el.querySelector('[data-a=flag]').addEventListener('click', () => flagSelected(d));
   d.el.querySelector('[data-a=inapp]')?.addEventListener('click', () => openInApp(d));
   $('#docs').appendChild(d.el);

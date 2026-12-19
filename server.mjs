@@ -19,7 +19,7 @@ import { MPR, ROOT, PROJECT_NAME, APP_URL, PORT, LAN } from './project.mjs';
 import { stamp, unitFile, unitHash, loadIndex, language, unitFor, redact, projectTree, refsTo, searchModel } from './model.mjs';
 import * as mendix from './mendix.mjs';
 import { send, readBody, foreign, bad } from './server/http.mjs';
-import { REV, SIDE, unitAtRev, revAt, readAt, dayDiff, commitDiff, recentCommits, pendingDiff, recentDocs, flagCommits, reviewable } from './server/git.mjs';
+import { REV, SIDE, unitAtRev, revAt, readAt, dayDiff, commitDiff, recentCommits, pendingDiff, recentDocs, versions, compare, history, flagCommits, reviewable } from './server/git.mjs';
 import { describe, describeAt, problems, snapshotFor } from './server/describe.mjs';
 import { runtimeErrors } from './server/runtime-log.mjs';
 import { resolveWidget } from './server/widgets.mjs';
@@ -166,6 +166,17 @@ const ROUTES = [
   // ---- the model as it was (git)
   ['*', '/api/revat', async ({ q }) => ({ rev: await revAt(String(q.time || '')) })],
   ['*', '/api/daydiff', ({ q }) => dayDiff({ from: String(q.from || ''), to: String(q.to || ''), mode: ['commits', 'staged', 'worktree'].includes(q.mode) ? q.mode : 'staged' })],
+  // any two versions: base and head are a branch, tag or commit (head also WORKTREE); split=1 compares from where they parted
+  ['*', '/api/versions', () => versions()],
+  ['*', '/api/compare', ({ q }) => compare({ base: String(q.base || ''), head: String(q.head || ''), split: q.split === '1' })],
+  // one document's versions, by kind and name, or by its file (a document no longer in the model)
+  ['*', '/api/history', ({ q }) => {
+    if (q.path && !UNIT_PATH.test(q.path)) throw bad('bad path');
+    const u = q.path ? null : unitFor(String(q.kind || ''), String(q.qn || ''));
+    if (!q.path && !u) throw bad(`no ${q.kind || 'document'} ${q.qn || ''} in the model`, 404);
+    const rel = q.path || u.file.split(path.sep).join('/');
+    return history(rel).then((h) => ({ path: rel, ...h }));
+  }],
   ['*', '/api/unitat', async ({ q }) => {
     if (!UNIT_PATH.test(q.path || '') || !SIDE.test(q.side || '')) throw bad('bad path or side');
     const buf = await readAt(q.path, q.side);

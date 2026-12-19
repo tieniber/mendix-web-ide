@@ -3,15 +3,14 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { decodeUnit } from '../bson.mjs';
+import { sameContent, splitResaved } from '../shared/changes.js';
+import { BlobReader } from '../shared/node/git.mjs';
+import { EMPTY_TREE, INDEX, WORKTREE, changedFiles, unitHistory } from '../shared/node/changes.mjs';
 import { MPR, ROOT } from '../project.mjs';
 import { bad } from './http.mjs';
 import { unitFile, loadIndex, kindOfType, isContainer, isHidden } from '../model.mjs';
-
-// git's own id for a file's content, so a review mark follows the exact version reviewed
-const blobSha = (buf) => crypto.createHash('sha1').update(`blob ${buf.length}\0`).update(buf).digest('hex');
 
 // ---------- running git ----------
 
@@ -46,7 +45,6 @@ async function revAt(iso) {
 // Everything that changed in a window of time: the commits in it, plus (when the window runs to
 // now) what is staged, or staged and unstaged. Before = the last commit before the window opens.
 
-const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 const ISO = /^\d{4}-\d\d-\d\dT[\d:.]+(Z|[+-]\d\d:?\d\d)?$/;
 const SIDE = /^([0-9a-f]{7,40}|INDEX|WORKTREE)$/;
 
@@ -65,16 +63,9 @@ async function dayDiff({ from, to, mode }) {
   if (!ISO.test(from) || (to && !ISO.test(to))) throw bad('from/to must be ISO times');
   const rev1 = async (before) => (await run('git', ['rev-list', '-1', `--before=${before}`, 'HEAD'])).stdout.trim();
   const base = (await rev1(from)) || EMPTY_TREE;
-  const headRev = to ? await rev1(to) : (await run('git', ['rev-parse', 'HEAD'])).stdout.trim();
-  const after = to || mode === 'commits' ? headRev : mode === 'staged' ? 'INDEX' : 'WORKTREE';
-  const diffArgs = after === 'INDEX' ? ['diff', '--cached', '--raw', '--no-abbrev', '--no-renames', base]
-    : after === 'WORKTREE' ? ['diff', '--raw', '--no-abbrev', '--no-renames', base]
-    : ['diff', '--raw', '--no-abbrev', '--no-renames', base, after];
-  const [names, untracked, log] = await Promise.all([
-    run('git', diffArgs, { timeout: 60000 }),
-    after === 'WORKTREE' ? run('git', ['ls-files', '--others', '--exclude-standard'], { timeout: 30000 }) : { stdout: '' },
-    base === EMPTY_TREE ? { stdout: '' } : run('git', ['log', '--format=%x1e%h%x09%cI%x09%s', '--name-only', `${base}..${headRev}`], { timeout: 60000 }),
-  ]);
+  const headSha = to ? await rev1(to) : await headRev();
+  const after = to || mode === 'commits' ? headSha : mode === 'staged' ? 'INDEX' : 'WORKTREE';
+  const log = base === EMPTY_TREE ? { stdout: '' } : await run('git', ['log', '--format=%x1e%h%x09%cI%x09%s', '--name-only', `${base}..${headSha}`], { timeout: 60000 });
   const commits = [];
   const byFile = new Map();
   for (const rec of log.stdout.split('\x1e').slice(1)) {
@@ -83,33 +74,32 @@ async function dayDiff({ from, to, mode }) {
     commits.push({ hash, at, subject });
     for (const f of files) if (f) (byFile.get(f) || byFile.set(f, []).get(f)).push(hash);
   }
-  // with the working tree, new files git does not track yet count too (an all-zero blob is read from disk)
-  const z = '0'.repeat(40);
-  const added = untracked.stdout.split('\n').filter(Boolean).map((p) => `:000000 100644 ${z} ${z} A\t${p}`).join('\n');
-  const { docs, files: all } = await rawDocs(names.stdout + '\n' + added, base, after, byFile);
-  const files = all.filter((f) => !NOISE.test(f.path));
-  return { from, to: to || null, mode: to ? 'commits' : mode, base: base === EMPTY_TREE ? null : base.slice(0, 12), before: base === EMPTY_TREE ? null : base, after, commits, docs, files };
+  const { docs, files, resaved } = await changes(base, after, byFile);
+  return { from, to: to || null, mode: to ? 'commits' : mode, base: base === EMPTY_TREE ? null : base.slice(0, 12), before: base === EMPTY_TREE ? null : base, after, commits, docs, files: files.filter((f) => !NOISE.test(f.path)), resaved };
 }
 
-// `git diff --raw` output → the model documents it touched (and the other files)
+// What differs between a commit and the other side (a commit, INDEX or WORKTREE): the model
+// documents, the other files, and apart from them the documents only saved again with the same
+// content (shared/changes.js).
 const PROJECT_DOCS = { settings: 'Settings', navigation: 'Navigation', projectsecurity: 'ProjectSecurity' };
-async function rawDocs(raw, base, after, byFile = new Map()) {
+async function changes(base, after, byFile = new Map()) {
+  // a project without git, or a day before its first commit: nothing to compare
+  if (!after || !(await headRev())) return { docs: [], files: [], resaved: [] };
+  return withReader((read) => changesWith(read, base, after, byFile));
+}
+async function changesWith(read, base, after, byFile) {
   const ix = loadIndex();
-  const docs = [], files = [];
-  for (const line of raw.split('\n')) {
-    // :100644 100644 <old blob> <new blob> M\t<path>; the new blob is all zeros for an unstaged change
-    const raw = /^:\d+ \d+ ([0-9a-f]+) ([0-9a-f]+) (\w)\d*\t(.*)$/.exec(line);
-    if (!raw) continue;
-    const [, , newBlob, st, rel] = raw;
-    let blob = /^0+$/.test(newBlob) ? null : newBlob;
-    if (!blob && st !== 'D') { try { blob = blobSha(fs.readFileSync(path.join(ROOT, rel))); } catch { /* gone */ } }
+  const listed = [], files = [];
+  for (const { path: rel, status, oldBlob, blob } of await changedFiles(ROOT, base, { INDEX, WORKTREE }[after] || after)) {
+    const commits = byFile.get(rel) || [];
     const m = /^mprcontents\/.*\/([0-9a-f-]{36})\.mxunit$/.exec(rel);
-    if (!m) { if (rel !== path.basename(MPR)) files.push({ path: rel, status: st, blob, commits: byFile.get(rel) || [] }); continue; }
+    if (!m) { if (rel !== path.basename(MPR)) files.push({ path: rel, status, blob, commits }); continue; }
     const id = m[1];
-    let u = ix.units.get(id);
-    let type = u?.type, name = u?.name, module = u?.module;
-    if (!u || st === 'D') {
-      const buf = await readAt(rel, st === 'D' ? base : after);
+    const u = ix.units.get(id);
+    let type = u?.type, name = u?.name;
+    const module = u?.module;
+    if (!u || status === 'D') {
+      const buf = status === 'D' ? await read(oldBlob) : after === 'WORKTREE' ? await readAt(rel, after) : await read(blob);
       try { const d = buf && decodeUnit(buf); type = d?.$Type; name = d?.Name ?? null; } catch { /* unreadable */ }
     }
     const kind = kindOfType(type);
@@ -117,10 +107,32 @@ async function rawDocs(raw, base, after, byFile = new Map()) {
     if (isContainer(type) || isHidden(type)) continue;
     // a unit with no name of its own goes by what it is: a module's security, the app's settings
     const label = kind === 'domainmodel' || kind === 'security' ? module : module && name ? `${module}.${name}` : name || (u && PROJECT_DOCS[kind]) || id;
-    docs.push({ id, path: rel, status: st, blob, kind, type, module: module || (u ? 'App' : '(no longer in the model)'), qn: label, commits: byFile.get(rel) || [] });
+    listed.push({ id, path: rel, status, blob, oldBlob, kind, type, module: module || (u ? 'App' : '(no longer in the model)'), qn: label, commits });
   }
-  docs.sort((a, b) => (a.module + a.qn).localeCompare(b.module + b.qn));
-  return { docs, files };
+  listed.sort((a, b) => (a.module + a.qn).localeCompare(b.module + b.qn));
+  const { changed, resaved } = await splitResaved(listed, (d) => sameBlobs(d, after, read));
+  const tidy = ({ oldBlob, ...d }) => d;
+  return { docs: changed.map(tidy), files, resaved: resaved.map(tidy) };
+}
+
+// one `git cat-file` for a whole comparison, started when the first blob is read
+async function withReader(job) {
+  let reader = null;
+  try { return await job((oid) => (reader ||= new BlobReader(ROOT)).read(oid)); } finally { reader?.close(); }
+}
+
+// whether two versions of a document hold the same content. Two blobs never change, so the answer
+// is kept: the phone asks for the uncommitted changes every few seconds.
+const compared = new Map();
+async function sameBlobs({ path: rel, oldBlob, blob }, after, read) {
+  const key = `${oldBlob} ${blob}`;
+  if (compared.has(key)) return compared.get(key);
+  // a file on disk is not in git's store yet
+  const [a, b] = await Promise.all([read(oldBlob), after === 'WORKTREE' ? readAt(rel, after) : read(blob)]);
+  const same = sameContent(decodeUnit(a), decodeUnit(b));
+  if (compared.size >= 5000) compared.clear();
+  compared.set(key, same);
+  return same;
 }
 
 // One commit: what it changed, before = its parent. The phone's review screen.
@@ -130,15 +142,14 @@ async function commitDiff(hash) {
   if (meta.code !== 0) throw bad(`no commit ${hash}`, 404);
   const [full, parents, at, subject, body = ''] = meta.stdout.trim().split('\t');
   const parent = parents.split(' ')[0] || EMPTY_TREE;
-  const names = await run('git', ['diff', '--raw', '--no-abbrev', '--no-renames', parent, full], { timeout: 60000 });
-  const { docs, files } = await rawDocs(names.stdout, parent, full);
-  return { hash: full, short: full.slice(0, 7), parent: parent === EMPTY_TREE ? null : parent, at, subject, flags: [...body.matchAll(/^Flag:\s*(F-[\w-]+)/gm)].map((m) => m[1]), docs, files };
+  const { docs, files, resaved } = await changes(parent, full);
+  return { hash: full, short: full.slice(0, 7), parent: parent === EMPTY_TREE ? null : parent, at, subject, flags: [...body.matchAll(/^Flag:\s*(F-[\w-]+)/gm)].map((m) => m[1]), docs, files, resaved };
 }
 
 // Recent commits that changed the model, newest first. `git log -- mprcontents` takes about two
 // seconds here, so the answer is kept until HEAD moves.
 let commitsCache = { head: '', list: null };
-const headRev = async () => (await run('git', ['rev-parse', 'HEAD'])).stdout.trim();
+const headRev = async () => (await run('git', ['rev-parse', '--verify', '-q', 'HEAD'])).stdout.trim();
 async function recentCommits(n = 40) {
   const head = await headRev();
   if (commitsCache.head === head && commitsCache.list) return commitsCache.list;
@@ -156,16 +167,57 @@ async function recentCommits(n = 40) {
 // commitDiff, so the phone can show a fix the agent applied but never committed.
 async function pendingDiff() {
   const head = await headRev();
-  const [names, untracked] = await Promise.all([
-    run('git', ['diff', '--raw', '--no-abbrev', '--no-renames', head], { timeout: 60000 }),
-    run('git', ['ls-files', '--others', '--exclude-standard'], { timeout: 30000 }),
-  ]);
-  // new files git does not track yet, in the same raw form (an all-zero blob is read from disk)
-  const z = '0'.repeat(40);
-  const added = untracked.stdout.split('\n').filter(Boolean).map((p) => `:000000 100644 ${z} ${z} A\t${p}`).join('\n');
-  const { docs, files } = await rawDocs(names.stdout + '\n' + added, head, 'WORKTREE');
+  const { docs, files, resaved } = await changes(head, 'WORKTREE');
   return { hash: 'WORKTREE', short: 'not committed', parent: head, at: new Date().toISOString(), subject: 'Not committed yet', flags: [], pending: true,
-    docs, files: files.filter((f) => !NOISE.test(f.path)) };
+    docs, files: files.filter((f) => !NOISE.test(f.path)), resaved };
+}
+
+// ---------- any two versions, and a document's history ----------
+
+// a branch, tag or commit as its id; what git cannot name is the caller's mistake
+async function commitOf(ref) {
+  const r = await run('git', ['rev-parse', '--verify', '-q', '--end-of-options', `${ref}^{commit}`]);
+  const sha = r.stdout.trim();
+  if (!ref || r.code !== 0 || !sha) throw bad(`${ref || 'nothing'} is not a branch, tag or commit here`, 404);
+  return sha;
+}
+
+// What to compare: the branches and tags (latest first) and the recent commits.
+async function versions() {
+  const refs = await run('git', ['for-each-ref', '--sort=-committerdate', '--count=200', '--format=%(refname)%09%(refname:short)', 'refs/heads', 'refs/remotes', 'refs/tags']);
+  const log = await run('git', ['log', '-n', '100', '--format=%H%x09%cI%x09%s', 'HEAD', '--']);
+  const of = { heads: [], remotes: [], tags: [] };
+  for (const l of refs.stdout.split('\n').filter(Boolean)) {
+    const [full, name] = l.split('\t');
+    if (!/^refs\/remotes\/.*\/HEAD$/.test(full)) of[full.split('/')[1]].push(name);
+  }
+  return { branches: [...of.heads, ...of.remotes], tags: of.tags, commits: log.stdout.split('\n').filter(Boolean).map((l) => { const [hash, at, subject] = l.split('\t'); return { hash, at, subject }; }) };
+}
+
+// Any two versions: a branch, tag or commit with another, or with WORKTREE, in the shape of
+// commitDiff. `split`: as a pull request does, from where the two parted, so what landed on the
+// base since is left out.
+async function compare({ base, head, split }) {
+  const from = await commitOf(base);
+  const to = head === 'WORKTREE' ? null : await commitOf(head);
+  const tip = to || await commitOf('HEAD');
+  const before = (split && (await run('git', ['merge-base', from, tip])).stdout.trim()) || from;
+  const after = to || 'WORKTREE';
+  const log = await run('git', ['log', '-n', '300', '--format=%h%x09%cI%x09%s', `${before}..${tip}`, '--'], { timeout: 60000 });
+  const { docs, files, resaved } = await changes(before, after);
+  return { hash: after, short: to ? to.slice(0, 7) : 'not committed', parent: before, split: before !== from,
+    commits: log.stdout.split('\n').filter(Boolean).map((l) => { const [hash, at, subject] = l.split('\t'); return { hash, at, subject }; }),
+    docs, files: files.filter((f) => !NOISE.test(f.path)), resaved };
+}
+
+// The versions of one document, oldest first: every commit that changed its file, and an
+// uncommitted change. `rel` is the unit's path.
+const HISTORY_MAX = 200;
+async function history(rel) {
+  const head = await headRev();
+  if (!head) return { versions: [], more: false };
+  const { versions: list, more } = await unitHistory(ROOT, rel, { head, worktree: true, max: HISTORY_MAX });
+  return { more, versions: list.map((v) => ({ ...v, rev: v.worktree ? 'WORKTREE' : v.rev, body: undefined, flags: [...(v.body || '').matchAll(/^Flag:\s*(F-[\w-]+)/gm)].map((m) => m[1]) })) };
 }
 
 // The documents the most recent model commits touched, newest first (the phone's Browse tab)
@@ -220,4 +272,4 @@ async function reviewable(rel, side) {
   return (await run('git', ['check-ignore', '-q', '--', rel])).code !== 0;
 }
 
-export { run, REV, SIDE, unitAtRev, revAt, readAt, dayDiff, commitDiff, recentCommits, pendingDiff, recentDocs, flagCommits, reviewable };
+export { run, REV, SIDE, unitAtRev, revAt, readAt, dayDiff, commitDiff, recentCommits, pendingDiff, recentDocs, versions, compare, history, flagCommits, reviewable };

@@ -7,10 +7,12 @@
 // base meanwhile is not part of the change. Nothing is checked out and nothing is written to the repo.
 import path from 'node:path';
 import { git } from './git.mjs';
-import { commitSide, worktreeSide, changedFiles, WORKTREE } from './source.mjs';
+import { commitSide, worktreeSide, WORKTREE } from './source.mjs';
+import { changedFiles } from '../../../shared/node/changes.mjs';
+import { sameContent, splitResaved } from '../../../shared/changes.js';
 import { loadModel, findMpr } from './model.mjs';
 import { kindOfType, PREVIEW_KINDS, DESCRIBE } from '../../../shared/kinds.js';
-import { decodeUnit } from './bson.mjs';
+import { decodeUnit } from '../../../bson.mjs';
 import { canon } from '../../../shared/canon.js';
 import { makeAnswers, mxcliVersion } from './answers.mjs';
 
@@ -95,7 +97,7 @@ export async function openReview(o) {
   // ---- what changed
   progress({ step: 'changes' });
   const docs = [], files = [];
-  for (const c of await changedFiles(repo, baseSide, headSide)) {
+  for (const c of await changedFiles(repo, baseSide.id, headSide.id)) {
     const { path: rel, status: st, blob } = c;
     if (rel === mprPath || rel === mprPath + '-wal' || rel === mprPath + '-shm') continue; // the unit index: its changes show as the units below
     if (!rel.startsWith(mH.contents + '/')) { files.push({ path: rel, status: st, blob }); continue; }
@@ -130,15 +132,13 @@ export async function openReview(o) {
   // ---- re-saved, not changed: a Mendix upgrade, or Studio Pro and mxcli writing a unit again,
   // rewrites its bytes (field order, new $IDs, empty lists for new fields) without changing it.
   // Compared by content, those leave the list; the page names them in one collapsed line.
-  const resaved = [];
+  let resaved = [];
   if (!o.showResaved) {
-    for (let i = docs.length - 1; i >= 0; i--) {
-      const d = docs[i];
-      progress({ step: 'compare', done: docs.length - 1 - i, total: docs.length });
-      if (d.status !== 'M') continue;
-      const same = await Promise.all([docAt(baseSide.id, d.path), docAt(headSide.id, d.path)]).then(([a, b]) => canon(a) === canon(b)).catch(() => false);
-      if (same) { resaved.unshift(d); docs.splice(i, 1); decoded.delete(`${baseSide.id}:${d.path}`); decoded.delete(`${headSide.id}:${d.path}`); }
-    }
+    const split = await splitResaved(docs, async (d) => sameContent(...await Promise.all([docAt(baseSide.id, d.path), docAt(headSide.id, d.path)])),
+      (done, total) => progress({ step: 'compare', done, total }));
+    resaved = split.resaved;
+    docs.splice(0, docs.length, ...split.changed);
+    for (const d of resaved) for (const s of [baseSide, headSide]) decoded.delete(`${s.id}:${d.path}`);
   }
   if (resaved.length) log(`${resaved.length} document(s) re-saved with no content change, left out of the list`);
 

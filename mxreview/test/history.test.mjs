@@ -11,7 +11,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import '../src/gen/quiet.mjs';
 import { openHistory } from '../src/gen/history.mjs';
-import { decodeUnit } from '../src/gen/bson.mjs';
+import { decodeUnit } from '../../bson.mjs';
 import { startServer } from '../src/server.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -170,7 +170,7 @@ test('the history page: a stop per version, each commit with what it changed', {
     await page.locator('#view .vis svg').first().waitFor();
     assert.match(await page.locator('.hs-cmp .cnt').textContent(), /[+−~]\d/, 'what the commit changed, counted');
     await page.locator('.seg-top button', { hasText: 'Text' }).click();
-    await page.locator('#view .ld').waitFor();
+    await page.locator('#view .ld').first().waitFor();
     // the oldest version: it created the document; the tab stays Text
     await page.keyboard.press('ArrowLeft');
     await page.locator('.hs-commit .cm-h', { hasText: 'Base model' }).waitFor();

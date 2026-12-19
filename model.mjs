@@ -267,10 +267,7 @@ export function unitFor(kind, qn) {
 }
 
 // Passwords in the project security unit are for the capture script only: a browser gets the unit without them.
-export function redact(doc) {
-  if (doc?.$Type !== 'Security$ProjectSecurity') return doc;
-  return { ...doc, ...('AdminPassword' in doc ? { AdminPassword: '•••' } : {}), DemoUsers: (doc.DemoUsers || []).map((d) => ({ ...d, Password: '•••' })) };
-}
+export { redact } from './shared/redact.js';
 
 // ---------- types (activity outputs) ----------
 
