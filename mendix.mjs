@@ -115,7 +115,7 @@ const VIEW = {
   workflow: (qn) => `(workflow-view ${ref(qn, 'Workflow')})`,
   navigation: () => '(navigation-view)',
   projectsecurity: () => '(security-view)',
-  security: (qn) => `(security-view '${qn.split('.')[0]})`,
+  modulesecurity: (qn) => `(security-view '${qn.split('.')[0]})`,
 };
 const STEPS = { microflow: 'Microflow', nanoflow: 'Nanoflow', rule: 'Rule' };
 export const hasView = (kind) => kind in VIEW;

@@ -8,7 +8,7 @@ import { widgetOutline } from '../../shared/text.js';
 import { esc } from '../../shared/util.js';
 import { LIVE } from '../../shared/flag-state.js';
 import { $, pt, api, ui } from './core.js';
-import { ICON, PREVIEWABLE, FLOWS, DIAGRAM } from './explorer.js';
+import { iconOf, PREVIEWABLE, FLOWS, DIAGRAM } from './explorer.js';
 import { projectTypes } from './panels.js';
 import { flags, flagOnDoc, flagSelected, drawPins, flagsInProps, renderFlags } from './flags.js';
 import { targetsOf, linksInProps, infoInProps, openAt, recordNav } from './links.js';
@@ -24,7 +24,7 @@ let active = null;
 const activeDoc = () => docs.get(active);
 
 const diagramKind = (n) => (n.type === 'entity' || n.type === 'association' ? 'domainmodel' : n.type);
-const editKind = (n) => (n.type === 'microflow' || n.type === 'nanoflow' ? 'mf' : diagramKind(n) === 'domainmodel' ? 'dm' : n.type === 'page' || n.type === 'snippet' ? 'pg' : null);
+const editKind = (n) => (FLOWS.has(n.type) ? 'mf' : diagramKind(n) === 'domainmodel' ? 'dm' : n.type === 'page' || n.type === 'snippet' ? 'pg' : null);
 const moduleOf = (d) => (d.node.qualifiedName || d.node.label).split('.')[0];
 
 const viewsOf = (n) => [...(PREVIEWABLE.has(n.type) ? ['preview'] : []), ...(DIAGRAM.has(n.type) ? ['diagram'] : []), ...(FLOWS.has(n.type) ? ['steps'] : []), 'mdl', 'json'];
@@ -37,7 +37,7 @@ async function openDoc(n, view = null) {
 
   d.tab = document.createElement('div');
   d.tab.className = 'tab';
-  d.tab.innerHTML = `<span class="ic" style="background:${(ICON[n.type] || [, '#94a3b8'])[1]};width:8px;height:8px;border-radius:2px;display:inline-block"></span><span class="name">${esc(n.label)}</span><button class="x" title="Close" aria-label="Close tab">×</button>`;
+  d.tab.innerHTML = `<span class="ic" style="background:${iconOf(n.type)[1]};width:8px;height:8px;border-radius:2px;display:inline-block"></span><span class="name">${esc(n.label)}</span><button class="x" title="Close" aria-label="Close tab">×</button>`;
   d.tab.addEventListener('click', (e) => (e.target.classList.contains('x') ? closeDoc(key) : activate(key)));
   $('#tabs').appendChild(d.tab);
 

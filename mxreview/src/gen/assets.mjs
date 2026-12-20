@@ -13,7 +13,7 @@ const ROOT = inSea ? null
   : typeof import.meta.url === 'string' ? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
   : __dirname; // eslint-disable-line no-undef -- CommonJS, in the bundle
 
-export const ASSETS = ['src/ui/review.css', 'src/ui/static.css', 'src/ui/picker.css', 'src/ui/dark.css', 'src/ui/theme.js', 'dist/ui.js', 'dist/picker.js', 'dist/history.js'];
+export const ASSETS = ['dist/review.css', 'src/ui/static.css', 'src/ui/picker.css', 'src/ui/dark.css', 'src/ui/theme.js', 'dist/ui.js', 'dist/picker.js', 'dist/history.js'];
 
 const cache = new Map();
 export async function asset(name) {
@@ -30,8 +30,9 @@ export async function asset(name) {
   return text;
 }
 
-// dist/*.js not built yet (a fresh checkout without npm run build): bundled now.
+// dist/ not built yet (a fresh checkout without npm run build): bundled now.
 async function bundleNow(name) {
+  if (name === 'dist/review.css') return fs.readFileSync(path.join(ROOT, '..', 'shared', 'review', 'review.css'), 'utf8');
   const entry = { 'dist/ui.js': 'src/ui/review.js', 'dist/picker.js': 'src/ui/picker.js', 'dist/history.js': 'src/ui/history.js' }[name];
   const esbuild = await import('esbuild');
   const r = await esbuild.build({ entryPoints: [path.join(ROOT, entry)], bundle: true, format: 'esm', write: false, minify: true, target: 'es2022' });

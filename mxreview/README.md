@@ -144,7 +144,9 @@ server answers. For a file, `src/gen/static.mjs` captures all the answers into a
 page; locally, `src/server.mjs` answers them as they are asked. `src/ui/review.js` is the review UI,
 `src/ui/picker.js` the version picker; `dist/` holds both prebuilt (`npm run build`).
 
-The diagrams, page previews, flow steps and comparisons are in `../shared/`, used by the web IDE too:
+The diagrams, page previews, flow steps and comparisons are in `../shared/`, and the review screen's
+cards, views, sheets and styles in `../shared/review/`. The web IDE uses them too (its phone version
+shows the same review), and `npm test` here drives both pages in a browser:
 run `npm run build` here after a change there, and both test suites.
 
 **What counts as changed.** A document whose file changed but whose content did not (fields

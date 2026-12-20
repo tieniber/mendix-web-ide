@@ -2,9 +2,9 @@ name: mxreview
 on:
   push:
     branches: [main]
-    paths: ['mxreview/**', 'shared/**', 'bson.mjs', '.github/workflows/mxreview-ci.yml']
+    paths: ['mxreview/**', 'shared/**', 'public/m/**', 'bson.mjs', '.github/workflows/mxreview-ci.yml']
   pull_request:
-    paths: ['mxreview/**', 'shared/**', 'bson.mjs', '.github/workflows/mxreview-ci.yml']
+    paths: ['mxreview/**', 'shared/**', 'public/m/**', 'bson.mjs', '.github/workflows/mxreview-ci.yml']
 permissions:
   contents: read
 defaults:

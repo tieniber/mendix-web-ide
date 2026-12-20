@@ -8,10 +8,10 @@
 import path from 'node:path';
 import { git } from './git.mjs';
 import { commitSide, worktreeSide, WORKTREE } from './source.mjs';
-import { changedFiles } from '../../../shared/node/changes.mjs';
+import { changedFiles, sortChanges } from '../../../shared/node/changes.mjs';
 import { sameContent, splitResaved } from '../../../shared/changes.js';
 import { loadModel, findMpr } from './model.mjs';
-import { kindOfType, PREVIEW_KINDS } from '../../../shared/kinds.js';
+import { PREVIEW_KINDS } from '../../../shared/kinds.js';
 import { decodeUnit } from '../../../bson.mjs';
 import { canon } from '../../../shared/canon.js';
 import { makeAnswers } from './answers.mjs';
@@ -96,22 +96,13 @@ export async function openReview(o) {
 
   // ---- what changed
   progress({ step: 'changes' });
-  const docs = [], files = [];
-  for (const c of await changedFiles(repo, baseSide.id, headSide.id)) {
-    const { path: rel, status: st, blob } = c;
-    if (rel === mprPath || rel === mprPath + '-wal' || rel === mprPath + '-shm') continue; // the unit index: its changes show as the units below
-    if (!rel.startsWith(mH.contents + '/')) { files.push({ path: rel, status: st, blob }); continue; }
-    if (!rel.endsWith('.mxunit')) continue;
-    const u = (st === 'D' ? mB : mH).byPath.get(rel) || mB.byPath.get(rel);
-    let type = u?.type, name = u?.name;
-    if (!type) {
-      // a unit file the index does not list: decode it to say what it is
-      try { const d = decodeUnit(await (st === 'D' ? baseSide : headSide).read(rel)); type = d.$Type; name = d.Name ?? null; } catch { type = '?'; }
-    }
-    if (CONTAINER.test(type || '')) continue;
-    const kind = u?.kind || kindOfType(type);
-    docs.push({ id: rel.split('/').pop().replace('.mxunit', ''), path: rel, status: st, blob, kind, type, module: u?.module || (u?.qn && !u.module ? '(App)' : '(no longer in the model)'), qn: u?.qn || name || rel });
-  }
+  const inModel = (f) => (f.status === 'D' ? mB : mH).byPath.get(f.path) || mB.byPath.get(f.path);
+  const sorted = await sortChanges(await changedFiles(repo, baseSide.id, headSide.id), {
+    mpr: mprPath, unitOf: (id, f) => inModel(f), skip: (type) => CONTAINER.test(type || ''),
+    read: (f) => (f.status === 'D' ? baseSide : headSide).read(f.path),
+  });
+  const files = sorted.files.map(({ path: p, status, blob }) => ({ path: p, status, blob }));
+  const docs = sorted.docs.map(({ unit: u, name, oldBlob, ...d }) => ({ ...d, module: u?.module || (u?.qn && !u.module ? '(App)' : '(no longer in the model)'), qn: u?.qn || name || d.path }));
   const order = (d) => (d.module === '(App)' ? '0' : '1') + d.module + '\u0000' + d.qn;
   docs.sort((a, b) => order(a).localeCompare(order(b)));
 

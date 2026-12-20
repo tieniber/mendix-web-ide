@@ -1,18 +1,20 @@
 // MxReview: a read-only review of the model changes between two versions of a Mendix app.
-// Forked from the toolkit web IDE's phone review (m/m.js). Its answers come by the same /api/...
-// URLs the web IDE asks its server for, so the renderers are unchanged. In a review file they were
+// The cards, views and sheets are shared with the phone IDE (shared/review/). Its answers come by the
+// same /api/... URLs the web IDE asks its server for. In a review file they were
 // captured by the generator (src/gen/static.mjs) into the block #mxr-data and nothing is fetched;
 // opened from the mxreview command, a local server (src/server.mjs) answers them as they are asked.
 import { setLanguage } from '../../../shared/language.js';
 import './device-prefs.js';
 import { badgeOf } from '../../../shared/kinds.js';
 import { esc, plural } from '../../../shared/util.js';
-import { on, sweepActs, sheetOpen } from './act.js';
-import { docBadge, countBadge, budgetNote, commitsHtml, setAsideHtml } from './summary.js';
-import { isSeen, setSeen, foldPref } from './prefs.js';
+import { on, openSheet, sweepActs, sheetOpen, handlerCount } from '../../../shared/review/act.js';
+import { docBadge, countBadge, docCardHtml, fileDoc, svg, STATUS_WORD } from '../../../shared/review/card.js';
+import { budgetNote, commitsHtml, setAsideHtml } from './summary.js';
+import { foldPref } from '../../../shared/review/fold.js';
+import { isSeen, setSeen } from './prefs.js';
 import { loadData, makeApi } from './data.js';
-import { makeViews, defaultMode, viewFor } from './views.js';
-import { flagSheet } from './sheets.js';
+import { makeViews, defaultMode, viewFor } from '../../../shared/review/views.js';
+import { flagSheet, closeButton } from '../../../shared/review/sheets.js';
 import { redact } from '../../../shared/redact.js';
 import { unitText } from '../../../shared/text.js';
 import { showProgress } from './progress.js';
@@ -20,6 +22,7 @@ import { showProgress } from './progress.js';
 const DATA = await loadData();
 const api = makeApi(DATA);
 const $app = document.getElementById('app');
+globalThis.mxreviewDebug = { handlers: handlerCount };
 // opened in the background (the Studio Pro extension): how far the reading has come, until it is read
 if (DATA.server?.progress) {
   await showProgress($app, DATA.server.progress, {
@@ -28,16 +31,11 @@ if (DATA.server?.progress) {
   });
 }
 
-
-const svg = (d, size = 20) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
-const I = { chev: 'M9 6l6 6-6 6', down: 'M6 9l6 6 6-6', up: 'M6 15l6-6 6 6' };
-
 // ---------------------------------------------------------------- the review state
 // open: the cards opened; mode: each card's tab; diffs: each card's drawn tab ({ html, count, mode });
 // vis: each card's live picture element, kept so it survives a redraw; unfolded: the folds opened
 // in each card's Steps; groups: the foldable groups open in the summary; query: the find box.
 const review = { data: null, open: new Set(), mode: new Map(), diffs: new Map(), vis: new Map(), unfolded: new Map(), groups: {}, query: '' };
-const fileDoc = (x) => ({ ...x, kind: 'file', qn: x.path, file: true });
 // cards are numbered: model documents from 0, other files from 1000
 const docAt = (i) => (i >= 1000 ? fileDoc(review.data.files[i - 1000]) : review.data.docs[i]);
 const allDocs = () => [...review.data.docs.map((d, i) => [d, i]), ...review.data.files.map((x, i) => [fileDoc(x), 1000 + i])];
@@ -70,12 +68,12 @@ function renderReview() {
   let mod = null;
   docs.forEach((d, i) => {
     if (d.module !== mod) { mod = d.module; h += `<div class="sec" data-sec="${esc(mod)}">${esc(mod)}</div>`; }
-    h += docCardHtml(d, i);
+    h += cardHtml(d, i);
   });
   if (!docs.length) h += '<div class="empty">No model documents changed.</div>';
   if (files.length) {
     h += `<div class="sec" data-sec="(files)">Other files · ${files.length}</div>`;
-    files.forEach((x, i) => { h += docCardHtml(fileDoc(x), 1000 + i); });
+    files.forEach((x, i) => { h += cardHtml(fileDoc(x), 1000 + i); });
   }
   h += setAsideHtml(c, review.groups);
   h += '</div>';
@@ -94,7 +92,7 @@ function renderCard(i) {
   if (!old) return renderReview();
   const d = docAt(i);
   const t = document.createElement('template');
-  t.innerHTML = docCardHtml(d, i).trim();
+  t.innerHTML = cardHtml(d, i).trim();
   const el = t.content.firstElementChild;
   el.hidden = old.hidden; // as the find box left it
   old.replaceWith(el);
@@ -140,24 +138,25 @@ document.addEventListener('keydown', (e) => {
 
 // ---------------------------------------------------------------- a document's card
 
-const STATUS_WORD = { A: 'added', M: 'changed', D: 'deleted' };
-function docCardHtml(d, i) {
-  const isOpen = review.open.has(i);
-  const diff = review.diffs.get(i);
-  const seen = isSeen(d);
+function cardHtml(d, i) {
+  const diff = review.diffs.get(i), seen = isSeen(d);
   const q = [d.qn, d.path, d.kind, d.module, badgeOf(d.kind)[0], STATUS_WORD[d.status]].filter(Boolean).join(' ').toLowerCase();
-  return `<div class="doc${seen ? ' seen' : ''}" id="doc-${i}" data-q="${esc(q)}" data-s="${esc(d.file ? '(files)' : d.module)}"><button class="h" aria-expanded="${isOpen}" ${on(() => { isOpen ? review.open.delete(i) : review.open.add(i); renderCard(i); })}>
-    ${d.file ? '<span class="dk" style="background:#64748b">F</span>' : docBadge(d.kind)}
-    <span class="b"><b>${esc(d.file ? d.path.split('/').pop() : d.qn)}</b><small>${esc(d.file ? d.path : d.kind)} · ${STATUS_WORD[d.status] || d.status}${d.notCaptured ? ' · <span style="color:#b45309">not captured</span>' : d.previewPartial ? ' · <span style="color:#b45309" title="The review hit its size limit: some layouts or snippets this page draws are placeholders">preview partial</span>' : ''}</small></span>
-    <span class="cnt">${diff ? diff.count : ''}</span><label class="seenbox" title="Mark seen: kept in this browser, per exact content" onclick="event.stopPropagation()"><input type="checkbox" data-seen="${i}" ${seen ? 'checked' : ''}> Seen</label><span class="chev">${svg(isOpen ? I.up : I.down, 18)}</span></button>
-    ${isOpen ? `<div class="body" id="diff-${i}">${flagger(d) ? `<div class="tools"><button class="btn" title="Leave a note on this document, for an agent or a colleague to act on" ${on(() => flagDoc(d))}>⚑ Flag this document</button></div>` : ''}${diff ? diff.html : '<div class="loading">Drawing…</div>'}</div>` : ''}
-  </div>`;
+  return docCardHtml(d, i, {
+    isOpen: review.open.has(i),
+    toggle: () => { review.open.delete(i) || review.open.add(i); renderCard(i); },
+    count: diff?.count,
+    cls: seen ? 'seen' : '',
+    attrs: `data-q="${esc(q)}" data-s="${esc(d.file ? '(files)' : d.module)}"`,
+    note: d.notCaptured ? ' · <span style="color:#b45309">not captured</span>' : d.previewPartial ? ' · <span style="color:#b45309" title="The review hit its size limit: some layouts or snippets this page draws are placeholders">preview partial</span>' : '',
+    side: `<label class="seenbox" title="Mark seen: kept in this browser, per exact content" onclick="event.stopPropagation()"><input type="checkbox" data-seen="${i}" ${seen ? 'checked' : ''}> Seen</label>`,
+    body: `${flagger(d) ? `<div class="tools"><button class="btn" title="Leave a note on this document, for an agent or a colleague to act on" ${on(() => flagDoc(d))}>⚑ Flag this document</button></div>` : ''}${diff ? diff.html : '<div class="loading">Drawing…</div>'}`,
+  });
 }
 
 // ---------------------------------------------------------------- a card's tabs
 // Every card has the same tabs where they apply: Preview (pages), the picture (named Structure
-// next to a Preview, Overview for the configuration documents) and Steps (flows) or Text. Flows
-// open on their steps, pages on the preview, the rest on the picture or text.
+// next to a Preview, Overview for the configuration documents) and Steps (flows) or Text. Pages open
+// on the preview, flows and the rest on the picture, or text where there is none.
 
 const views = makeViews({ api });
 const modeOf = (d, i) => review.mode.get(i) || defaultMode(d);
@@ -201,7 +200,7 @@ function flagger(d) {
       .catch(() => { throw new Error('MxReview is no longer running: start it again'); });
     const v = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(v.error || `the MxReview server answered ${r.status}`);
-    return v.id;
+    openSheet(`<h2>⚑ Flag raised</h2><div class="small mono">${esc(v.id)}</div><div class="small">Saved in the app's <code>docs/flags/</code>. It shows in the web IDE, and an agent picks it up with <code>/work-flags</code>.</div>${closeButton()}`);
   });
 }
 // the whole document: with its text as it is now (as it was, for a deleted one)

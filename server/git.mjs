@@ -7,7 +7,7 @@ import { execFile } from 'node:child_process';
 import { decodeUnit } from '../bson.mjs';
 import { sameContent, splitResaved } from '../shared/changes.js';
 import { BlobReader } from '../shared/node/git.mjs';
-import { EMPTY_TREE, INDEX, WORKTREE, changedFiles, unitHistory } from '../shared/node/changes.mjs';
+import { EMPTY_TREE, INDEX, WORKTREE, changedFiles, sortChanges, unitHistory } from '../shared/node/changes.mjs';
 import { MPR, ROOT } from '../project.mjs';
 import { bad } from './http.mjs';
 import { unitFile, loadIndex, kindOfType, isContainer, isHidden } from '../model.mjs';
@@ -89,26 +89,22 @@ async function changes(base, after, byFile = new Map()) {
 }
 async function changesWith(read, base, after, byFile) {
   const ix = loadIndex();
-  const listed = [], files = [];
-  for (const { path: rel, status, oldBlob, blob } of await changedFiles(ROOT, base, { INDEX, WORKTREE }[after] || after)) {
-    const commits = byFile.get(rel) || [];
-    const m = /^mprcontents\/.*\/([0-9a-f-]{36})\.mxunit$/.exec(rel);
-    if (!m) { if (rel !== path.basename(MPR)) files.push({ path: rel, status, blob, commits }); continue; }
-    const id = m[1];
-    const u = ix.units.get(id);
-    let type = u?.type, name = u?.name;
-    const module = u?.module;
-    if (!u || status === 'D') {
-      const buf = status === 'D' ? await read(oldBlob) : after === 'WORKTREE' ? await readAt(rel, after) : await read(blob);
-      try { const d = buf && decodeUnit(buf); type = d?.$Type; name = d?.Name ?? null; } catch { /* unreadable */ }
-    }
-    const kind = kindOfType(type);
-    // folders, modules and project-level units are containers, not documents
-    if (isContainer(type) || isHidden(type)) continue;
+  const list = await changedFiles(ROOT, base, { INDEX, WORKTREE }[after] || after);
+  const sorted = await sortChanges(list, {
+    mpr: path.basename(MPR),
+    // a deleted document is read as it was: the index has the model as it is now
+    unitOf: (id, f) => (f.status === 'D' ? null : ix.units.get(id)),
+    read: (f) => (f.status === 'D' ? read(f.oldBlob) : after === 'WORKTREE' ? readAt(f.path, after) : read(f.blob)),
+    skip: (type) => isContainer(type) || isHidden(type),
+  });
+  const commits = (f) => byFile.get(f.path) || [];
+  const files = sorted.files.map((f) => ({ path: f.path, status: f.status, blob: f.blob, commits: commits(f) }));
+  const listed = sorted.docs.map(({ unit, name, ...d }) => {
+    const u = unit || ix.units.get(d.id), module = u?.module;
     // a unit with no name of its own goes by what it is: a module's security, the app's settings
-    const label = kind === 'domainmodel' || kind === 'security' ? module : module && name ? `${module}.${name}` : name || (u && PROJECT_DOCS[kind]) || id;
-    listed.push({ id, path: rel, status, blob, oldBlob, kind, type, module: module || (u ? 'App' : '(no longer in the model)'), qn: label, commits });
-  }
+    const label = d.kind === 'domainmodel' || d.kind === 'modulesecurity' ? module : module && name ? `${module}.${name}` : name || (u && PROJECT_DOCS[d.kind]);
+    return { ...d, module: module || (u ? 'App' : '(no longer in the model)'), qn: label || d.id, commits: commits(d) };
+  });
   listed.sort((a, b) => (a.module + a.qn).localeCompare(b.module + b.qn));
   const { changed, resaved } = await splitResaved(listed, (d) => sameBlobs(d, after, read));
   const tidy = ({ oldBlob, ...d }) => d;

@@ -128,3 +128,9 @@ test('a unit written after the .mpr is found on the second look, and counts as a
   assert.equal(model.loadIndex().retryAt, null);
   fs.writeFileSync(file, good);
 });
+
+test('module security is found by its kind and by the one it had before 0.4.0', () => {
+  const now = model.unitFor('modulesecurity', 'Shop');
+  assert.equal(now.doc.$Type, 'Security$ModuleSecurity');
+  assert.equal(model.unitFor('security', 'Shop').id, now.id);
+});

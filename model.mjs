@@ -12,6 +12,7 @@ import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { decodeUnit, uuidFromLE } from './bson.mjs';
 import { MPR, ROOT } from './project.mjs';
+import { kindOfType } from './shared/kinds.js';
 
 export const CONTENTS = path.join(ROOT, 'mprcontents');
 export const unitFile = (id) => path.join(CONTENTS, id.slice(0, 2), id.slice(2, 4), id + '.mxunit');
@@ -19,20 +20,9 @@ export const unitHash = (buf) => crypto.createHash('sha1').update(buf).digest('h
 
 // ---------- kinds ----------
 //
-// A document's kind is the short word the IDE uses for its type in URLs, the tree and flags.
-// The few below have their own word; every other type is its name in lower case (Microflows$Rule
-// → rule, JavaActions$JavaAction → javaaction), so a new document type needs nothing here.
+// A document's kind is the short word used for its type in URLs, the tree and flags: shared/kinds.js.
 
-export const KIND_TO_TYPE = {
-  microflow: 'Microflows$Microflow', nanoflow: 'Microflows$Nanoflow', rule: 'Microflows$Rule',
-  page: 'Forms$Page', snippet: 'Forms$Snippet', layout: 'Forms$Layout',
-  buildingblock: 'Forms$BuildingBlock', pagetemplate: 'Forms$PageTemplate',
-  enumeration: 'Enumerations$Enumeration', constant: 'Constants$Constant',
-  domainmodel: 'DomainModels$DomainModel', navigation: 'Navigation$NavigationDocument',
-  settings: 'Settings$ProjectSettings', projectsecurity: 'Security$ProjectSecurity', security: 'Security$ModuleSecurity',
-};
-const TYPE_TO_KIND = Object.fromEntries(Object.entries(KIND_TO_TYPE).map(([k, v]) => [v, k]));
-export const kindOfType = (t) => TYPE_TO_KIND[t] || String(t || '?').split('$').pop().toLowerCase();
+export { kindOfType };
 
 // units that hold the project together but are not documents anyone opens
 const CONTAINERS = /^Projects\$(Folder|Module|ModuleImpl|Project|ProjectImpl)$/;
@@ -211,7 +201,7 @@ export function loadIndex() {
     u.kind = kindOfType(u.type);
     const qn = qnOf(u);
     if (u.type === 'DomainModels$DomainModel') byKey.set('domainmodel:' + u.module, u.id);
-    else if (u.type === 'Security$ModuleSecurity') byKey.set('security:' + u.module, u.id);
+    else if (u.type === 'Security$ModuleSecurity') byKey.set('modulesecurity:' + u.module, u.id);
     else if (qn && u.module) byKey.set(`${u.kind}:${qn}`, u.id);
     else if (['navigation', 'settings', 'projectsecurity'].includes(u.kind)) byKey.set(u.kind, u.id);
   }
@@ -252,7 +242,8 @@ function unitIdFor(kind, qn) {
   const ix = loadIndex();
   const mod = String(qn || '').split('.')[0];
   if (kind === 'domainmodel' || kind === 'entity' || kind === 'association') return ix.byKey.get('domainmodel:' + mod);
-  if (kind === 'modulerole' || kind === 'security') return ix.byKey.get('security:' + mod);
+  // 'security': what flags and links made before 0.4.0 call it
+  if (kind === 'modulerole' || kind === 'modulesecurity' || kind === 'security') return ix.byKey.get('modulesecurity:' + mod);
   if (kind === 'userrole' || kind === 'demouser' || kind === 'projectsecurity') return ix.byKey.get('projectsecurity');
   if (kind === 'navprofile' || kind === 'navigation') return ix.byKey.get('navigation');
   if (kind === 'settings') return ix.byKey.get('settings');
@@ -328,7 +319,7 @@ export function projectTree() {
     if (HIDDEN.test(u.type) || u.type === '?') return null;
     const below = () => {
       const all = (kids.get(u.id) || []).map(node).filter(Boolean);
-      const rank = (n) => (n.type === 'domainmodel' ? 0 : n.type === 'security' ? 1 : n.type === 'folder' ? 2 : 3);
+      const rank = (n) => (n.type === 'domainmodel' ? 0 : n.type === 'modulesecurity' ? 1 : n.type === 'folder' ? 2 : 3);
       return all.sort((a, b) => rank(a) - rank(b) || byLabel(a, b));
     };
     switch (u.type) {
@@ -343,7 +334,7 @@ export function projectTree() {
         return { type: 'domainmodel', label: 'Domain Model', qualifiedName: m, describable: true, children: [...ents, ...assocs] };
       }
       case 'Security$ModuleSecurity':
-        return { type: 'security', label: 'Security', children: (u.roles || []).map((r) => ({ type: 'modulerole', label: r, qualifiedName: `${u.module}.${r}`, describable: true })) };
+        return { type: 'modulesecurity', label: 'Security', children: (u.roles || []).map((r) => ({ type: 'modulerole', label: r, qualifiedName: `${u.module}.${r}`, describable: true })) };
       case 'Navigation$NavigationDocument':
         return { type: 'navigation', label: 'Navigation', qualifiedName: 'Navigation', describable: true, children: (u.profiles || []).map((p) => ({
           type: 'navprofile', label: p.name, qualifiedName: p.name, describable: true,
