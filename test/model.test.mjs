@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { makeProject, encodeUnit } from './fixture.mjs';
-import { decodeUnit } from '../bson.mjs';
+import { decodeUnit } from '../core/bson.mjs';
 
 const fx = makeProject();
 process.env.MXIDE_PROJECT = fx.mpr;

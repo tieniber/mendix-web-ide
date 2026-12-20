@@ -11,7 +11,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import '../src/gen/quiet.mjs';
 import { openHistory } from '../src/gen/history.mjs';
-import { decodeUnit } from '../../bson.mjs';
+import { decodeUnit } from '../../core/bson.mjs';
 import { startServer } from '../src/server.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));

@@ -15,8 +15,9 @@ It has its own dependencies, tests and releases; the IDE needs none of them.
 The two draw and compare documents with the same code, in `shared/`: plain ES modules with no build
 step and no dependencies, which the IDE serves as they are and MxReview bundles. The review screen
 itself (a document's card, its views, the sheets and their styles) is in `shared/review/`: the phone
-IDE and MxReview both show it. After a change in `shared/`, run `npm run build` in `mxreview/` and the
-tests of both.
+IDE and MxReview both show it. Both read the app with `core/`, which only runs on a server: the model on
+disk or at any version in git, what changed, and the flags. The app may be in a folder of a larger
+repository. After a change in either folder, run `npm run build` in `mxreview/` and the tests of both.
 
 ## Quick start
 
@@ -100,7 +101,7 @@ shows what is **on disk**:
 
 | Area | Source |
 |---|---|
-| App Explorer (filterable tree) | the `.mpr` index and each unit's name, read by the server (`model.mjs`) |
+| App Explorer (filterable tree) | the `.mpr` index and each unit's name, read by the server (`core/live.mjs`) |
 | Microflow / nanoflow diagram | the unit's BSON: object positions, sizes, flows (Bezier control vectors), loops, case labels |
 | Domain model diagram | entity locations, attributes (`NewType`), associations (connection points in %), cross-module associations |
 | Page / snippet / layout structure view | the widget tree in the BSON, including pluggable widgets |
@@ -322,7 +323,7 @@ The IDE checks the model's write stamp every 4 seconds. When the model has chang
 ## The storage format, briefly
 
 - `App.mpr` is a SQLite index. Its `Unit` table has `UnitID`, `ContainerID` and `ContainmentName` (UUIDs stored as little-endian GUID bytes), plus `ContentsHash`, which is the base64 SHA-256 of the unit file.
-- `mprcontents/ab/cd/<uuid>.mxunit` holds one BSON document per unit. Every object has `$Type` and `$ID`. Every array starts with an integer marker (1/2/3) before its items; `bson.mjs` strips it.
+- `mprcontents/ab/cd/<uuid>.mxunit` holds one BSON document per unit. Every object has `$Type` and `$ID`. Every array starts with an integer marker (1/2/3) before its items; `core/bson.mjs` strips it.
 - Within a document, objects reference each other by `$ID` (`OriginPointer`, `ChildPointer`). Across documents they use qualified names (`Form: 'MyModule.App_Default'`).
 - Microflow coordinates are object centres. Objects inside a loop are relative to the loop's top-left.
 - The System module is not stored in the project. It comes with the runtime.

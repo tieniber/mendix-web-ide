@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { decodeUnit } from '../bson.mjs';
+import { decodeUnit } from '../core/bson.mjs';
 import { loadIndex, unitFile, unitFor } from '../model.mjs';
 
 // ---------- who can access ----------

@@ -3,40 +3,29 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
-import { decodeUnit } from '../bson.mjs';
+import { decodeUnit } from '../core/bson.mjs';
 import { sameContent, splitResaved } from '../shared/changes.js';
-import { BlobReader } from '../shared/node/git.mjs';
-import { EMPTY_TREE, INDEX, WORKTREE, changedFiles, sortChanges, unitHistory } from '../shared/node/changes.mjs';
+import { BlobReader, tryGit } from '../core/git.mjs';
+import { INDEX, WORKTREE, readFileAt } from '../core/source.mjs';
+import { EMPTY_TREE, changedFiles, sortChanges, unitHistory } from '../core/changes.mjs';
 import { MPR, ROOT } from '../project.mjs';
 import { bad } from './http.mjs';
-import { unitFile, loadIndex, kindOfType, isContainer, isHidden } from '../model.mjs';
+import { docName, unitFile, loadIndex, kindOfType, isContainer, isHidden } from '../model.mjs';
 
-// ---------- running git ----------
-
-function run(cmd, argv, { timeout = 60000, cwd = ROOT } = {}) {
-  return new Promise((resolve) => {
-    execFile(cmd, argv, { cwd, timeout, maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
-      resolve({ code: err ? (err.code ?? 1) : 0, stdout: String(stdout), stderr: String(stderr) });
-    });
-  });
-}
+// Every path here is relative to the project's folder, which may be a folder of a larger repository:
+// only what is under it is the project's.
+const run = (argv, o) => tryGit(ROOT, argv, o);
 
 // ---------- history ----------
 
 const REV = /^[0-9a-f]{4,40}\^?$|^HEAD(~\d+)?$/;
 
 // the unit file as it was at a git revision (null when the unit did not exist then)
-function unitAtRev(id, rev) {
-  return new Promise((resolve) => {
-    const rel = path.relative(ROOT, unitFile(id)).split(path.sep).join('/');
-    execFile('git', ['show', `${rev}:${rel}`], { cwd: ROOT, encoding: 'buffer', maxBuffer: 64 * 1024 * 1024 }, (err, stdout) => resolve(err ? null : stdout));
-  });
-}
+const unitAtRev = (id, rev) => readFileAt(ROOT, rev, path.relative(ROOT, unitFile(id)).split(path.sep).join('/'));
 
 // the last commit at or before a time
 async function revAt(iso) {
-  const r = await run('git', ['rev-list', '-1', `--before=${iso}`, 'HEAD'], { timeout: 15000 });
+  const r = await run(['rev-list', '-1', `--before=${iso}`, 'HEAD'], { timeout: 15000 });
   return r.stdout.trim().slice(0, 12) || null;
 }
 
@@ -48,24 +37,20 @@ async function revAt(iso) {
 const ISO = /^\d{4}-\d\d-\d\dT[\d:.]+(Z|[+-]\d\d:?\d\d)?$/;
 const SIDE = /^([0-9a-f]{7,40}|INDEX|WORKTREE)$/;
 
-function readAt(rel, side) {
-  if (side === 'WORKTREE') {
-    try { return Promise.resolve(fs.readFileSync(path.join(ROOT, rel))); } catch { return Promise.resolve(null); }
-  }
-  const spec = side === 'INDEX' ? `:${rel}` : `${side}:${rel}`;
-  return new Promise((resolve) => execFile('git', ['show', spec], { cwd: ROOT, encoding: 'buffer', maxBuffer: 64 * 1024 * 1024 }, (err, out) => resolve(err ? null : out)));
-}
+// the two sides that are not a commit, as the pages name them
+const VERSION = { INDEX, WORKTREE };
+const readAt = (rel, side) => readFileAt(ROOT, VERSION[side] || side, rel);
 
 // bookkeeping, not changes to review: flag files, tool caches and test artifacts
 const NOISE = /^(\.mendix-cache\/|\.web-ide\/|docs\/flags\/|tests\/e2e\/artifacts\/)/;
 
 async function dayDiff({ from, to, mode }) {
   if (!ISO.test(from) || (to && !ISO.test(to))) throw bad('from/to must be ISO times');
-  const rev1 = async (before) => (await run('git', ['rev-list', '-1', `--before=${before}`, 'HEAD'])).stdout.trim();
+  const rev1 = async (before) => (await run(['rev-list', '-1', `--before=${before}`, 'HEAD'])).stdout.trim();
   const base = (await rev1(from)) || EMPTY_TREE;
   const headSha = to ? await rev1(to) : await headRev();
   const after = to || mode === 'commits' ? headSha : mode === 'staged' ? 'INDEX' : 'WORKTREE';
-  const log = base === EMPTY_TREE ? { stdout: '' } : await run('git', ['log', '--format=%x1e%h%x09%cI%x09%s', '--name-only', `${base}..${headSha}`], { timeout: 60000 });
+  const log = base === EMPTY_TREE ? { stdout: '' } : await run(['log', '--format=%x1e%h%x09%cI%x09%s', '--name-only', '--relative', `${base}..${headSha}`], { timeout: 60000 });
   const commits = [];
   const byFile = new Map();
   for (const rec of log.stdout.split('\x1e').slice(1)) {
@@ -81,7 +66,6 @@ async function dayDiff({ from, to, mode }) {
 // What differs between a commit and the other side (a commit, INDEX or WORKTREE): the model
 // documents, the other files, and apart from them the documents only saved again with the same
 // content (shared/changes.js).
-const PROJECT_DOCS = { settings: 'Settings', navigation: 'Navigation', projectsecurity: 'ProjectSecurity' };
 async function changes(base, after, byFile = new Map()) {
   // a project without git, or a day before its first commit: nothing to compare
   if (!after || !(await headRev())) return { docs: [], files: [], resaved: [] };
@@ -89,7 +73,7 @@ async function changes(base, after, byFile = new Map()) {
 }
 async function changesWith(read, base, after, byFile) {
   const ix = loadIndex();
-  const list = await changedFiles(ROOT, base, { INDEX, WORKTREE }[after] || after);
+  const list = await changedFiles(ROOT, base, VERSION[after] || after);
   const sorted = await sortChanges(list, {
     mpr: path.basename(MPR),
     // a deleted document is read as it was: the index has the model as it is now
@@ -101,9 +85,7 @@ async function changesWith(read, base, after, byFile) {
   const files = sorted.files.map((f) => ({ path: f.path, status: f.status, blob: f.blob, commits: commits(f) }));
   const listed = sorted.docs.map(({ unit, name, ...d }) => {
     const u = unit || ix.units.get(d.id), module = u?.module;
-    // a unit with no name of its own goes by what it is: a module's security, the app's settings
-    const label = d.kind === 'domainmodel' || d.kind === 'modulesecurity' ? module : module && name ? `${module}.${name}` : name || (u && PROJECT_DOCS[d.kind]);
-    return { ...d, module: module || (u ? 'App' : '(no longer in the model)'), qn: label || d.id, commits: commits(d) };
+    return { ...d, module: module || (u ? 'App' : '(no longer in the model)'), qn: docName({ type: d.type, module, name }) || d.id, commits: commits(d) };
   });
   listed.sort((a, b) => (a.module + a.qn).localeCompare(b.module + b.qn));
   const { changed, resaved } = await splitResaved(listed, (d) => sameBlobs(d, after, read));
@@ -134,7 +116,7 @@ async function sameBlobs({ path: rel, oldBlob, blob }, after, read) {
 // One commit: what it changed, before = its parent. The phone's review screen.
 async function commitDiff(hash) {
   if (!/^[0-9a-f]{7,40}$/.test(hash)) throw bad('not a commit hash');
-  const meta = await run('git', ['show', '-s', '--format=%H%x09%P%x09%cI%x09%s%x09%b', hash]);
+  const meta = await run(['show', '-s', '--format=%H%x09%P%x09%cI%x09%s%x09%b', hash]);
   if (meta.code !== 0) throw bad(`no commit ${hash}`, 404);
   const [full, parents, at, subject, body = ''] = meta.stdout.trim().split('\t');
   const parent = parents.split(' ')[0] || EMPTY_TREE;
@@ -145,11 +127,11 @@ async function commitDiff(hash) {
 // Recent commits that changed the model, newest first. `git log -- mprcontents` takes about two
 // seconds here, so the answer is kept until HEAD moves.
 let commitsCache = { head: '', list: null };
-const headRev = async () => (await run('git', ['rev-parse', '--verify', '-q', 'HEAD'])).stdout.trim();
+const headRev = async () => (await run(['rev-parse', '--verify', '-q', 'HEAD'])).stdout.trim();
 async function recentCommits(n = 40) {
   const head = await headRev();
   if (commitsCache.head === head && commitsCache.list) return commitsCache.list;
-  const r = await run('git', ['log', '-n', String(n), '--format=%x1e%h%x09%cI%x09%s%x09%b%x1f', '--name-only', '--', 'mprcontents'], { timeout: 30000 });
+  const r = await run(['log', '-n', String(n), '--format=%x1e%h%x09%cI%x09%s%x09%b%x1f', '--name-only', '--', 'mprcontents'], { timeout: 30000 });
   const list = r.stdout.split('\x1e').slice(1).map((rec) => {
     const [head, names = ''] = rec.split('\x1f');
     const [hash, at, subject, body = ''] = head.split('\t');
@@ -172,7 +154,7 @@ async function pendingDiff() {
 
 // a branch, tag or commit as its id; what git cannot name is the caller's mistake
 async function commitOf(ref) {
-  const r = await run('git', ['rev-parse', '--verify', '-q', '--end-of-options', `${ref}^{commit}`]);
+  const r = await run(['rev-parse', '--verify', '-q', '--end-of-options', `${ref}^{commit}`]);
   const sha = r.stdout.trim();
   if (!ref || r.code !== 0 || !sha) throw bad(`${ref || 'nothing'} is not a branch, tag or commit here`, 404);
   return sha;
@@ -180,8 +162,8 @@ async function commitOf(ref) {
 
 // What to compare: the branches and tags (latest first) and the recent commits.
 async function versions() {
-  const refs = await run('git', ['for-each-ref', '--sort=-committerdate', '--count=200', '--format=%(refname)%09%(refname:short)', 'refs/heads', 'refs/remotes', 'refs/tags']);
-  const log = await run('git', ['log', '-n', '100', '--format=%H%x09%cI%x09%s', 'HEAD', '--']);
+  const refs = await run(['for-each-ref', '--sort=-committerdate', '--count=200', '--format=%(refname)%09%(refname:short)', 'refs/heads', 'refs/remotes', 'refs/tags']);
+  const log = await run(['log', '-n', '100', '--format=%H%x09%cI%x09%s', 'HEAD', '--']);
   const of = { heads: [], remotes: [], tags: [] };
   for (const l of refs.stdout.split('\n').filter(Boolean)) {
     const [full, name] = l.split('\t');
@@ -197,9 +179,9 @@ async function compare({ base, head, split }) {
   const from = await commitOf(base);
   const to = head === 'WORKTREE' ? null : await commitOf(head);
   const tip = to || await commitOf('HEAD');
-  const before = (split && (await run('git', ['merge-base', from, tip])).stdout.trim()) || from;
+  const before = (split && (await run(['merge-base', from, tip])).stdout.trim()) || from;
   const after = to || 'WORKTREE';
-  const log = await run('git', ['log', '-n', '300', '--format=%h%x09%cI%x09%s', `${before}..${tip}`, '--'], { timeout: 60000 });
+  const log = await run(['log', '-n', '300', '--format=%h%x09%cI%x09%s', `${before}..${tip}`, '--'], { timeout: 60000 });
   const { docs, files, resaved } = await changes(before, after);
   return { hash: after, short: to ? to.slice(0, 7) : 'not committed', parent: before, split: before !== from,
     commits: log.stdout.split('\n').filter(Boolean).map((l) => { const [hash, at, subject] = l.split('\t'); return { hash, at, subject }; }),
@@ -221,7 +203,7 @@ let recentDocsCache = { head: '', list: null };
 async function recentDocs(n = 30) {
   const head = await headRev();
   if (recentDocsCache.head === head && recentDocsCache.list) return recentDocsCache.list;
-  const r = await run('git', ['log', '-n', '60', '--format=%x1e%h%x09%cI', '--name-only', '--', 'mprcontents'], { timeout: 30000 });
+  const r = await run(['log', '-n', '60', '--format=%x1e%h%x09%cI', '--name-only', '--', 'mprcontents'], { timeout: 30000 });
   const ix = loadIndex();
   const seen = new Map();
   for (const rec of r.stdout.split('\x1e').slice(1)) {
@@ -248,7 +230,7 @@ async function recentDocs(n = 30) {
 let commitCache = { at: 0, map: new Map() };
 async function flagCommits() {
   if (Date.now() - commitCache.at < 10000) return commitCache.map;
-  const r = await run('git', ['log', '-n', '2000', '--grep=^Flag: F-', '--format=%h%x09%cI%x09%s%x09%b%x1e'], { timeout: 15000 });
+  const r = await run(['log', '-n', '2000', '--grep=^Flag: F-', '--format=%h%x09%cI%x09%s%x09%b%x1e'], { timeout: 15000 });
   const map = new Map();
   for (const rec of r.stdout.split('\x1e')) {
     const [hash, at, subject, body = ''] = rec.trim().split('\t');
@@ -265,7 +247,7 @@ async function reviewable(rel, side) {
   if (!rel || rel.startsWith('..') || path.isAbsolute(rel) || /(^|[\\/])\.(git|web-ide)([\\/]|$)/.test(rel)) return false;
   if (side !== 'WORKTREE') return true;
   try { const real = fs.realpathSync(path.join(ROOT, rel)); if (real !== fs.realpathSync(ROOT) && !real.startsWith(fs.realpathSync(ROOT) + path.sep)) return false; } catch { return true; /* not there: nothing to leak */ }
-  return (await run('git', ['check-ignore', '-q', '--', rel])).code !== 0;
+  return (await run(['check-ignore', '-q', '--', rel])).code !== 0;
 }
 
-export { run, REV, SIDE, unitAtRev, revAt, readAt, dayDiff, commitDiff, recentCommits, pendingDiff, recentDocs, versions, compare, history, flagCommits, reviewable };
+export { REV, SIDE, unitAtRev, revAt, readAt, dayDiff, commitDiff, recentCommits, pendingDiff, recentDocs, versions, compare, history, flagCommits, reviewable };
