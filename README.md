@@ -13,8 +13,10 @@ model changes between any two versions, as a GitHub Action, a command, or a Stud
 It has its own dependencies, tests and releases; the IDE needs none of them.
 
 The two draw and compare documents with the same code, in `shared/`: plain ES modules with no build
-step and no dependencies, which the IDE serves as they are and MxReview bundles. After a change there,
-run `npm run build` in `mxreview/` and the tests of both.
+step and no dependencies, which the IDE serves as they are and MxReview bundles. The review screen
+itself (a document's card, its views, the sheets and their styles) is in `shared/review/`: the phone
+IDE and MxReview both show it. After a change in `shared/`, run `npm run build` in `mxreview/` and the
+tests of both.
 
 ## Quick start
 
@@ -345,18 +347,18 @@ npx github:tieniber/mendix-web-ide . --lan   # also listens on the LAN
   - The list polls every five seconds. A flag that turns needs-info or done raises a toast, and the tab title counts what is waiting.
 - **One page per flag.** Once a flag has a fix, its page reads top to bottom in the order you check it: what was asked; **The fix** (the agent's summary and the commit); **On screen** (below); **What changed**, the commit's documents inline (the commit carrying the flag's `Flag:` trailer; other files folded); and the **Conversation**, folded. **Looks good / Not quite** sit in a bar fixed to the bottom while the flag waits for your verdict. An open or in-progress flag shows its conversation and reply box instead. A commit opened from the Changes tab still has its own Review changes page, which links to the flags it resolves.
 - **Each changed document** is a card:
-  - The default view: **Steps** for microflows and nanoflows, **Preview** for pages, snippets and layouts (see Preview above), **Picture** for the domain model and enumerations, **Text** for the rest.
+  - The default view: **Steps** for microflows and nanoflows, **Preview** for pages, snippets and layouts (see Preview above), **Picture** for the domain model and enumerations, **Overview** for security, navigation and settings, **Text** for the rest.
   - **Picture** draws the change, with Before / Changes / After:
     - **Microflows and nanoflows** as their real diagram. New activities are green, changed ones amber, and removed ones are faded red ghosts drawn where they used to be. A ghost whose old place is now taken moves to a row under the flow. Pinch or −/Fit/+ to zoom; drag to pan.
     - **The domain model** as its diagram. Changed entities are boxed amber, new attributes are green, removed ones struck through in red, and a changed type reads `String → Integer`. Removed entities and associations are ghosts.
     - **Pages, snippets and layouts** as a phone-sized mock-up, with widgets coloured the same way and a banner when page-level settings changed.
     - **Enumerations** as their list of values, in order: name and caption. New values are green, removed ones struck through in red where they were, a changed caption reads `old → new`, and a value that moved is marked "moved" with its old and new position.
     - Tap any marked item for what changed: the expression, caption or setting, before and after.
-  - **Steps** (flows) is the step-list diff: added steps get a green bar, removed steps are struck through, changed steps get an amber bar with the old value. **Text** (everything else) is a line diff of the document's text.
+  - **Steps** (flows) is the step-list diff: added steps get a green bar, removed steps are struck through, changed steps get an amber bar with the old value. Runs of unchanged steps are folded (**Collapse unchanged steps** turns that off). **Text** (everything else) is a line diff of the document's text, with every stored property that changed under it.
   - **On screen** (flags raised from the running app): the tester's screenshot against the same address in the app after the fix, with a slider between them and the widgets the fix added or changed boxed in green (the flagged widget, dashed blue).
     - **Before** is the same spot photographed by a real browser (Playwright, as the tester if they are a demo user) the moment the flag arrives, so the two halves are like for like. The ⚑ button records where the tester was (open tabs, scroll offsets, the flagged widget's box); both pictures replay it. The tester's own html2canvas screenshot sits under "What the tester saw".
     - When the changed widgets are not on screen at that address (conditional visibility, a page reached by clicking), the after picture is still taken, unboxed, with a note, instead of nothing.
-    - A phone page left open reloads itself (when nothing is half-written) once the files in `public/m/` change, so an open home-screen app does not keep old code.
+    - A phone page left open reloads itself (when nothing is half-written) once the files in `public/m/` or `shared/` change, so an open home-screen app does not keep old code.
     - The after picture is taken automatically within 30 seconds of a done flag's commit appearing; **Capture now** / **Capture again** does it on demand (`POST /api/flags/<id>/capture`, allowed for a paired phone).
     - `capture.mjs` signs in as the tester if they are a demo user (else `MXIDE_CAPTURE_USER`, else a non-admin demo user) with that demo user's password from the model, opens the address at the tester's screen size, and saves `docs/flags/<id>.after.jpg`. When the flagged widget is not on the screen that address opens (a page with no address, or one the phone layout sends home), it taps its way there: first along the routes the model gives (the widgets that open the page, directly or through a nanoflow or microflow that shows it, such as the top bar's gear for Settings), then by trying the screen's own buttons a few taps deep. The note says which taps reached it. It uses whichever Playwright the machine has (`PW_DIR`, the project's `tests/e2e`, `~/Projects/*`), and the app at `--app-url`.
     - An address only reaches a page, not a tab, a scroll position or a popup. If none of the changed widgets is on the page it opens, there is no after picture and the card says so; the Structure tab still shows the change as a mock-up.

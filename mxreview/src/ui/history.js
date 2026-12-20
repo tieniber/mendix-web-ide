@@ -1,16 +1,16 @@
 // MxReview's history page: every version of one document, oldest to newest, on a scrubber. Each
 // stop shows that commit (its message, author, date) and what it changed in the document, drawn
-// with the review's own views (src/ui/views.js): compared with the version before it, or with any
+// with the review's own views (shared/review/views.js): compared with the version before it, or with any
 // version picked. Its answers come from the local server (src/gen/history.mjs).
 import { setLanguage } from '../../../shared/language.js';
 import './device-prefs.js';
 import { badgeOf } from '../../../shared/kinds.js';
 import { esc, plural } from '../../../shared/util.js';
-import { on, sweepActs, sheetOpen } from './act.js';
-import { docBadge, countBadge } from './summary.js';
-import { foldPref } from './prefs.js';
+import { on, sweepActs, sheetOpen } from '../../../shared/review/act.js';
+import { countBadge } from '../../../shared/review/card.js';
+import { foldPref } from '../../../shared/review/fold.js';
 import { loadData, makeApi } from './data.js';
-import { makeViews, defaultMode } from './views.js';
+import { makeViews, defaultMode } from '../../../shared/review/views.js';
 import { showProgress } from './progress.js';
 
 const DATA = await loadData();

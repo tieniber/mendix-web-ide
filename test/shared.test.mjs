@@ -9,6 +9,8 @@ import { previewDeps } from '../shared/deps.js';
 import { previewHtml } from '../shared/preview.js';
 import { buildSteps, domainText } from '../shared/steps.js';
 import { sameContent, splitResaved } from '../shared/changes.js';
+import { sortChanges } from '../shared/node/changes.mjs';
+import { encodeUnit } from './fixture.mjs';
 import { setLanguage, textOf } from '../shared/language.js';
 import { savedDevice, setDevicePrefs } from '../shared/device.js';
 
@@ -89,4 +91,20 @@ test('a document only saved again is told from one that changed; one that cannot
   const docs = [{ status: 'M', qn: 'same' }, { status: 'M', qn: 'other' }, { status: 'M', qn: 'broken' }, { status: 'A', qn: 'new' }];
   const { changed, resaved } = await splitResaved(docs, (d) => { if (d.qn === 'broken') throw new Error('x'); return d.qn !== 'other'; });
   assert.deepEqual([changed.map((d) => d.qn), resaved.map((d) => d.qn)], [['other', 'broken', 'new'], ['same']]);
+});
+
+test('changed files are sorted into documents and other files', async () => {
+  const id = (n) => `${String(n).repeat(8)}-0000-4000-8000-000000000000`;
+  const unit = (n) => `app/mprcontents/${String(n).repeat(2)}/${String(n).repeat(2)}/${id(n)}.mxunit`;
+  const f = (path, status = 'M') => ({ path, status, blob: 'b', oldBlob: 'a' });
+  const read = [];
+  const { docs, files } = await sortChanges([f('app/App.mpr'), f('app/App.mpr-wal'), f('app/mprcontents/mprname'), f(unit(1)), f(unit(2), 'D'), f(unit(3)), f(unit(4)), f('app/README.md'), f('other/mprcontents/x.txt')], {
+    mpr: 'app/App.mpr',
+    unitOf: (i) => ({ [id(1)]: { type: 'Security$ModuleSecurity', module: 'Shop' }, [id(3)]: { type: 'Projects$Folder', name: 'Flows' } })[i],
+    read: async (x) => { read.push(x.path); if (x.path === unit(4)) throw new Error('unreadable'); return encodeUnit({ $ID: id(2), $Type: 'Microflows$Microflow', Name: 'ACT_Old' }); },
+    skip: (t) => t === 'Projects$Folder',
+  });
+  assert.deepEqual(files.map((x) => x.path), ['app/README.md', 'other/mprcontents/x.txt']);
+  assert.deepEqual(docs.map((d) => [d.kind, d.name, d.status, d.unit?.module]), [['modulesecurity', null, 'M', 'Shop'], ['microflow', 'ACT_Old', 'D', undefined], ['?', null, 'M', undefined]]);
+  assert.deepEqual(read, [unit(2), unit(4)], 'only what the model does not know is read');
 });

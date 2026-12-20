@@ -1,7 +1,6 @@
-// A document's views, shared by the review page and the history page: Preview (pages), the picture
+// A document's views, compared: in MxReview's review and history pages, and in the phone IDE. Preview (pages), the picture
 // (named Structure next to a Preview, Overview for the configuration documents) and Steps (flows)
-// or Text, each comparing two versions of the document. Flows open on their steps, pages on the
-// preview, the rest on the picture or text.
+// or Text, each comparing two versions of the document.
 //
 // draw(d, c) gives { html, counts: { '+', '-', '~' }, el } for one card: el, a live picture, is
 // mounted where html has its .vis-mount. d: { path, kind, qn, file }. c, the card:
@@ -10,20 +9,20 @@
 //   mode           the tab: 'preview', 'picture', or Steps' and Text's 'diff' (Steps also 'before', 'after')
 //   unfolded       the folds opened in Steps
 //   setMode(m), openFold(key), switchFolding()   what the card's buttons do
-//   flag(what)     optional: flags a part of the document (sheets.js buttons)
-import { buildSteps, diffSteps, diffLines, foldSteps, FOLD_MIN } from '../../../shared/steps.js';
-import { flowVisual, domainVisual, pageVisual, enumVisual } from '../../../shared/visual.js';
-import { mountCompare } from '../../../shared/preview.js';
-import { pageDiff } from '../../../shared/pagetree.js';
-import { FLOW_KINDS, PREVIEW_KINDS, PICTURE_KINDS, viewOf } from '../../../shared/kinds.js';
-import { settingsVisual, navigationVisual, projectSecurityVisual, moduleSecurityVisual } from './config.js';
-import { canon, stable } from '../../../shared/canon.js';
-import { redact } from '../../../shared/redact.js';
-import { unitText } from '../../../shared/text.js';
-import { esc, oneLine, plural } from '../../../shared/util.js';
+//   flag(what), ask(step), link(qn), flagsOn(id)   optional: what the sheets offer (sheets.js)
+import { buildSteps, diffSteps, diffLines, foldSteps, FOLD_MIN } from '../steps.js';
+import { flowVisual, domainVisual, pageVisual, enumVisual } from '../visual.js';
+import { mountCompare } from '../preview.js';
+import { pageDiff } from '../pagetree.js';
+import { FLOW_KINDS, PREVIEW_KINDS, PICTURE_KINDS, viewOf } from '../kinds.js';
+import { settingsVisual, navigationVisual, projectSecurityVisual, moduleSecurityVisual } from './overviews.js';
+import { canon, stable } from '../canon.js';
+import { redact } from '../redact.js';
+import { unitText } from '../text.js';
+import { esc, oneLine, plural } from '../util.js';
 import { on } from './act.js';
 import { detailSheet, stepRow, widgetSheet } from './sheets.js';
-import { foldPref } from './prefs.js';
+import { foldPref } from './fold.js';
 
 const FLOWS = FLOW_KINDS, PV = PREVIEW_KINDS, PICTURE = PICTURE_KINDS;
 const enc = encodeURIComponent;
@@ -43,10 +42,11 @@ export function tabsHtml(d, c) {
   return `<div class="seg seg-top" role="tablist" style="position:static">${PV.has(d.kind) ? tab('preview', 'Preview') : ''}${tab('picture', picture)}${tab('diff', FLOWS.has(d.kind) ? 'Steps' : 'Text', c.mode !== 'picture' && c.mode !== 'preview')}</div>`;
 }
 
-export function makeViews({ api }) {
-  async function unitAt(path, side) {
-    try { return (await api(`/api/unitat?path=${enc(path)}&side=${side}`)).doc; } catch { return null; }
-  }
+// api(url) answers /api/unitat, /api/fileat and what the previews load. unitAt(path, side), optional:
+// a unit at one side, for a page that keeps the ones it has read.
+export function makeViews({ api, unitAt = async (path, side) => {
+  try { return (await api(`/api/unitat?path=${enc(path)}&side=${side}`)).doc; } catch { return null; }
+} }) {
   const unitsOf = (d, c) => Promise.all([c.before ? unitAt(d.path, c.before) : null, c.after ? unitAt(d.path, c.after) : null]);
 
   // Both versions of a document as text, made from the stored unit (shared/text.js), as the
@@ -71,14 +71,14 @@ export function makeViews({ api }) {
       const [bu, au] = await unitsOf(d, c);
       const el = document.createElement('div');
       el.className = 'pv-host';
-      const { counts: k } = mountCompare(el, { before: bu, after: au, kind: d.kind, api, revBefore: c.before, revAfter: c.after, layout: 'toggle', onPick: (id, side, ids) => widgetSheet(side === 'before' ? bu : au, id, ids, c.flag) });
+      const { counts: k } = mountCompare(el, { before: bu, after: au, kind: d.kind, api, revBefore: c.before, revAfter: c.after, layout: 'toggle', onPick: (id, side, ids) => widgetSheet(side === 'before' ? bu : au, id, ids, c) });
       // a changed widget may look the same (paging, a data source, an action): say what changed in it
       const wl = bu && au ? pageDiff(bu, au).widgets : [];
       if (wl.length) {
         const list = document.createElement('div');
         list.className = 'wchg';
         list.innerHTML = `<div class="small muted" style="padding:8px 4px 4px">Inside the changed widgets${wl.every((w) => !w.visible) ? ' (none of it shows in the picture)' : ''}:</div>` + wl.map((w, j) => `<button class="wrow" data-j="${j}"><b>${esc(w.name)}</b> <span class="muted">${esc(w.type)}</span><span class="dt">${esc(w.rows.slice(0, 3).map(([kk, b, a]) => `${kk}: ${oneLine(String(b ?? '—'), 30)} → ${oneLine(String(a ?? '—'), 30)}`).join(' · '))}${w.rows.length > 3 ? ` · ${w.rows.length - 3} more` : ''}</span></button>`).join('');
-        list.addEventListener('click', (e) => { const b = e.target.closest('.wrow'); if (b) { const w = wl[+b.dataset.j]; detailSheet({ title: w.name, kind: w.type, op: '~', rows: w.rows, element: w.element }, c.flag); } });
+        list.addEventListener('click', (e) => { const b = e.target.closest('.wrow'); if (b) { const w = wl[+b.dataset.j]; detailSheet({ title: w.name, kind: w.type, op: '~', rows: w.rows, element: w.element }, c); } });
         el.appendChild(list);
       }
       return { el, counts: k && { '+': k.added, '-': k.removed, '~': k.changed }, html: mount(c) };
@@ -87,7 +87,7 @@ export function makeViews({ api }) {
     // the document's own picture: a flow diagram, the domain model, a page's structure, an overview
     async picture(d, c) {
       const [bu, au] = await unitsOf(d, c);
-      const v = visualOf(d.kind)(bu, au, (x) => detailSheet(x, c.flag));
+      const v = visualOf(d.kind)(bu, au, (x) => detailSheet(x, c));
       return { el: v.el, counts: v.counts, html: mount(c) };
     },
 
@@ -108,7 +108,7 @@ export function makeViews({ api }) {
         ? `<label class="foldsw small"><input type="checkbox" ${foldPref() ? 'checked' : ''} ${on(c.switchFolding)}> Collapse unchanged steps</label>` : '';
       let html = `<div class="seg" role="tablist" style="position:static">${tabs}</div>${foldSwitch}<div class="steps">${rows.map((s) => (s.fold
         ? `<button class="step-fold" style="padding-left:${14 + s.depth * 20}px" ${on(() => c.openFold(s.key))}>⋯ ${plural(s.n, 'unchanged step')}<span class="muted"> · show</span></button>`
-        : stepRow(s, c.flag))).join('')}</div>`;
+        : stepRow(s, c))).join('')}</div>`;
       if (!changed) html += '<div class="loading">Only positions or layout changed: no step differs.</div>';
       return { counts, html };
     },

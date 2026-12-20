@@ -40,6 +40,14 @@ function shell({ modes, initial = 'changes', draw, counts, zoomable }) {
     svg.setAttribute('height', Math.round(sized.h * scale));
   };
   const fitScale = () => (sized ? Math.min(1, (stage.clientWidth - 4) / sized.w) : 1);
+  const openScale = () => (sized ? Math.max(fitScale(), Math.min(1, 0.55)) : 1); // readable; pan for the rest
+  // drawn before it is on the page, it has no width to fit. On a narrow screen, where every pixel of
+  // the width counts, it is fitted once it has one, unless zoomed by then.
+  const fitLater = () => {
+    const guess = scale;
+    const ro = new ResizeObserver(() => { if (!stage.clientWidth) return; ro.disconnect(); if (scale === guess) { scale = openScale(); apply(); } });
+    ro.observe(stage);
+  };
   const show = (m) => {
     mode = m; stage.dataset.mode = m;
     root.querySelectorAll('.vis-seg button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.m === m)));
@@ -47,7 +55,7 @@ function shell({ modes, initial = 'changes', draw, counts, zoomable }) {
     stage.replaceChildren(r.el);
     sized = r.size || null;
     if (zoomable) {
-      if (scale == null) scale = sized ? Math.max(fitScale(), Math.min(1, 0.55)) : 1; // readable; pan for the rest
+      if (scale == null) { scale = openScale(); if (sized && !stage.clientWidth && globalThis.matchMedia?.('(max-width: 600px)').matches) fitLater(); }
       apply();
     }
     {
@@ -506,7 +514,7 @@ export function enumVisual(B, A, onTap) {
   return { el: root, counts };
 }
 
-// the shell, count line and tap handling, for the configuration overviews (config.js)
+// the shell, count line and tap handling, for the configuration overviews (review/overviews.js)
 export { shell, countLine, tapper };
 
 export { OP_WORD };

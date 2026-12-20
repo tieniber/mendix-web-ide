@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { decodeUnit } from '../../bson.mjs';
 import { sameContent } from '../changes.js';
+import { kindOfType } from '../kinds.js';
 import { git, BlobReader } from './git.mjs';
 
 export const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
@@ -56,6 +57,30 @@ export async function changedFiles(repo, base, head) {
     else if (f.blob !== f.oldBlob) kept.push(f);
   }
   return kept.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+
+// changedFiles' answer sorted into model documents and other files: { docs, files }.
+//   mpr              the .mpr's path: it and its write-ahead log are left out, for what changed in
+//                    the index shows as the units
+//   unitOf(id, f)    what the caller's model knows of a changed unit: { type, name, module … }, or
+//                    nothing for one that is not in it (then the file itself says its type and name)
+//   read(f)          that file's content: as it was, for a deleted one
+//   skip(type)       the units that are not documents: folders, modules …
+// Each document: { id, path, status, blob, oldBlob, kind, type, name, unit (unitOf's answer) }.
+export async function sortChanges(changed, { mpr, unitOf, read, skip }) {
+  const dir = path.posix.dirname(mpr), contents = (dir === '.' ? '' : dir + '/') + 'mprcontents/';
+  const docs = [], files = [];
+  for (const f of changed) {
+    if (f.path === mpr || f.path === mpr + '-wal' || f.path === mpr + '-shm') continue;
+    if (!f.path.startsWith(contents)) { files.push(f); continue; }
+    const id = /\/([0-9a-f-]{36})\.mxunit$/.exec(f.path)?.[1];
+    if (!id) continue; // the format's own bookkeeping
+    const unit = unitOf(id, f) || null;
+    let type = unit?.type, name = unit?.name ?? null;
+    if (!type) { try { const d = decodeUnit(await read(f)); type = d.$Type; name = d.Name ?? null; } catch { type = '?'; } }
+    if (!skip(type)) docs.push({ id, path: f.path, status: f.status, blob: f.blob, oldBlob: f.oldBlob, kind: kindOfType(type), type, name, unit });
+  }
+  return { docs, files };
 }
 
 // Every version of a document, oldest first. In MPR v2 a document is one file whose name is its

@@ -1,24 +1,26 @@
 // Phone web IDE: an inbox for flags, a review of what the agent changed, and the model as step
 // lists. It talks to the same server as the desktop IDE; model writes stay on the desktop.
-import { buildSteps, diffSteps, diffLines, domainText, KINDS, oneLine } from '../../shared/steps.js';
-import { pageDiff } from '../../shared/pagetree.js';
+import { buildSteps, domainText } from '../../shared/steps.js';
 import { setLanguage } from '../../shared/language.js';
 import { setDevicePrefs } from '../../shared/device.js';
-import { flowVisual, domainVisual, pageVisual, enumVisual, OP_WORD } from '../../shared/visual.js';
-import { mountCompare, mountPreview } from '../../shared/preview.js';
-import { esc } from '../../shared/util.js';
+import { domainVisual, pageVisual, enumVisual } from '../../shared/visual.js';
+import { mountPreview } from '../../shared/preview.js';
+import { esc, oneLine, plural, short } from '../../shared/util.js';
+import { FLOW_KINDS as FLOWS, PREVIEW_KINDS as PV } from '../../shared/kinds.js';
+import { on, openSheet, closeSheet, sheetOpen, resetActs } from '../../shared/review/act.js';
+import { docBadge, docCardHtml, countBadge, fileDoc, svg, STATUS_WORD } from '../../shared/review/card.js';
+import { detailSheet, stepRow, widgetSheet, flagForm, flagSheet as flagSheetOf } from '../../shared/review/sheets.js';
+import { makeViews, defaultMode, viewFor } from '../../shared/review/views.js';
+import { foldPref } from '../../shared/review/fold.js';
 import { STATUS_LABEL, toReview, notClosed, stalled, attention as waiting, wantsPending, agentCount, flagState as sharedState } from '../../shared/flag-state.js';
-const PV = new Set(['page', 'snippet', 'layout']);
 
 // always the phone size here, whatever the desktop page last showed in this browser
 setDevicePrefs({ key: 'mxide.m.pvDevice', fallback: 'phone' });
 
 const $app = document.getElementById('app');
 const $tabs = document.getElementById('tabs');
-const $sheet = document.getElementById('sheet');
 const $toast = document.getElementById('toast');
 
-const short = (qn) => String(qn || '').split('.').pop();
 const enc = encodeURIComponent;
 
 // ---------------------------------------------------------------- plumbing
@@ -31,29 +33,11 @@ async function api(url, body) {
   return j;
 }
 
-// click handlers by key: a render registers them, delegation calls them
-let acts = new Map(), seq = 0;
-const on = (fn) => { const k = 'a' + (++seq); acts.set(k, fn); return `data-a="${k}"`; };
-document.addEventListener('click', (e) => {
-  const el = e.target.closest('[data-a]');
-  if (!el || !acts.has(el.dataset.a)) return;
-  e.preventDefault();
-  acts.get(el.dataset.a)(el, e);
-});
-
 let toastTimer;
 function toast(text) {
   $toast.textContent = text; $toast.hidden = false;
   clearTimeout(toastTimer); toastTimer = setTimeout(() => { $toast.hidden = true; }, 3500);
 }
-
-function openSheet(html) {
-  $sheet.innerHTML = `<div class="scrim" ${on(closeSheet)}></div><div class="panel" role="dialog" aria-modal="true"><div class="grip"></div>${html}</div>`;
-  $sheet.hidden = false;
-  $sheet.querySelector('textarea, input')?.focus({ preventScroll: true });
-}
-function closeSheet() { $sheet.hidden = true; $sheet.innerHTML = ''; }
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$sheet.hidden) closeSheet(); });
 
 const ago = (iso) => {
   const s = (Date.now() - Date.parse(iso)) / 1000;
@@ -65,16 +49,7 @@ const ago = (iso) => {
   return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 };
 
-const DOC_BADGE = {
-  microflow: ['MF', '#0ea5e9'], nanoflow: ['NF', '#06b6d4'], page: ['PG', '#7c3aed'], snippet: ['SN', '#a855f7'], layout: ['LY', '#8b5cf6'],
-  domainmodel: ['DM', '#16a34a'], entity: ['EN', '#16a34a'], association: ['AS', '#16a34a'], enumeration: ['EU', '#ca8a04'], constant: ['CO', '#64748b'],
-  settings: ['ST', '#344054'], navigation: ['NV', '#344054'], navprofile: ['NV', '#475467'], projectsecurity: ['SE', '#b42318'], userrole: ['UR', '#d92d20'], demouser: ['DU', '#f04438'],
-};
-const docBadge = (kind) => { const [t, c] = DOC_BADGE[kind] || [String(kind || '?').slice(0, 2).toUpperCase(), '#64748b']; return `<span class="dk" style="background:${c}">${esc(t)}</span>`; };
-const stepBadge = (k) => { const [t, bg, fg] = KINDS[k] || KINDS.other; return `<span class="badge" style="background:${bg};color:${fg}">${t}</span>`; };
-const FLOWS = new Set(['microflow', 'nanoflow']);
-const svg = (d, size = 20) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
-const I = { back: 'M15 6l-6 6 6 6', chev: 'M9 6l6 6-6 6', flag: 'M5 21V4h11l-2 4 2 4H5', down: 'M6 9l6 6 6-6', up: 'M6 15l6-6 6 6', ext: 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6' };
+const I = { back: 'M15 6l-6 6 6 6', chev: 'M9 6l6 6-6 6', flag: 'M5 21V4h11l-2 4 2 4H5', ext: 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6' };
 
 // ---------------------------------------------------------------- state and polling
 
@@ -89,7 +64,6 @@ function markRead(f) {
   seenMsgs[f.id] = agentCount(f);
   localStorage.setItem('mxm.seenMsgs', JSON.stringify(seenMsgs));
 }
-const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 const dayOf = (iso) => new Date(iso).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
 async function closeStuck(f) {
   await api(`/api/flags/${f.id}`, { status: 'done' });
@@ -126,7 +100,7 @@ async function refresh() {
     document.title = `${n ? `(${n}) ` : ''}Web IDE`;
     renderTabs();
     // re-render live views, but never under an open sheet or a half-written reply
-    const busy = !$sheet.hidden || [...document.querySelectorAll('textarea, input[type=text]')].some((t) => t.value.trim() || t === document.activeElement);
+    const busy = sheetOpen() || [...document.querySelectorAll('textarea, input[type=text]')].some((t) => t.value.trim() || t === document.activeElement);
     if (changed && !busy && /^(#\/?(inbox)?|#\/flag\/.*|#\/runs)?$/.test(location.hash)) route(true);
   } catch { /* offline for a moment: keep what is shown */ }
 }
@@ -136,7 +110,7 @@ setInterval(() => { if (!document.hidden) refresh(); }, 5000);
 async function checkUi() {
   try {
     const me = await (await fetch('/api/m/me')).json();
-    const busy = !$sheet.hidden || [...document.querySelectorAll('textarea, input[type=text]')].some((t) => t.value.trim());
+    const busy = sheetOpen() || [...document.querySelectorAll('textarea, input[type=text]')].some((t) => t.value.trim());
     if (state.ui && me.ui && me.ui !== state.ui && !busy) location.reload();
   } catch { /* offline */ }
 }
@@ -161,7 +135,7 @@ function renderTabs() {
   const cur = parseHash().parts[0] || 'inbox';
   const tab = { flag: 'inbox', review: 'changes', doc: 'browse' }[cur] || cur;
   const n = attention();
-  $tabs.innerHTML = TABS.map(([k, label, icon]) => `<a href="#/${k}" ${tab === k ? 'aria-current="page"' : ''}>${svg(icon, 22)}<span>${label}</span>${k === 'inbox' && n ? `<span class="n">${n}</span>` : ''}${k === 'runs' && state.agent.running ? '<span class="n">•</span>' : ''}</a>`).join('');
+  $tabs.innerHTML = TABS.map(([k, label, icon]) => `<a href="#/${k}" ${tab === k ? 'aria-current="page"' : ''}>${svg(icon, 22)}<span>${label}</span>${k === 'inbox' && n ? `<span class="n">${n}</span>` : ''}</a>`).join('');
 }
 
 // arrived on a document from another document or from Recent: Back returns there (browser history), not to Browse
@@ -180,7 +154,7 @@ let routeSeq = 0;
 async function route(soft = false) {
   const my = ++routeSeq;
   if (location.hash !== curHash) { prevHash = curHash; curHash = location.hash; }
-  if (!soft) { acts = new Map(); closeSheet(); if (state.paired) setTimeout(refresh, 0); }
+  if (!soft) { resetActs(); closeSheet(); if (state.paired) setTimeout(refresh, 0); }
   if (state.paired === false) return viewPair();
   const { parts, q } = parseHash();
   const [r, a, b] = parts;
@@ -188,7 +162,7 @@ async function route(soft = false) {
   $tabs.hidden = r === 'review' && !!q.flag;
   renderTabs();
   const scroll = soft ? window.scrollY : 0;
-  if (soft) acts = new Map();
+  if (soft) resetActs();
   try {
     if (r === 'flag' && a) await viewFlag(a, my);
     else if (r === 'review' && a && q.flag) location.replace(`#/flag/${q.flag}`); // a flag's changes live on its own page
@@ -296,24 +270,17 @@ function newFlagSheet() {
     <label class="l" for="nf-doc">About which document? Leave it empty for the whole app.</label>
     <input id="nf-doc" list="nf-docs" placeholder="MyModule.Overview, ACT_…, or empty" autocomplete="off" autocapitalize="off" style="height:44px;border:1px solid var(--line);border-radius:8px;padding:0 10px">
     <datalist id="nf-docs"></datalist>
-    <label class="l" for="fk">Kind</label>
-    <select id="fk" style="height:44px;border:1px solid var(--line);border-radius:8px;padding:0 8px;background:#fff"><option value="change">Change: make it do something different</option><option value="bug">Bug: it is wrong</option><option value="question">Question: explain or advise</option></select>
-    <label class="l" for="fn">What should be different? Write it as you would to a colleague.</label>
-    <textarea id="fn" rows="4"></textarea>
-    <button class="btn primary block" ${on(async () => {
-      const note = document.getElementById('fn').value.trim(); if (!note) return toast('Write a note first.');
+    ${flagForm(async ({ kind, note }) => {
       const qn = document.getElementById('nf-doc').value.trim();
       let doc;
       if (qn) {
         const n = flatTree().find((x) => x.qn === qn) || flatTree().find((x) => x.qn.toLowerCase() === qn.toLowerCase());
-        if (!n) return toast(`No document called ${qn}. Pick one from the list, or leave it empty.`);
+        if (!n) throw new Error(`No document called ${qn}. Pick one from the list, or leave it empty.`);
         doc = { type: n.type, qn: n.qn, module: n.qn.split('.')[0] };
       } else doc = { type: 'project', qn: state.project.replace(/\.mpr$/, '') };
-      try {
-        const fl = await api('/api/flags', { kind: document.getElementById('fk').value, note, anchor: { doc }, context: { from: 'phone' } });
-        closeSheet(); await refresh(); toast('Flag raised.'); location.hash = `#/flag/${fl.id}`;
-      } catch (e) { toast(e.message); }
-    })}>Raise flag</button>`);
+      const fl = await api('/api/flags', { kind, note, anchor: { doc }, context: { from: 'phone' } });
+      closeSheet(); await refresh(); toast('Flag raised.'); location.hash = `#/flag/${fl.id}`;
+    })}`);
 }
 
 // ---------------------------------------------------------------- flag detail
@@ -328,7 +295,7 @@ async function viewFlag(id, my) {
   if (!f) { $app.innerHTML = header('Flag', '', { back: '#/inbox' }) + '<div class="empty">This flag is gone.</div>'; return; }
   if (f.commit) {
     const hash = f.commit.hash;
-    if (review.hash !== hash) Object.assign(review, { hash, data: null, open: new Set(), mode: new Map(), diffs: new Map(), vis: new Map() });
+    if (review.hash !== hash) newReview({ hash });
     else review.diffs.clear();
     if (!review.data) {
       renderFlag(f); // everything but the change list, while the commit is read
@@ -341,7 +308,7 @@ async function viewFlag(id, my) {
     const fresh = review.hash === 'WORKTREE' && review.forFlag === f.id && Date.now() - review.readAt < 15000;
     if (!fresh) {
       const keep = review.hash === 'WORKTREE' && review.forFlag === f.id;
-      if (!keep) Object.assign(review, { hash: 'WORKTREE', forFlag: f.id, data: null, open: new Set(), mode: new Map(), diffs: new Map(), vis: new Map() });
+      if (!keep) newReview({ hash: 'WORKTREE', forFlag: f.id });
       if (!review.data) renderFlag(f);
       try {
         const d = await api('/api/m/pending');
@@ -399,12 +366,12 @@ function renderFlag(f) {
       else if (c.failed) h += '<div class="empty">Could not read the commit.</div>';
       else {
         if (!c.docs.length) h += '<div class="empty">No model documents changed in this commit.</div>';
-        c.docs.forEach((d, i) => { h += docCardHtml(d, i, f); });
+        c.docs.forEach((d, i) => { h += cardHtml(d, i, f); });
         h += resavedHtml(c);
         if (c.files.length) {
           const showFiles = review.open.has('files');
           h += `<div class="sec">Other files · ${c.files.length} <button ${on(() => { showFiles ? review.open.delete('files') : review.open.add('files'); renderFlag(f); })}>${showFiles ? 'Hide' : 'Show'}</button></div>`;
-          if (showFiles) c.files.forEach((x, i) => { h += docCardHtml({ ...x, kind: 'file', qn: x.path, file: true }, 1000 + i, f); });
+          if (showFiles) c.files.forEach((x, i) => { h += cardHtml(fileDoc(x), 1000 + i, f); });
         }
       }
     } else h += pendingHtml(f);
@@ -444,7 +411,7 @@ function renderFlag(f) {
   const c = review.data;
   if ((f.commit || (wantsPending(f) && review.hash === 'WORKTREE')) && c && !c.failed) {
     c.docs.forEach((d, i) => { if (review.open.has(i)) loadDiff(d, i, f); });
-    c.files.forEach((x, i) => { if (review.open.has(1000 + i)) loadDiff({ ...x, kind: 'file', qn: x.path, file: true }, 1000 + i, f); });
+    c.files.forEach((x, i) => { if (review.open.has(1000 + i)) loadDiff(fileDoc(x), 1000 + i, f); });
   }
 }
 
@@ -457,12 +424,12 @@ function pendingHtml(f) {
   if (c.failed) return h + '<div class="empty">Could not read the working tree.</div>';
   if (!c.docs.length && !c.files.length) return h + `<div class="pad small muted">No commit names this flag and nothing is changed but not committed: an answer, nothing to change, or a fix that went into another commit. ${f.context?.from === 'app' ? 'Check it in the app, or with the picture above.' : 'Check it in the app or the IDE.'}</div>`;
   h += `<div class="banner warn" style="margin:0 12px 8px;border-radius:10px">No commit names this flag yet. Below is everything changed but not committed in the project right now: the fix is probably here, perhaps next to other work. It is not safe until it is committed.</div>`;
-  c.docs.forEach((d, i) => { h += docCardHtml(d, i, f); });
+  c.docs.forEach((d, i) => { h += cardHtml(d, i, f); });
   h += resavedHtml(c);
   if (c.files.length) {
     const showFiles = review.open.has('files') || !c.docs.length;
     h += `<div class="sec">Other files · ${c.files.length} ${c.docs.length ? `<button ${on(() => { showFiles ? review.open.delete('files') : review.open.add('files'); renderFlag(f); })}>${showFiles ? 'Hide' : 'Show'}</button>` : ''}</div>`;
-    if (showFiles) c.files.forEach((x, i) => { h += docCardHtml({ ...x, kind: 'file', qn: x.path, file: true }, 1000 + i, f); });
+    if (showFiles) c.files.forEach((x, i) => { h += cardHtml(fileDoc(x), 1000 + i, f); });
   }
   return h;
 }
@@ -475,21 +442,19 @@ async function unitAt(path, side) {
   if (!docCache.has(k)) docCache.set(k, api(`/api/unitat?path=${enc(path)}&side=${side}`).then((r) => r.doc).catch(() => null));
   return docCache.get(k);
 }
-// any document as text: the server makes it from the unit as it was on that side
-async function textAt(d, side) {
-  if (!side) return '';
-  try { const r = await api(`/api/describeat?side=${side}&kind=${enc(d.kind)}&qn=${enc(d.qn)}&path=${enc(d.path)}`); if (r.ok) return r.text; } catch { /* nothing to show */ }
-  return '';
-}
 
-const review = { hash: null, data: null, open: new Set(), mode: new Map(), diffs: new Map(), vis: new Map() };
-const PICTURE = new Set(['microflow', 'nanoflow', 'domainmodel', 'page', 'snippet', 'layout', 'enumeration']);
-// flows open on their steps, pages on the preview, the rest on the picture or text
-const defaultMode = (d) => (d.file ? 'diff' : PV.has(d.kind) ? 'preview' : PICTURE.has(d.kind) && !FLOWS.has(d.kind) ? 'picture' : 'diff');
+// open: the cards opened; mode: each card's tab; diffs: each card's drawn tab; vis: each card's live
+// picture, kept over a redraw; unfolded: the folds opened in each card's Steps
+const review = {};
+const newReview = (o) => Object.assign(review, { hash: null, forFlag: null, data: null, open: new Set(), mode: new Map(), diffs: new Map(), vis: new Map(), unfolded: new Map(), ...o });
+newReview();
+// a small screen: flows open on their steps, not the diagram
+const modeOf = (d, i) => review.mode.get(i) || (FLOWS.has(d.kind) ? 'diff' : defaultMode(d));
+const views = makeViews({ api, unitAt });
 
 async function viewReview(hash, flagId, my) {
   const f = flagId ? state.flags.find((x) => x.id === flagId) : null;
-  if (review.hash !== hash) Object.assign(review, { hash, data: null, open: new Set(), mode: new Map(), diffs: new Map(), vis: new Map() });
+  if (review.hash !== hash) newReview({ hash });
   else review.diffs.clear(); // their buttons belonged to the last render
   if (!review.data) {
     $app.innerHTML = header('Review changes', `commit ${hash.slice(0, 7)}`, { back: f ? `#/flag/${f.id}` : '#/changes' }) + '<div class="loading">Reading the commit…</div>';
@@ -525,11 +490,11 @@ function renderReview(f) {
   }
   h += '<div class="sec">What changed</div>';
   if (!docs.length) h += '<div class="empty">No model documents changed in this commit.</div>';
-  docs.forEach((d, i) => { h += docCardHtml(d, i, f); });
+  docs.forEach((d, i) => { h += cardHtml(d, i, f); });
   h += resavedHtml(c);
   if (files.length) {
     h += `<div class="sec">Other files · ${files.length}</div>`;
-    files.forEach((x, i) => { h += docCardHtml({ ...x, kind: 'file', qn: x.path, file: true }, 1000 + i, f); });
+    files.forEach((x, i) => { h += cardHtml(fileDoc(x), 1000 + i, f); });
   }
   h += '</div>';
   if (f && f.status === 'done' && !f.reviewed) {
@@ -539,7 +504,7 @@ function renderReview(f) {
   for (const m of $app.querySelectorAll('.vis-mount')) { const v = review.vis.get(Number(m.dataset.i)); if (v) m.appendChild(v); }
   // load the diffs of open cards
   docs.forEach((d, i) => { if (review.open.has(i)) loadDiff(d, i, f); });
-  files.forEach((x, i) => { if (review.open.has(1000 + i)) loadDiff({ ...x, kind: 'file', qn: x.path, file: true }, 1000 + i, f); });
+  files.forEach((x, i) => { if (review.open.has(1000 + i)) loadDiff(fileDoc(x), 1000 + i, f); });
 }
 
 // The screen before and after the fix, with a slider between them. "Before" is the same spot
@@ -589,93 +554,47 @@ document.addEventListener('input', (e) => {
   if (r) r.previousElementSibling?.style.setProperty('--pos', r.value + '%');
 });
 
-const STATUS_WORD = { A: 'added', M: 'changed', D: 'deleted' };
-function docCardHtml(d, i, f) {
-  const isOpen = review.open.has(i);
+function cardHtml(d, i, f) {
   const diff = review.diffs.get(i);
-  const count = diff ? diff.count : '';
-  return `<div class="doc"><button class="h" aria-expanded="${isOpen}" ${on(() => { isOpen ? review.open.delete(i) : review.open.add(i); renderReview(f); })}>
-    ${d.file ? '<span class="dk" style="background:#64748b">F</span>' : docBadge(d.kind)}
-    <span class="b"><b>${esc(d.file ? d.path.split('/').pop() : d.qn)}</b><small>${esc(d.file ? d.path : d.kind)} · ${STATUS_WORD[d.status] || d.status}</small></span>
-    <span class="cnt">${count}</span><span class="chev">${svg(isOpen ? I.up : I.down, 18)}</span></button>
-    ${isOpen ? `<div class="body" id="diff-${i}">${diff ? diff.html : '<div class="loading">Loading the diff… (the first look at a revision unpacks the model, a few seconds)</div>'}</div>` : ''}
-  </div>`;
+  return docCardHtml(d, i, {
+    isOpen: review.open.has(i),
+    toggle: () => { review.open.delete(i) || review.open.add(i); renderReview(f); },
+    count: diff?.count,
+    body: diff ? diff.html : '<div class="loading">Loading the diff… (the first look at a revision unpacks the model, a few seconds)</div>',
+  });
 }
 
 async function loadDiff(d, i, f) {
-  if (review.diffs.has(i) && review.diffs.get(i).mode === (review.mode.get(i) || defaultMode(d))) return;
+  const mode = modeOf(d, i);
+  if (review.diffs.get(i)?.mode === mode) return;
   const c = review.data;
-  const before = d.status === 'A' ? null : c.parent, after = d.status === 'D' ? null : c.hash;
-  const mode = review.mode.get(i) || defaultMode(d);
-  let html = '', count = '';
-  const setMode = (m) => on(() => { review.mode.set(i, m); review.diffs.delete(i); loadDiff(d, i, f); });
-  const top = PICTURE.has(d.kind) && !d.file
-    ? `<div class="seg seg-top" role="tablist" style="position:static">${PV.has(d.kind) ? `<button role="tab" aria-selected="${mode === 'preview'}" ${setMode('preview')}>Preview</button>` : ''}<button role="tab" aria-selected="${mode === 'picture'}" ${setMode('picture')}>${PV.has(d.kind) ? 'Structure' : 'Picture'}</button><button role="tab" aria-selected="${mode !== 'picture' && mode !== 'preview'}" ${setMode('diff')}>${FLOWS.has(d.kind) ? 'Steps' : 'Text'}</button></div>` : '';
-  try {
-    if (mode === 'preview') {
-      // the page drawn in the app's theme, before and after, changed widgets outlined
-      const [bu, au] = await Promise.all([before ? unitAt(d.path, before) : null, after ? unitAt(d.path, after) : null]);
-      const el = document.createElement('div');
-      el.className = 'pv-host';
-      const { counts: k } = mountCompare(el, { before: bu, after: au, kind: d.kind, api, revBefore: before, revAfter: after, layout: 'toggle', device: 'phone', onPick: (id, side, ids) => widgetSheet(side === 'before' ? bu : au, id, ids) });
-      // a changed widget may look the same (paging, a data source, an action): say what changed in it
-      const wl = pageDiff(bu, au).widgets;
-      if (wl.length) {
-        const list = document.createElement('div');
-        list.className = 'wchg';
-        list.innerHTML = `<div class="small muted" style="padding:8px 4px 4px">Inside the changed widgets${wl.every((w) => !w.visible) ? ' (none of it shows in the picture)' : ''}:</div>` + wl.map((w, j) => `<button class="wrow" data-j="${j}"><b>${esc(w.name)}</b> <span class="muted">${esc(w.type)}</span><span class="dt">${esc(w.rows.slice(0, 3).map(([kk, b, a]) => `${kk}: ${oneLine(String(b ?? '—'), 30)} → ${oneLine(String(a ?? '—'), 30)}`).join(' · '))}${w.rows.length > 3 ? ` · ${w.rows.length - 3} more` : ''}</span></button>`).join('');
-        list.addEventListener('click', (e) => { const b = e.target.closest('.wrow'); if (b) { const w = wl[+b.dataset.j]; detailSheet({ title: w.name, kind: w.type, op: '~', rows: w.rows }); } });
-        el.appendChild(list);
-      }
-      review.vis.set(i, el);
-      count = k ? `${k.added ? `<span class="plus">+${k.added}</span> ` : ''}${k.removed ? `<span class="minus">−${k.removed}</span> ` : ''}${k.changed ? `<span class="tilde">~${k.changed}</span>` : ''}` : '';
-      html = top + `<div class="vis-mount" data-i="${i}"></div>`;
-    } else if (mode === 'picture') {
-      const [bu, au] = await Promise.all([before ? unitAt(d.path, before) : null, after ? unitAt(d.path, after) : null]);
-      const v = (FLOWS.has(d.kind) ? flowVisual : d.kind === 'domainmodel' ? domainVisual : d.kind === 'enumeration' ? enumVisual : pageVisual)(bu, au, (x) => (x.step ? stepSheet(x.step, { review: { d, f, c } }) : detailSheet(x)));
-      review.vis.set(i, v.el);
-      const k = v.counts || {};
-      count = `${k['+'] ? `<span class="plus">+${k['+']}</span> ` : ''}${k['-'] ? `<span class="minus">−${k['-']}</span> ` : ''}${k['~'] ? `<span class="tilde">~${k['~']}</span>` : ''}`;
-      html = top + `<div class="vis-mount" data-i="${i}"></div>`;
-    } else if (FLOWS.has(d.kind)) {
-      const [bu, au] = await Promise.all([before ? unitAt(d.path, before) : null, after ? unitAt(d.path, after) : null]);
-      const ds = diffSteps(buildSteps(bu), buildSteps(au));
-      const add = ds.filter((s) => s.op === '+').length, del = ds.filter((s) => s.op === '-').length, chg = ds.filter((s) => s.op === '~').length;
-      count = `${add ? `<span class="plus">+${add}</span> ` : ''}${del ? `<span class="minus">−${del}</span> ` : ''}${chg ? `<span class="tilde">~${chg}</span>` : ''}`;
-      const shown = mode === 'diff' ? ds : mode === 'before' ? ds.filter((s) => s.op !== '+').map((s) => (s.op === '~' ? { ...s.before, op: '' } : { ...s, op: '' })) : ds.filter((s) => s.op !== '-').map((s) => ({ ...s, op: '' }));
-      const tabs = ['diff', 'before', 'after'].map((m) => `<button role="tab" aria-selected="${mode === m}" ${on(() => { review.mode.set(i, m); review.diffs.delete(i); loadDiff(d, i, f); })}>${m[0].toUpperCase() + m.slice(1)}</button>`).join('');
-      html = top + `<div class="seg" role="tablist" style="position:static">${tabs}</div><div class="steps">${shown.map((s) => stepRow(s, { review: { d, f, c } })).join('')}</div>`;
-      if (!ds.some((s) => s.op)) html += '<div class="loading">Only positions or layout changed: no step differs.</div>';
-    } else {
-      let a, b;
-      if (d.file) {
-        const [x, y] = await Promise.all([before ? api(`/api/fileat?path=${enc(d.path)}&side=${before}`) : { text: '' }, after ? api(`/api/fileat?path=${enc(d.path)}&side=${after}`) : { text: '' }]);
-        if (x.binary || y.binary) { html = '<div class="loading">A binary file.</div>'; }
-        a = x.text || ''; b = y.text || '';
-      } else [a, b] = await Promise.all([textAt(d, before), textAt(d, after)]);
-      if (!html) {
-        const lines = diffLines(a, b);
-        const add = lines.filter((l) => l.op === '+').length, del = lines.filter((l) => l.op === '-').length;
-        count = `${add ? `<span class="plus">+${add}</span> ` : ''}${del ? `<span class="minus">−${del}</span>` : ''}`;
-        html = top + `<div class="ld">${lines.map((l) => `<div class="${{ '+': 'a', '-': 'd', fold: 'f', '': '' }[l.op] ?? ''}">${esc(l.text) || ' '}</div>`).join('')}</div>`;
-      }
-    }
-    if (!d.file) html += `<div class="tools">${d.status !== 'D' ? `<a class="btn" href="#/doc/${enc(d.kind)}/${enc(d.qn)}">Open</a>` : ''}<button class="btn" ${on(() => flagSheet({ doc: { type: d.kind, qn: d.qn, module: d.module } }, { label: d.qn, context: reviewContext(c), title: 'Flag this document' }))}>${svg(I.flag, 16)} Flag</button></div>`;
-  } catch (e) { html = `<div class="loading">Could not load the diff: ${esc(e.message)}</div>`; }
-  review.diffs.set(i, { html, count, mode });
+  const again = () => { review.diffs.delete(i); loadDiff(d, i, f); };
+  const doc = { type: d.kind, qn: d.qn, module: d.module };
+  loadTree().catch(() => {}); // what the sheets can link to
+  const r = await views.draw(d, {
+    key: i, mode, before: d.status === 'A' ? null : c.parent, after: d.status === 'D' ? null : c.hash,
+    unfolded: review.unfolded.get(i),
+    setMode: (m) => { review.mode.set(i, m); again(); },
+    openFold: (key) => { if (!review.unfolded.has(i)) review.unfolded.set(i, new Set()); review.unfolded.get(i).add(key); again(); },
+    // the switch holds for every flow: their Changes tabs are drawn again
+    switchFolding: () => {
+      foldPref(!foldPref()); review.unfolded.clear();
+      for (const [j, x] of [...review.diffs]) if (j < 1000 && x.mode === 'diff' && viewFor(c.docs[j], 'diff') === 'steps') review.diffs.delete(j);
+      renderReview(f);
+    },
+    flag: (what) => flagSheet({ doc, element: what.element || null }, { label: `${short(d.qn)} › ${what.label}`, context: reviewContext(c), snapshot: what.snapshot }),
+    ask: (s) => askAbout(doc, s), link: docLink,
+  });
+  if (review.data !== c || modeOf(d, i) !== mode) return; // another review, or another tab, was opened meanwhile
+  let html = r.html;
+  if (!d.file) html += `<div class="tools">${d.status !== 'D' ? `<a class="btn" href="#/doc/${enc(d.kind)}/${enc(d.qn)}">Open</a>` : ''}<button class="btn" ${on(() => flagSheet({ doc }, { label: d.qn, context: reviewContext(c), title: 'Flag this document' }))}>${svg(I.flag, 16)} Flag</button></div>`;
+  if (r.el) review.vis.set(i, r.el); else review.vis.delete(i);
+  review.diffs.set(i, { html, count: countBadge(r.counts), mode });
   if (f ? location.hash === `#/flag/${f.id}` : location.hash.startsWith('#/review/' + c.hash.slice(0, 7))) renderReview(f);
 }
 
 // what a widget is, in a stored page
 const WIDGET_RE = /^(Forms\$(?!Page$|Snippet$|Layout$)|CustomWidgets\$CustomWidget$)/;
-
-function detailSheet(x) {
-  const val = (v) => (v === undefined ? '<span class="faint">—</span>' : esc(oneLine(String(v), 200)) || '<span class="faint">(empty)</span>');
-  openSheet(`<h2>${esc(x.title)}</h2><div class="small muted" style="margin:-6px 0 10px">${esc(x.kind || '')} · <span class="op-${x.op === '+' ? 'add' : x.op === '-' ? 'del' : 'chg'}-t">${esc(OP_WORD[x.op] || '')}</span></div>
-    ${x.detail ? `<div class="vis-det">${esc(x.detail)}</div>` : ''}
-    ${x.rows?.length ? `<table class="vis-rows"><tr><th></th><th>Before</th><th>After</th></tr>${x.rows.map(([k, b, a]) => `<tr><td>${esc(k)}</td><td class="b">${val(b)}</td><td class="a">${val(a)}</td></tr>`).join('')}</table>` : x.op === '~' ? '<div class="small muted">Only settings the diagram does not show changed. The Steps or Text tab has the full difference.</div>' : ''}
-    <button class="btn block" ${on(closeSheet)}>Close</button>`);
-}
 
 const reviewContext = (c) => ({ from: 'review', commits: [c.hash.slice(0, 12)], before: c.parent?.slice(0, 12), after: c.hash.slice(0, 12) });
 
@@ -691,43 +610,10 @@ function notQuite(f) {
 
 // ---------------------------------------------------------------- steps
 
-function stepRow(s, ctx) {
-  const pad = 14 + s.depth * 20;
-  const guide = s.depth ? `background-image:linear-gradient(#d0d5dd,#d0d5dd);background-size:2px 100%;background-position:${pad - 11}px 0;` : '';
-  if (s.label) return `<div class="lab" style="padding-left:${pad}px;${guide}">${esc(s.label)}</div>`;
-  const opc = { '+': 'op-add', '-': 'op-del', '~': 'op-chg' }[s.op] || '';
-  const flags = ctx.flagsByEl?.get(s.id) || [];
-  const sel = ctx.sel === s.id ? 'sel' : '';
-  return `<button class="step ${opc} ${sel} ${s.disabled ? 'disabled' : ''}" id="s-${esc(s.id)}" style="padding-left:${pad}px;${guide}" ${on(() => stepSheet(s, ctx))}>
-    ${stepBadge(s.kind)}<span class="b"><span class="tt">${esc(oneLine(s.title, 120))}${s.disabled ? ' (disabled)' : ''}</span>${s.detail ? `<span class="dt">${esc(oneLine(s.detail, 160))}</span>` : ''}${s.op === '~' && s.was ? `<span class="was">${esc(oneLine(s.was, 160))}</span>` : ''}</span>
-    ${flags.length ? `<span class="fl">⚑ ${flags.length}</span>` : ''}</button>`;
-}
-
-function goesHref(qn) {
-  if (!qn) return '';
-  const node = flatTree().find((n) => n.qn === qn);
-  return node ? `#/doc/${node.type}/${enc(qn)}` : '';
-}
-
-function stepSheet(s, ctx) {
-  const before = s.op === '~' ? new Map(s.before.props) : null;
-  const changed = new Set(s.changedProps || []);
-  const props = s.props.length ? `<dl class="kv">${s.props.map(([k, v]) => `<dt>${esc(k)}</dt><dd class="${changed.has(k) ? 'ch' : ''}">${esc(v)}${before && changed.has(k) && before.has(k) ? `\n<s style="color:var(--del-ink)">${esc(before.get(k))}</s>` : ''}</dd>`).join('')}</dl>` : '';
-  const goes = s.goes ? goesHref(s.goes) : '';
-  const doc = ctx.review ? { type: ctx.review.d.kind, qn: ctx.review.d.qn, module: ctx.review.d.module } : ctx.doc;
-  const flags = ctx.flagsByEl?.get(s.id) || [];
-  const opWord = { '+': 'Added in this commit', '-': 'Removed in this commit', '~': 'Changed in this commit' }[s.op];
-  openSheet(`<h2>${stepBadge(s.kind)}<span>${esc(oneLine(s.title, 80))}</span></h2>
-    ${opWord ? `<div class="small" style="font-weight:600;color:${s.op === '+' ? 'var(--add-ink)' : s.op === '-' ? 'var(--del-ink)' : '#b54708'}">${opWord}</div>` : ''}
-    ${s.detail ? `<div class="mono" style="color:var(--ink);white-space:pre-wrap">${esc(s.detail)}</div>` : ''}
-    ${goes ? `<a class="btn" href="${goes}" ${on(() => { closeSheet(); location.hash = goes; })}>Go to ${esc(short(s.goes))} ${svg(I.chev, 16)}</a>` : s.goes ? `<div class="small muted">Goes to ${esc(s.goes)}</div>` : ''}
-    ${flags.map((f) => `<a class="card" style="margin:0;width:100%" href="#/flag/${f.id}" ${on(() => { closeSheet(); location.hash = `#/flag/${f.id}`; })}><span class="b"><span class="meta"><span class="chip ${esc(f.status)}">${esc(STATUS_LABEL[f.status])}</span></span><span class="ttl">${esc(f.note)}</span></span></a>`).join('')}
-    ${props ? `<details${s.op === '~' ? ' open' : ''}><summary class="small" style="min-height:32px">Properties</summary>${props}</details>` : ''}
-    <div id="askout"></div>
-    <div class="row">
-      ${s.op === '-' ? '' : `<button class="btn" ${on(() => askAbout(doc, s))}>? Ask</button>`}
-      <button class="btn primary" ${on(() => flagSheet({ doc, element: { kind: 'activity', id: s.id, label: oneLine(s.title, 80) } }, { label: `${short(doc.qn)} › ${oneLine(s.title, 60)}`, context: ctx.review ? reviewContext(ctx.review.c) : undefined, snapshot: [s.title, s.detail].filter(Boolean).join('\n') }))}>${svg(I.flag, 16)} Flag this step</button>
-    </div>`);
+// a document the phone can open, for the sheets' links; an attribute opens its entity
+function docLink(qn) {
+  const n = flatTree().find((x) => x.qn === qn) || flatTree().find((x) => x.qn === qn.split('.').slice(0, 2).join('.'));
+  return n && !/role$/.test(n.type) ? { href: `#/doc/${enc(n.type)}/${enc(n.qn)}`, type: n.type, name: n.name, qn: n.qn } : null;
 }
 
 async function askAbout(doc, s) {
@@ -749,21 +635,12 @@ async function askAbout(doc, s) {
   } catch (e) { out.innerHTML = `<div class="msg agent">${esc(e.message)}</div>`; }
 }
 
-function flagSheet(anchor, { label, context, snapshot, title = 'Flag this', also } = {}) {
-  openSheet(`<h2>${esc(title)}</h2><div class="mono" style="background:var(--bg);border-radius:8px;padding:8px 10px">${esc(label)}</div>
-    <label class="l" for="fk">Kind</label>
-    <select id="fk" style="height:44px;border:1px solid var(--line);border-radius:8px;padding:0 8px;background:#fff"><option value="change">Change: make it do something different</option><option value="bug">Bug: it is wrong</option><option value="question">Question: explain or advise</option></select>
-    <label class="l" for="fn">What should be different? Write it as you would to a colleague.</label>
-    <textarea id="fn" rows="4"></textarea>
-    <button class="btn primary block" ${on(async () => {
-      const note = document.getElementById('fn').value.trim(); if (!note) return toast('Write a note first.');
-      try {
-        const fl = await api('/api/flags', { kind: document.getElementById('fk').value, note, anchor, context, snapshot, ...(also?.length ? { also } : {}) });
-        closeSheet(); await refresh(); toast(`Flag raised on ${oneLine(label, 40)}.`);
-        if (location.hash.startsWith('#/doc/')) route(true);
-        return fl;
-      } catch (e) { toast(e.message); }
-    })}>Raise flag</button>`);
+function flagSheet(anchor, { label, context, snapshot, title, also } = {}) {
+  flagSheetOf(label, async ({ kind, note }) => {
+    await api('/api/flags', { kind, note, anchor, context, snapshot, ...(also?.length ? { also } : {}) });
+    closeSheet(); await refresh(); toast(`Flag raised on ${oneLine(label, 40)}.`);
+    if (location.hash.startsWith('#/doc/')) route(true);
+  }, { title });
 }
 
 // ---------------------------------------------------------------- a document
@@ -789,6 +666,10 @@ function flatTree() {
 async function viewDoc(kind, qn, el, my) {
   const flagsHere = state.flags.filter((f) => f.anchor?.doc?.qn === qn && !['done', 'wontfix'].includes(f.status));
   const docAnchor = { type: kind, qn, module: qn.split('.')[0] };
+  const sheetOpts = {
+    link: docLink, ask: (s) => askAbout(docAnchor, s),
+    flag: (what) => flagSheet({ doc: docAnchor, element: what.element || null }, { label: `${short(qn)} › ${what.label}`, snapshot: what.snapshot }),
+  };
   const right = `<button class="ib" aria-label="Flag ${esc(qn)}" ${on(() => flagSheet({ doc: docAnchor }, { label: qn, title: 'Flag this document' }))}>${svg(I.flag)}</button>`;
   const APP_KIND = { settings: 'settings', navigation: 'navigation', navprofile: 'navigation profile', projectsecurity: 'project security', userrole: 'user role', demouser: 'demo user' };
   const sub = APP_KIND[kind] ? `App · ${APP_KIND[kind]}` : `${qn.split('.')[0]} · ${kind}`;
@@ -809,10 +690,10 @@ async function viewDoc(kind, qn, el, my) {
       const ids = new Set();
       const w = (o) => { if (!o || typeof o !== 'object') return; if (Array.isArray(o)) return o.forEach(w); if (o.$ID && 'Name' in o && WIDGET_RE.test(o.$Type || '')) ids.add(o.$ID); for (const k in o) if (k !== 'Type') w(o[k]); };
       w(u.doc);
-      mount = () => mountPreview(host, { getDoc: () => u.doc, kind, api, device: 'phone', onSelect: (id) => { if (id) widgetSheet(u.doc, id, ids); } });
+      mount = () => mountPreview(host, { getDoc: () => u.doc, kind, api, device: 'phone', onSelect: (id) => { if (id) widgetSheet(u.doc, id, ids, sheetOpts); } });
       body = '<div class="small muted pad" style="padding-bottom:0">Placeholder data, every widget shown. Tap a widget for what it points at.</div>';
     } else {
-      const v = (PV.has(kind) ? pageVisual : kind === 'enumeration' ? enumVisual : domainVisual)(null, u.doc, detailSheet);
+      const v = (PV.has(kind) ? pageVisual : kind === 'enumeration' ? enumVisual : domainVisual)(null, u.doc, (x) => detailSheet(x, sheetOpts));
       host.appendChild(v.el);
       if (kind === 'entity' || kind === 'association') {
         // the whole module's domain model, scrolled to the one you came for
@@ -830,7 +711,7 @@ async function viewDoc(kind, qn, el, my) {
     const flagsByEl = new Map();
     for (const f of flagsHere) for (const a of [f.anchor, ...(f.also || [])]) if (a.element?.id) (flagsByEl.get(a.element.id) || flagsByEl.set(a.element.id, []).get(a.element.id)).push(f);
     const docText = u.doc.Documentation ? `<div class="pad small muted" style="background:#fff;border-bottom:1px solid var(--line2)">${esc(oneLine(u.doc.Documentation, 400))}</div>` : '';
-    body = docText + `<div class="steps">${steps.map((s) => stepRow(s, { doc: docAnchor, flagsByEl, sel: el })).join('')}</div>`;
+    body = docText + `<div class="steps">${steps.map((s) => stepRow(s, { ...sheetOpts, sel: el, flagsOn: (id) => (flagsByEl.get(id) || []).map((f) => ({ href: `#/flag/${f.id}`, status: f.status, label: STATUS_LABEL[f.status], note: f.note })) })).join('')}</div>`;
   } else if (kind === 'domainmodel') {
     const u = await api(`/api/unit?kind=domainmodel&qn=${enc(qn)}`);
     if (my !== routeSeq) return;
@@ -845,27 +726,6 @@ async function viewDoc(kind, qn, el, my) {
   mount?.();
   if (el) document.getElementById('s-' + el)?.scrollIntoView({ block: 'center' });
   fillDocNav(kind, qn, my);
-}
-
-// tap a widget in a page preview: what it points at, each one a link
-function widgetSheet(doc, id, ids) {
-  let o = null;
-  const find = (v) => { if (o || !v || typeof v !== 'object') return; if (v.$ID === id) { o = v; return; } Object.values(v).forEach(find); };
-  find(doc);
-  if (!o) return;
-  const nodes = new Map(flatTree().map((n) => [n.qn, n]));
-  const goes = new Map();
-  const visit = (v) => {
-    if (typeof v === 'string') {
-      if (!QN_RE.test(v)) return;
-      const n = nodes.get(v) || nodes.get(v.split('.').slice(0, 2).join('.'));
-      if (n && !/role$/.test(n.type)) goes.set(n.qn, n);
-    } else if (v && typeof v === 'object') { if (v !== o && v.$ID && ids.has(v.$ID)) return; Object.values(v).forEach(visit); }
-  };
-  visit(o);
-  const name = o.Name || String(o.$Type || 'Widget').split('$').pop();
-  const rows = [...goes.values()].map((n) => `<a class="card" href="#/doc/${enc(n.type)}/${enc(n.qn)}" ${on(() => { closeSheet(); location.hash = `#/doc/${n.type}/${enc(n.qn)}`; })}>${docBadge(n.type)}<span class="b"><span class="ttl">${esc(n.name)}</span><span class="where">${esc(n.qn)}</span></span><span class="chev">${svg(I.chev, 18)}</span></a>`).join('');
-  openSheet(`<h2><span>${esc(name)}</span></h2><div class="small muted">${esc(String(o.$Type || '').split('$').pop())}</div>${rows || '<div class="small muted" style="padding:8px 0">Nothing to open from this widget.</div>'}`);
 }
 
 // "Goes to" (everything this document refers to) and "Used by" (everything that refers to it)

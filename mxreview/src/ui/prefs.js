@@ -3,14 +3,6 @@
 const read = (key) => { try { return localStorage.getItem(key); } catch { return null; } };
 const write = (key, v) => { try { localStorage.setItem(key, v); } catch { /* private mode */ } };
 
-// Folding unchanged flow steps (steps.js foldSteps): on unless switched off.
-const FOLD_KEY = 'mxreview.foldSteps';
-export function foldPref(set) {
-  if (set === undefined) return read(FOLD_KEY) !== 'off';
-  write(FOLD_KEY, set ? 'on' : 'off');
-  return set;
-}
-
 // Documents marked seen, per exact content (git blob id), so a document that changes again in a
 // later run of the review comes back unticked.
 const SEEN_KEY = 'mxreview.seen';

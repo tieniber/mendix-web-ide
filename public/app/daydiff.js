@@ -4,10 +4,11 @@ import { buildSteps, diffSteps } from '../../shared/steps.js';
 import { esc } from '../../shared/util.js';
 import { toReview, flagState as stateOf } from '../../shared/flag-state.js';
 import { $, api, store } from './core.js';
-import { FLOWS, nodeByQn } from './explorer.js';
+import { FLOWS, PREVIEWABLE, nodeByQn } from './explorer.js';
+import { FLOW_KINDS } from '../../shared/kinds.js';
 import { stepRowHtml } from './documents.js';
 import { flags, DM_TYPES, flagDialogCore, anchorLabel, ago, findNode } from './flags.js';
-import { diffTable, POSITIONAL, PV_KINDS, renderCompare, hasScreen, mountScreen, looksGood, notQuite, sideLayout } from './compare.js';
+import { diffTable, POSITIONAL, renderCompare, hasScreen, mountScreen, looksGood, notQuite, sideLayout } from './compare.js';
 import { openAt } from './links.js';
 import { openAppDialog, openPhoneDialog } from './running.js';
 
@@ -16,7 +17,7 @@ import { openAppDialog, openPhoneDialog } from './running.js';
 // Everything that changed on a given day: the commits made that day and, for today, what is
 // staged (or staged and unstaged). Before = the last commit before the day began.
 
-const DIFF_KINDS = new Set(['microflow', 'nanoflow', 'page', 'snippet', 'domainmodel']);
+const DIFF_KINDS = new Set([...FLOW_KINDS, 'page', 'snippet', 'domainmodel']);
 const STATUS = { A: 'added', M: 'changed', D: 'deleted' };
 
 // scalar leaves of an object, by path; arrays of objects are keyed by Name (or id), so a list
@@ -325,7 +326,7 @@ async function openDayDiff(opts = {}) {
     const diagram = DIFF_KINDS.has(d.kind) && (a || b);
     const describable = true;
     view.innerHTML = `<div class="dv-head"><b>${esc(d.qn)}</b> <span class="muted">${esc(d.kind)} · ${STATUS[d.status] || d.status}${d.commits.length ? ` · commits ${d.commits.map(esc).join(', ')}` : ''}</span>
-        <span class="seg">${diagram && PV_KINDS.has(d.kind) ? '<button data-v="preview">Preview</button>' : ''}${diagram ? '<button data-v="diagram">Diagram</button>' : ''}${FLOWS.has(d.kind) ? '<button data-v="steps" title="The flow as a list, with the steps added, removed or changed marked">Steps</button>' : ''}<button data-v="props">Properties</button>${describable ? '<button data-v="mdl">Text</button>' : ''}</span>${node && d.status !== 'D' ? '<button data-a="open">Open</button>' : ''}</div>
+        <span class="seg">${diagram && PREVIEWABLE.has(d.kind) ? '<button data-v="preview">Preview</button>' : ''}${diagram ? '<button data-v="diagram">Diagram</button>' : ''}${FLOWS.has(d.kind) ? '<button data-v="steps" title="The flow as a list, with the steps added, removed or changed marked">Steps</button>' : ''}<button data-v="props">Properties</button>${describable ? '<button data-v="mdl">Text</button>' : ''}</span>${node && d.status !== 'D' ? '<button data-a="open">Open</button>' : ''}</div>
       <div class="dv-acts">${hist ? (d.v.sha ? '<button data-a="commit" title="Everything this commit changed">Whole commit</button>' : '') : `<button data-a="rv">${isReviewed(d) ? '✓ Seen' : 'Mark seen'}</button>`}<button data-a="flag">⚑ Flag</button></div>
       <div class="cmp-body" data-v="diagram"></div><div class="cmp-body cmp-pv" data-v="preview"></div><div class="cmp-body" data-v="steps"></div><div class="cmp-body" data-v="props"></div><div class="cmp-body" data-v="mdl"><div class="empty">Loading</div></div>`;
     view.querySelector('[data-a=rv]')?.addEventListener('click', () => toggleReviewed(d));
@@ -342,7 +343,7 @@ async function openDayDiff(opts = {}) {
     view.querySelector('[data-a=open]')?.addEventListener('click', () => { close(); openAt(node); });
     let groups;
     if (diagram) {
-      if (PV_KINDS.has(d.kind)) mountCompare(view.querySelector('.cmp-body[data-v=preview]'), { before: b, after: a, kind: d.kind, api, revBefore: beforeOf(d), revAfter: afterOf(d), layout: sideLayout() });
+      if (PREVIEWABLE.has(d.kind)) mountCompare(view.querySelector('.cmp-body[data-v=preview]'), { before: b, after: a, kind: d.kind, api, revBefore: beforeOf(d), revAfter: afterOf(d), layout: sideLayout() });
       const res = renderCompare(view.querySelector('.cmp-body[data-v=diagram]'), d.kind, b, a);
       groups = [];
       const objOf = (id) => res.A?.objects.get(id) || res.B?.objects.get(id);
@@ -390,7 +391,7 @@ async function openDayDiff(opts = {}) {
       showV('diagram');
       view.querySelector(`.cmp-body[data-v=diagram] [data-id="${CSS.escape(h.dataset.id)}"]`)?.scrollIntoView({ block: 'center', inline: 'center' });
     }));
-    showV(diagram ? (PV_KINDS.has(d.kind) ? 'preview' : 'diagram') : 'props');
+    showV(diagram ? (PREVIEWABLE.has(d.kind) ? 'preview' : 'diagram') : 'props');
     // drawn while hidden, so scroll to the first change now that it is laid out
     const host = view.querySelector('.cmp-body[data-v=diagram]');
     (host.querySelector('.cmp-pane:last-child .cmp-new, .cmp-pane:last-child .cmp-chg') || host.querySelector('.cmp-del'))?.scrollIntoView({ block: 'center', inline: 'center' });

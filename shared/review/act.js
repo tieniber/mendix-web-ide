@@ -1,4 +1,4 @@
-// Click handlers and the bottom sheet. A render registers a handler with on(fn), which gives the
+// Click handlers and the bottom sheet, for MxReview's pages and the phone IDE. A render registers a handler with on(fn), which gives the
 // attribute to put on the element; one delegated listener calls it.
 let acts = new Map(), seq = 0;
 export const on = (fn) => { const k = 'a' + (++seq); acts.set(k, fn); return `data-a="${k}"`; };
@@ -17,7 +17,9 @@ export function sweepActs(kept = () => []) {
   }
   for (const k of acts.keys()) if (!live.has(k)) acts.delete(k);
 }
-globalThis.mxreviewDebug = { handlers: () => acts.size };
+// every handler dropped: the page is about to be drawn anew
+export const resetActs = () => { acts = new Map(); };
+export const handlerCount = () => acts.size;
 
 document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-a]');
@@ -31,6 +33,7 @@ export function openSheet(html) {
   const s = $sheet();
   s.innerHTML = `<div class="scrim" ${on(dismiss)}></div><div class="panel" role="dialog" aria-modal="true"><div class="grip"></div>${html}</div>`;
   s.hidden = false;
+  s.querySelector('textarea, input')?.focus({ preventScroll: true });
 }
 // a click beside the sheet, or Escape: not while a note is being written in it
 const dismiss = () => { if (![...$sheet().querySelectorAll('textarea')].some((x) => x.value.trim())) closeSheet(); };

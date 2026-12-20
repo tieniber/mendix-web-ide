@@ -149,7 +149,7 @@ function dataScript(api, compress) {
 
 // The review page: CSS, where its data comes from (captured, or a local server), and the UI bundle.
 export async function reviewPage(title, dataTag, { script = 'dist/ui.js', loading = 'Loading the review…' } = {}) {
-  const css = (await asset('src/ui/review.css')) + '\n' + (await asset('src/ui/static.css')) + '\n' + (await asset('src/ui/dark.css'));
+  const css = (await asset('dist/review.css')) + '\n' + (await asset('src/ui/static.css')) + '\n' + (await asset('src/ui/dark.css'));
   const js = await asset(script);
   return `<!doctype html>
 <html lang="en">

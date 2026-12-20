@@ -1,13 +1,8 @@
 // The summary card's parts and the documents set aside: what the size budget left out, the commits
 // in the comparison, documents converted by a Mendix upgrade or re-saved with no change.
 // groups: which of the foldable groups are open (kept across redraws, by data-g).
-import { badgeOf } from '../../../shared/kinds.js';
+import { docBadge } from '../../../shared/review/card.js';
 import { esc, plural } from '../../../shared/util.js';
-
-export const docBadge = (kind) => { const [t, c] = badgeOf(kind); return `<span class="dk" style="background:${c}">${esc(t)}</span>`; };
-
-// +3 −1 ~2, from counts by '+', '-' and '~'
-export const countBadge = (k = {}) => [['+', 'plus', '+'], ['-', 'minus', '−'], ['~', 'tilde', '~']].filter(([op]) => k[op]).map(([op, cls, sign]) => `<span class="${cls}">${sign}${k[op]}</span>`).join(' ');
 
 // What the size budget left out, in one sentence, or nothing.
 export function budgetNote(b) {

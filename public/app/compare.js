@@ -5,7 +5,7 @@ import { canon } from '../../shared/canon.js';
 import { esc } from '../../shared/util.js';
 import { wantsPending } from '../../shared/flag-state.js';
 import { api, ui } from './core.js';
-import { DIAGRAM } from './explorer.js';
+import { DIAGRAM, FLOWS, PREVIEWABLE } from './explorer.js';
 import { diagramKind, editKind } from './documents.js';
 import { projectTypes } from './panels.js';
 import { flags, DM_TYPES, pollFlags, firstLine, flagDialogCore, anchorObjectId, anchorLabel, ago, findNode } from './flags.js';
@@ -76,7 +76,7 @@ function drawReadOnly(kind, doc) {
     host.appendChild(box);
     return { host, objects: box.objects };
   }
-  const r = kind === 'microflow' || kind === 'nanoflow' ? renderMicroflow(doc, activityOutputs(doc, projectTypes)) : renderDomainModel(doc);
+  const r = FLOWS.has(kind) ? renderMicroflow(doc, activityOutputs(doc, projectTypes)) : renderDomainModel(doc);
   host.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="${r.w}" height="${r.h}" viewBox="0 0 ${r.w} ${r.h}"><defs>
     <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#5b6675"/></marker>
     <marker id="arrErr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#d92d20"/></marker></defs>${r.markup}</svg>`;
@@ -93,7 +93,6 @@ function sameObject(x, y, drawn) {
 
 // Draw before and after side by side in `host`, marking added, changed and removed objects.
 // `anchorOf(A)` may name one object to outline. Returns the two sides and what changed.
-const PV_KINDS = new Set(['page', 'snippet', 'layout']);
 
 function renderCompare(host, kind, beforeDoc, afterDoc, anchorOf = null) {
   const A = afterDoc ? drawReadOnly(kind, afterDoc) : null;
@@ -239,7 +238,7 @@ async function compareFlag(f) {
   dlg.className = 'cmpdlg';
   const what = f.commit ? `the commit before ${f.commit.hash} (${esc(f.commit.subject)})` : `the last commit before the flag (${esc(before || '?')})`;
   dlg.innerHTML = `<div class="cmp-head"><h3>Before / after · ${esc(anchorLabel(f.anchor))}</h3>
-      <span class="seg">${PV_KINDS.has(kind) ? '<button data-v="preview">Preview</button>' : ''}<button data-v="diagram">Diagram</button><button data-v="mdl">Text</button></span><button data-a="follow" title="Not right yet? Raise a new flag on the same element, linked to this one">⚑ Follow-up</button><button data-a="close">Close</button></div>
+      <span class="seg">${PREVIEWABLE.has(kind) ? '<button data-v="preview">Preview</button>' : ''}<button data-v="diagram">Diagram</button><button data-v="mdl">Text</button></span><button data-a="follow" title="Not right yet? Raise a new flag on the same element, linked to this one">⚑ Follow-up</button><button data-a="close">Close</button></div>
     <p class="muted cmp-sub">Before: ${what}. After: the model now. <span class="key"><i class="k-new"></i>added <i class="k-chg"></i>changed <i class="k-del"></i>removed <i class="k-anc"></i>flagged</span></p>
     <div class="cmp-body" data-v="diagram"><div class="empty spin">Loading</div></div><div class="cmp-body" data-v="mdl"><div class="empty spin">Loading</div></div><div class="cmp-body cmp-pv" data-v="preview"></div>`;
   document.body.appendChild(dlg);
@@ -258,7 +257,7 @@ async function compareFlag(f) {
   };
   dlg.querySelector('.seg').addEventListener('click', (e) => e.target.dataset.v && show(e.target.dataset.v));
   const diagrams = DIAGRAM.has(n.type) && before;
-  show(diagrams ? (PV_KINDS.has(kind) ? 'preview' : 'diagram') : 'mdl');
+  show(diagrams ? (PREVIEWABLE.has(kind) ? 'preview' : 'diagram') : 'mdl');
   if (!diagrams) dlg.querySelector('[data-v=diagram]').disabled = true;
   dlg.showModal();
 
@@ -272,9 +271,9 @@ async function compareFlag(f) {
       api(`/api/unit?kind=${kind}&qn=${encodeURIComponent(qn)}`),
     ]);
     const fake = { finalDoc: a.doc, objects: null, ek: editKind(n), handles: null, pview: null };
-    if (PV_KINDS.has(kind)) mountCompare(dlg.querySelector('.cmp-body[data-v=preview]'), { before: b.doc || null, after: a.doc, kind, api, revBefore: before, layout: sideLayout() });
+    if (PREVIEWABLE.has(kind)) mountCompare(dlg.querySelector('.cmp-body[data-v=preview]'), { before: b.doc || null, after: a.doc, kind, api, revBefore: before, layout: sideLayout() });
     renderCompare(host, kind, b.doc || null, a.doc, (A) => { Object.assign(fake, { objects: A.objects, pview: A.host }); return f.anchor.element ? anchorObjectId(fake, f.anchor.element) : null; });
   } catch (e) { host.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
 
-export { diffTable, POSITIONAL, PV_KINDS, renderCompare, hasScreen, mountScreen, looksGood, notQuite, compareFlag };
+export { diffTable, POSITIONAL, renderCompare, hasScreen, mountScreen, looksGood, notQuite, compareFlag };

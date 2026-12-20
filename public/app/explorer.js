@@ -1,22 +1,19 @@
 // The App Explorer (the tree on the left) and quick open (⌘G).
 import { esc } from '../../shared/util.js';
-import { $, api, ui, store } from './core.js';
+import { $, api, store } from './core.js';
 import { openDoc } from './documents.js';
+import { badgeOf, FLOW_KINDS, PREVIEW_KINDS } from '../../shared/kinds.js';
 import { navStack } from './links.js';
 
 // ------------------------------------------------------------ explorer
 
+// the tree's own nodes; every document has the badge of its kind (shared/kinds.js)
 const ICON = {
-  module: ['M', '#475467'], folder: ['', '#f5b301'], domainmodel: ['DM', '#2563eb'], entity: ['E', '#3b82f6'],
-  association: ['A', '#60a5fa'], microflow: ['MF', '#0ea5e9'], nanoflow: ['NF', '#14b8a6'], page: ['P', '#16a34a'],
-  snippet: ['S', '#22c55e'], layout: ['L', '#65a30d'], enumeration: ['En', '#a855f7'], constant: ['C', '#9333ea'],
-  javaaction: ['J', '#b45309'], javascriptaction: ['JS', '#ca8a04'], security: ['🔒', '#64748b'], modulerole: ['R', '#64748b'],
-  navigation: ['N', '#0f766e'], settings: ['⚙', '#475467'], projectsecurity: ['🔒', '#b42318'], systemoverview: ['i', '#475467'],
-  userrole: ['UR', '#d92d20'], demouser: ['DU', '#f04438'], navprofile: ['N', '#14b8a6'], buildingblock: ['BB', '#4d7c0f'], pagetemplate: ['PT', '#4d7c0f'],
+  module: ['M', '#475467'], folder: ['', '#f5b301'], modulerole: ['R', '#64748b'], systemoverview: ['i', '#475467'],
 };
-const PREVIEWABLE = new Set(['page', 'snippet', 'layout']);
-const FLOWS = new Set(['microflow', 'nanoflow']);
-const DIAGRAM = new Set(['microflow', 'nanoflow', 'domainmodel', 'entity', 'association', 'page', 'snippet', 'layout']);
+const iconOf = (type) => ICON[type] || badgeOf(type);
+const PREVIEWABLE = PREVIEW_KINDS, FLOWS = FLOW_KINDS;
+const DIAGRAM = new Set([...FLOWS, 'domainmodel', 'entity', 'association', 'page', 'snippet', 'layout']);
 
 let treeData = [];
 const expanded = new Set(store.json('expanded', []));
@@ -43,7 +40,7 @@ function renderTree() {
         sub.push(...out.splice(before));
       }
       if (f && !match && !sub.length) continue;
-      let [ic, col] = ICON[n.type] || [n.type.slice(0, 2).toUpperCase(), '#94a3b8'];
+      let [ic, col] = iconOf(n.type);
       if (n.marketplace) col = '#7a5af8';
       if (n.project) [ic, col] = ['⚙', '#475467'];
       const isOpen = f ? true : expanded.has(p);
@@ -168,7 +165,7 @@ function quickOpen() {
   const draw = () => {
     hits = find(input.value);
     cur = Math.min(cur, Math.max(0, hits.length - 1));
-    ul.innerHTML = hits.length ? hits.map((x, i) => { const [ic, col] = ICON[x.n.type] || [x.n.type.slice(0, 2).toUpperCase(), '#94a3b8'];
+    ul.innerHTML = hits.length ? hits.map((x, i) => { const [ic, col] = iconOf(x.n.type);
       return `<li role="option" data-i="${i}" class="${i === cur ? 'on' : ''}"><span class="ic" style="background:${col}">${esc(ic)}</span><b>${esc(x.name)}</b><span class="muted">${esc(x.where)}</span></li>`; }).join('')
       : '<li class="muted">No document by that name.</li>';
     ul.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
@@ -191,4 +188,4 @@ document.addEventListener('keydown', (e) => {
   if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'g') { e.preventDefault(); quickOpen(); }
 });
 
-export { ICON, PREVIEWABLE, FLOWS, DIAGRAM, treeData, nodeByQn, loadTree };
+export { iconOf, PREVIEWABLE, FLOWS, DIAGRAM, treeData, nodeByQn, loadTree };

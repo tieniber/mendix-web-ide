@@ -13,12 +13,8 @@
 :root[data-theme=dark] :is(.btn.primary, .msg.user, .fl, .chip.unread, .mk-btn.pri, .logo) { background: #146ff4; border-color: #146ff4; color: #fff; }
 :root[data-theme=dark] .btn.primary:hover:not(:disabled) { background: #0b5fd6; }
 :root[data-theme=dark] .vis-dev button[aria-pressed="true"] { background: #3b4556; border-color: #64748b; }
-:root[data-theme=dark] #toast { border: 1px solid var(--line); }
 
 /* tinted surfaces */
-:root[data-theme=dark] .banner.warn { background: var(--chg-bg); border-color: #6b4a12; color: var(--chg-ink); }
-:root[data-theme=dark] .banner.info { background: var(--on); border-color: #2c4a7c; }
-:root[data-theme=dark] .banner.ok { background: var(--add-bg); border-color: #1f5c3c; }
 :root[data-theme=dark] :is(.card:active, .step:active, .card .q, .msg.agent, .mk-snip, .cf-grid tr:first-child th, .mk-btn:not(.pri)) { background-color: #222833; }
 :root[data-theme=dark] :is(.step.sel, .chip.in-progress) { background-color: var(--on); }
 :root[data-theme=dark] :is(.chip.needs-info, .cf-tag.c-chg) { background: var(--chg-bg); color: var(--chg-ink); }

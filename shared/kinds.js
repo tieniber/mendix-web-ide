@@ -1,5 +1,6 @@
-// Every kind of model document MxReview knows, in one table: the generator (node) and the review
-// page (browser) both read it, so adding a kind is one line here.
+// Every kind of model document the IDE and MxReview know, in one table, read by their servers and
+// their pages: adding a kind is one line here. A type that is not in it goes by the last part of its
+// name in lower case, and has no picture.
 //
 //   type      the model $Type its units have (when it is not just the lowercased last part)
 //   badge     [text, colour] for lists

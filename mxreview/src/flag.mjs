@@ -5,10 +5,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { bad, createFlagIn } from '../../shared/node/flags.mjs';
 
-// the kinds and names the web IDE knows the app's own documents by, where they differ from a review's
+// the names the web IDE knows the app's own documents by, where they differ from a review's
 const IDE_DOC = {
   settings: () => ({ type: 'settings', qn: 'Settings' }), navigation: () => ({ type: 'navigation', qn: 'Navigation' }),
-  projectsecurity: () => ({ type: 'projectsecurity', qn: 'ProjectSecurity' }), modulesecurity: (d) => ({ type: 'security', qn: d.module }),
+  projectsecurity: () => ({ type: 'projectsecurity', qn: 'ProjectSecurity' }), modulesecurity: (d) => ({ type: 'modulesecurity', qn: d.module }),
 };
 const ELEMENTS = ['entity', 'association', 'activity', 'widget'];
 const text = (v, max) => (typeof v === 'string' && v ? v.slice(0, max) : undefined);
