@@ -3,13 +3,9 @@
 // MxReview ever writes in a repository, and only when the reviewer asks for it.
 import fs from 'node:fs';
 import path from 'node:path';
-import { bad, createFlagIn } from '../../shared/node/flags.mjs';
+import { bad, createFlagIn } from '../../core/flags.mjs';
+import { docName } from '../../core/units.mjs';
 
-// the names the web IDE knows the app's own documents by, where they differ from a review's
-const IDE_DOC = {
-  settings: () => ({ type: 'settings', qn: 'Settings' }), navigation: () => ({ type: 'navigation', qn: 'Navigation' }),
-  projectsecurity: () => ({ type: 'projectsecurity', qn: 'ProjectSecurity' }), modulesecurity: (d) => ({ type: 'modulesecurity', qn: d.module }),
-};
 const ELEMENTS = ['entity', 'association', 'activity', 'widget'];
 const text = (v, max) => (typeof v === 'string' && v ? v.slice(0, max) : undefined);
 
@@ -22,7 +18,9 @@ export function flagFromReview(r, body) {
   const e = body.element;
   const element = e && ELEMENTS.includes(e.kind) && (text(e.name, 200) || text(e.id, 200))
     ? { kind: e.kind, name: text(e.name, 200), id: text(e.id, 200), label: text(e.label, 200) } : null;
-  const doc = IDE_DOC[d.kind]?.(d) || { type: d.kind, qn: d.qn };
+  // named as the web IDE names it, which is not always as the review lists it
+  const unit = [r.head, r.base].map((s) => r.models[s.id].byPath.get(d.path)).find(Boolean);
+  const doc = { type: d.kind, qn: (unit && docName(unit)) || d.qn };
   return createFlagIn(path.join(app, 'docs', 'flags'), {
     kind: body.kind, note: String(body.note || '').slice(0, 8000), snapshot: text(body.snapshot, 60000),
     anchor: { doc: { ...doc, ...(d.module && d.module !== '(App)' ? { module: d.module } : {}) }, element },

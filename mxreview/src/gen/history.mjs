@@ -6,10 +6,11 @@
 // a rename or a move to another module is a change to that file, so its history is the file's
 // history. Commits that only re-saved it (same content, other bytes) are marked.
 import path from 'node:path';
-import { git, BlobReader } from './git.mjs';
-import { commitSide, worktreeSide, WORKTREE } from './source.mjs';
-import { loadModel, findMpr, topStrings } from './model.mjs';
-import { unitHistory } from '../../../shared/node/changes.mjs';
+import { git, BlobReader, objectName } from '../../../core/git.mjs';
+import { topStrings } from '../../../core/bson.mjs';
+import { commitSide, worktreeSide, WORKTREE } from '../../../core/source.mjs';
+import { loadModel, findMpr, isBookkeeping, isContainer } from '../../../core/units.mjs';
+import { unitHistory } from '../../../core/changes.mjs';
 import { resolveCommit } from './review.mjs';
 import { makeAnswers } from './answers.mjs';
 
@@ -21,7 +22,7 @@ export const HISTORY_MAX = 200;
 export function findDocument(model, name) {
   const want = String(name || '').trim().replace(/\\/g, '/');
   if (!want) throw new Error('name the document: mxreview history <Module.Document>');
-  const docs = [...model.units.values()].filter((u) => u.entry && u.kind && !/^Projects\$(Folder|Module|ModuleImpl|Project)/.test(u.type || ''));
+  const docs = [...model.units.values()].filter((u) => u.entry && u.kind && !isContainer(u.type) && !isBookkeeping(u.type));
   const id = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(\.mxunit)?$/i.exec(want)?.[1]?.toLowerCase();
   if (id) { const u = model.units.get(id); if (u) return u; }
   const exact = docs.filter((u) => u.qn === want);
@@ -52,7 +53,7 @@ async function findDeleted(repo, head, contents, name, reader, modelBefore) {
   for (const rec of out.split('\x1e').filter((r) => r.trim())) {
     const [sha, ...paths] = rec.trim().split('\n').filter(Boolean);
     for (const p of paths.filter((x) => x.endsWith('.mxunit'))) {
-      const buf = await reader.read(`${sha}^:${p}`);
+      const buf = await reader.read(await objectName(repo, `${sha}^`, p));
       let n = null;
       try { n = buf && topStrings(buf).Name; } catch { /* unreadable */ }
       if (!n || n.toLowerCase() !== last) continue;
@@ -115,11 +116,7 @@ async function readHistory(o, opened) {
   const { versions: list, more } = await unitHistory(repo, unit.path, { head: headSha, worktree: withWorktree, max, reader, progress });
   if (!list.length) throw new Error(`${unit.qn} has no history: its file ${unit.path} was never committed`);
 
-  const lang = await (async () => {
-    const s = [...newest.units.values()].find((x) => x.type === 'Settings$ProjectSettings');
-    const d = s ? await newest.doc(s) : null;
-    return (d?.Settings || []).find((x) => x && typeof x === 'object' && x.DefaultLanguageCode)?.DefaultLanguageCode || null;
-  })().catch(() => null);
+  const lang = await newest.language().catch(() => null);
   const history = {
     repo: o.repoName || path.basename(repo), doc: { qn: unit.qn, kind: unit.kind, type: unit.type, module: unit.module, path: unit.path, id: unit.id, deleted: unit.deletedIn ? true : undefined },
     versions: list, more: more || undefined, partial: (await git(repo, ['rev-parse', '--is-shallow-repository']).catch(() => 'false')).trim() === 'true' || undefined,

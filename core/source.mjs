@@ -1,4 +1,4 @@
-// One side of a review: a commit, or the working tree (what Studio Pro saved, committed or not).
+// One version of the app: a commit, or the working tree (what Studio Pro saved, committed or not).
 // Everything that reads the app (the model, other files, the theme) goes through
 // this interface, so a review can compare any commit with any commit, or with uncommitted work.
 //
@@ -10,10 +10,11 @@
 //   side.export(ps, dir)  the files under the pathspecs, written into dir
 import fs from 'node:fs';
 import path from 'node:path';
-import { git, BlobReader, exportPaths, writeLink } from './git.mjs';
-import { WORKTREE } from '../../../shared/node/changes.mjs';
+import { git, BlobReader, exportPaths, objectName, writeLink } from './git.mjs';
 
-export { WORKTREE };
+// the two versions that are not a commit (MxReview names them in its addresses as they are written here)
+export const WORKTREE = 'worktree';
+export const INDEX = 'index';
 
 export function commitSide(repo, sha, reader = new BlobReader(repo)) {
   return {
@@ -29,9 +30,9 @@ export function commitSide(repo, sha, reader = new BlobReader(repo)) {
       }
       return m;
     },
-    read: (p) => reader.read(`${sha}:${p}`),
+    read: async (p) => reader.read(await objectName(repo, sha, p)),
     readEntry: (e) => reader.read(e.oid),
-    async blobId(p) { return (await git(repo, ['rev-parse', '--verify', '-q', `${sha}:${p}`]).catch(() => '')).trim() || null; },
+    async blobId(p) { return (await git(repo, ['rev-parse', '--verify', '-q', await objectName(repo, sha, p)]).catch(() => '')).trim() || null; },
     export: (pathspecs, dir) => exportPaths(repo, sha, pathspecs, dir),
     close: () => reader.close(),
   };
@@ -88,4 +89,21 @@ export function worktreeSide(repo) {
     },
     close() {},
   };
+}
+
+// One file of `dir` at a version (a commit, INDEX or WORKTREE), or null: for a caller that reads one
+// now and then, with no side to open and close.
+export async function readFileAt(dir, version, p) {
+  if (version === WORKTREE) { try { return await fs.promises.readFile(path.join(dir, p)); } catch { return null; } }
+  return git(dir, ['cat-file', 'blob', await objectName(dir, version === INDEX ? '' : version, p)], { encoding: 'buffer' }).catch(() => null);
+}
+
+// A file that is not a model document, for a line diff: { text }, or { binary, size } for one that is
+// not text or is too long to show. Line endings as git stores them: a Windows checkout's CRLF is not a
+// change on every line.
+const TEXT_LIMIT = 1e6;
+export function asText(buf) {
+  if (!buf) return { text: null };
+  if (buf.length > TEXT_LIMIT || buf.subarray(0, 8000).includes(0)) return { binary: true, size: buf.length };
+  return { text: buf.toString('utf8').replace(/\r\n/g, '\n') };
 }

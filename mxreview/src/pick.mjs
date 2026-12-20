@@ -4,10 +4,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { git } from './gen/git.mjs';
-import { commitSide, worktreeSide, WORKTREE } from './gen/source.mjs';
-import { changedFiles } from '../../shared/node/changes.mjs';
-import { findMpr, mendixVersion } from './gen/model.mjs';
+import { git } from '../../core/git.mjs';
+import { commitSide, worktreeSide, WORKTREE } from '../../core/source.mjs';
+import { changedFiles } from '../../core/changes.mjs';
+import { findMpr, mendixVersion } from '../../core/units.mjs';
 import { resolveCommit } from './gen/review.mjs';
 
 const SEP = '\x1f';

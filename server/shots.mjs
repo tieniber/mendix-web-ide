@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { decodeUnit } from '../bson.mjs';
+import { decodeUnit } from '../core/bson.mjs';
 import { listFlags, readFlag, saveAfterShot, saveBeforeShot, picturePath } from '../flags.mjs';
 import { ROOT, APP_URL } from '../project.mjs';
 import { loadIndex } from '../model.mjs';

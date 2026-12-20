@@ -13,7 +13,8 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { decodeUnit } from './bson.mjs';
+import { decodeUnit } from './core/bson.mjs';
+import { asText } from './core/source.mjs';
 import { listFlags, readFlag, createFlag, updateFlag, deleteFlag, screenshotPath, feedbackToken, feedbackTokenOk } from './flags.mjs';
 import { MPR, ROOT, PROJECT_NAME, APP_URL, PORT, LAN } from './project.mjs';
 import { stamp, unitFile, unitHash, loadIndex, language, unitFor, redact, projectTree, refsTo, searchModel } from './model.mjs';
@@ -187,9 +188,7 @@ const ROUTES = [
     const rel = path.normalize(String(q.path || '')).split(path.sep).join('/');
     if (!SIDE.test(q.side || '') || !(await reviewable(rel, q.side))) throw bad('bad path or side');
     const buf = await readAt(rel, q.side);
-    if (!buf) return { text: null };
-    if (buf.length > 1e6 || buf.subarray(0, 8000).includes(0)) return { binary: true, size: buf.length };
-    return { hash: unitHash(buf), text: buf.toString('utf8') };
+    return { ...(buf ? { hash: unitHash(buf) } : {}), ...asText(buf) };
   }],
   ['*', '/api/describeat', ({ q }) => {
     if (!SIDE.test(q.side || '')) throw bad('bad side');

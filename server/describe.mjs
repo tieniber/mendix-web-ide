@@ -1,7 +1,7 @@
 // A document as text, the consistency check, and what a flagged element looked like.
 
 import path from 'node:path';
-import { decodeUnit } from '../bson.mjs';
+import { decodeUnit } from '../core/bson.mjs';
 import { stamp, loadIndex, language, unitFor, redact, qnOf } from '../model.mjs';
 import { setLanguage } from '../shared/language.js';
 import * as mendix from '../mendix.mjs';

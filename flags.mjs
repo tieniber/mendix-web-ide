@@ -45,7 +45,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
 import { FLAG_DIR, STATE_DIR } from './project.mjs';
-import { ID, KINDS, bad, createFlagIn, now, writeFlagFile } from './shared/node/flags.mjs';
+import { ID, KINDS, bad, createFlagIn, now, writeFlagFile } from './core/flags.mjs';
 export { FLAG_DIR, KINDS };
 
 // A flag's pictures (what the tester saw, and the before and after the IDE photographs) are

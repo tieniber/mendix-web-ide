@@ -9,7 +9,7 @@ import { previewDeps } from '../shared/deps.js';
 import { previewHtml } from '../shared/preview.js';
 import { buildSteps, domainText } from '../shared/steps.js';
 import { sameContent, splitResaved } from '../shared/changes.js';
-import { sortChanges } from '../shared/node/changes.mjs';
+import { sortChanges } from '../core/changes.mjs';
 import { encodeUnit } from './fixture.mjs';
 import { setLanguage, textOf } from '../shared/language.js';
 import { savedDevice, setDevicePrefs } from '../shared/device.js';

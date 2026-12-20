@@ -169,7 +169,7 @@ test('the commits between the two versions are listed, newest first', async () =
 });
 
 test('the working tree reads at most 64 files at once (a large app ran out of file handles on Windows)', async () => {
-  const { worktreeSide } = await import('../src/gen/source.mjs');
+  const { worktreeSide } = await import('../../core/source.mjs');
   const repo = clone('many');
   const side = worktreeSide(repo);
   const files = [...(await side.list(['mprcontents'])).values()];

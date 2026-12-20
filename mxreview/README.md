@@ -130,21 +130,21 @@ JSON line with its address and takes `POST open/history` and `open/review`). To 
 | Anything else | Text |
 | Other files | Line diff |
 
-**Text** is the same readable text the web IDE shows, made from the model alone: a flow as its steps, a page as its widgets, the rest as an outline. It leaves out details, so a changed document also lists every stored property that differs. Project security's passwords are left out of it.
+**Text** is the same readable text the web IDE shows, made from the model alone: a flow as its steps, a page as its widgets, the rest as an outline. It leaves out details, so a changed document also lists every stored property that differs. Passwords (the app's users, its configured databases) are never in a review, not even in a saved file: it only knows that one changed.
 
 Every picture offers **Before / Changes / After**; the Steps list does too. Each card has a **Seen** box, kept in the browser per exact content: a document that changes again comes back unticked.
 
 ## How it works
 
 `src/gen/review.mjs` reads the `.mpr` unit index and the `.mxunit` blobs at both sides with
-`git cat-file` (or, for uncommitted changes, from disk: `src/gen/source.mjs`), works out the changed
+`git cat-file` (or, for uncommitted changes, from disk: `../core/source.mjs`), works out the changed
 documents, and answers every question the UI asks (units at each side, the layouts and snippets a
 page draws, design properties, the compiled theme) under the same `/api/...` URLs the web IDE's
 server answers. For a file, `src/gen/static.mjs` captures all the answers into a block inside the
 page; locally, `src/server.mjs` answers them as they are asked. `src/ui/review.js` is the review UI,
 `src/ui/picker.js` the version picker; `dist/` holds both prebuilt (`npm run build`).
 
-The diagrams, page previews, flow steps and comparisons are in `../shared/`, and the review screen's
+Reading the app and its history is in `../core/`, the web IDE's too. The diagrams, page previews, flow steps and comparisons are in `../shared/`, and the review screen's
 cards, views, sheets and styles in `../shared/review/`. The web IDE uses them too (its phone version
 shows the same review), and `npm test` here drives both pages in a browser:
 run `npm run build` here after a change there, and both test suites.

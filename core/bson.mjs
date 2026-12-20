@@ -67,3 +67,27 @@ function clean(v) {
 export function decodeUnit(buf) {
   return clean(readDoc(buf, 0, false)[0]);
 }
+
+// Top-level string fields of a BSON document ($Type, Name, …) without decoding the rest: every
+// other value is skipped by its length, so no unit can make this throw on an unexpected type.
+export function topStrings(b, keys = ['$Type', 'Name']) {
+  const out = {};
+  const end = b.readInt32LE(0) - 1;
+  const fixed = { 0x01: 8, 0x06: 0, 0x07: 12, 0x08: 1, 0x09: 8, 0x0a: 0, 0x10: 4, 0x11: 8, 0x12: 8, 0x13: 16, 0x7f: 0, 0xff: 0 };
+  let i = 4;
+  while (i < end) {
+    const t = b[i++];
+    const z = b.indexOf(0, i);
+    const k = b.toString('utf8', i, z);
+    i = z + 1;
+    if (t === 0x02 || t === 0x0d || t === 0x0e) {
+      const n = b.readInt32LE(i);
+      if (t === 0x02 && keys.includes(k)) out[k] = b.toString('utf8', i + 4, i + 4 + n - 1);
+      i += 4 + n;
+    } else if (t === 0x03 || t === 0x04) i += b.readInt32LE(i);
+    else if (t === 0x05) i += 5 + b.readInt32LE(i);
+    else if (t in fixed) i += fixed[t];
+    else throw new Error(`BSON type 0x${t.toString(16)}`);
+  }
+  return out;
+}

@@ -6,18 +6,16 @@
 // The review compares merge-base(base, head) with head, as a pull request does: what landed on the
 // base meanwhile is not part of the change. Nothing is checked out and nothing is written to the repo.
 import path from 'node:path';
-import { git } from './git.mjs';
-import { commitSide, worktreeSide, WORKTREE } from './source.mjs';
-import { changedFiles, sortChanges } from '../../../shared/node/changes.mjs';
+import { git } from '../../../core/git.mjs';
+import { commitSide, worktreeSide, WORKTREE } from '../../../core/source.mjs';
+import { changedFiles, sortChanges } from '../../../core/changes.mjs';
 import { sameContent, splitResaved } from '../../../shared/changes.js';
-import { loadModel, findMpr } from './model.mjs';
+import { loadModel, findMpr, isBookkeeping, isContainer } from '../../../core/units.mjs';
 import { PREVIEW_KINDS } from '../../../shared/kinds.js';
-import { decodeUnit } from '../../../bson.mjs';
+import { decodeUnit } from '../../../core/bson.mjs';
 import { canon } from '../../../shared/canon.js';
 import { makeAnswers } from './answers.mjs';
 
-// containers, not documents
-const CONTAINER = /^Projects\$(Folder|Module|ModuleImpl|Project)/;
 // A document is "converted" only when at least this many of its kind share its exact change pattern.
 const UPGRADE_PATTERN_MIN = 3;
 
@@ -46,13 +44,6 @@ export async function resolveSides(repo, o) {
     base = tipForBase ? (await git(repo, ['merge-base', baseTip, tipForBase]).catch(() => '')).trim() || baseTip : baseTip;
   }
   return { base, head: headSha };
-}
-
-// The app's default language (project settings), for the text shown from translations.
-async function defaultLanguage(model) {
-  const u = [...model.units.values()].find((x) => x.type === 'Settings$ProjectSettings');
-  const doc = u ? await model.doc(u) : null;
-  return (doc?.Settings || []).find((x) => x && typeof x === 'object' && x.DefaultLanguageCode)?.DefaultLanguageCode || null;
 }
 
 // The commits from base to head (newest first): id, author name, date, subject and message body.
@@ -98,7 +89,7 @@ export async function openReview(o) {
   progress({ step: 'changes' });
   const inModel = (f) => (f.status === 'D' ? mB : mH).byPath.get(f.path) || mB.byPath.get(f.path);
   const sorted = await sortChanges(await changedFiles(repo, baseSide.id, headSide.id), {
-    mpr: mprPath, unitOf: (id, f) => inModel(f), skip: (type) => CONTAINER.test(type || ''),
+    mpr: mprPath, unitOf: (id, f) => inModel(f), skip: (type) => isContainer(type) || isBookkeeping(type),
     read: (f) => (f.status === 'D' ? baseSide : headSide).read(f.path),
   });
   const files = sorted.files.map(({ path: p, status, blob }) => ({ path: p, status, blob }));
@@ -167,7 +158,7 @@ export async function openReview(o) {
   let title, at;
   if (headSide.worktree) { title = 'Uncommitted changes'; at = new Date().toISOString(); }
   else [title, at] = (await git(repo, ['show', '-s', '--format=%s%x09%cI', headSha])).trim().split('\t');
-  const language = await defaultLanguage(mH).catch(() => null);
+  const language = await mH.language().catch(() => null);
   const commits = await commitLog(repo, baseSide.id, headSide.worktree ? 'HEAD' : headSha).catch(() => null);
   const review = {
     title: o.title || title, repo: o.repoName || path.basename(repo), baseRef: o.baseRef || o.base || 'HEAD', headRef: o.headRef || (headSide.worktree ? 'uncommitted changes' : o.head),
