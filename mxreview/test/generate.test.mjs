@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 import { patch } from '../src/ui/delta.js';
@@ -117,4 +117,15 @@ test('over the size budget, lists the documents that did not fit without their c
   for (const x of kept) assert.ok(has(x, x.status === 'A' ? rev.hash : rev.parent), `${x.qn} has its contents`);
   assert.deepEqual(s.documents.filter((x) => x.notCaptured).map((x) => x.qn).sort(), left.map((x) => x.qn).sort());
   assert.ok(JSON.stringify(d.api).length <= 0.03 * 1048576 + 20000);
+});
+
+test('ends with an error, not a hang, when neither version holds an app', () => {
+  // a commit with no .mpr, as the first commit of an app's repository often is
+  const tree = execFileSync('git', ['-C', repo, 'mktree'], { input: '' }).toString().trim();
+  const empty = execFileSync('git', ['-C', repo, 'commit-tree', tree, '-m', 'before the app'], { env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } }).toString().trim();
+  const r = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(here, '..', 'bin', 'mxreview.mjs'),
+    empty, empty, '-C', repo, '--out', path.join(tmp, 'none.html'), '--no-theme'], { encoding: 'utf8', timeout: 30000 });
+  assert.equal(r.signal, null, 'the command ended by itself');
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /no \.mpr/);
 });
