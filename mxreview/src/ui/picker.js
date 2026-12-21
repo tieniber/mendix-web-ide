@@ -5,6 +5,9 @@ import { esc, plural } from '../../../shared/util.js';
 const WORKTREE = 'worktree';
 const $app = document.getElementById('app');
 const shortSha = (sha) => String(sha || '').slice(0, 7);
+// Studio Pro showing the picker: a review opens in a tab of its own, and the picker stays
+const SERVER = JSON.parse(document.getElementById('mxr-server')?.textContent || '{}');
+const theme = new URLSearchParams(location.search).get('theme') || undefined;
 
 async function call(what, { method = 'GET', body, params } = {}) {
   const url = 'pick/' + what + (params ? '?' + new URLSearchParams(params) : '');
@@ -87,7 +90,7 @@ function render() {
   const st = S.st;
   if (S.error && !st) { $app.innerHTML = `<div class="empty">${esc(S.error)}</div>`; return; }
   let h = `<header class="top"><span class="logo">MX</span><div class="t"><b>MxReview</b><small>Pick two versions of the app to compare</small></div>`;
-  if (st?.repo) h += `<div class="app"><b>${esc(st.name)}</b><small>${esc(st.repo)}${st.mpr ? ` · ${esc(st.mpr)}` : ''}${st.version ? ` · Mendix ${esc(st.version)}` : ''}</small></div><button class="btn ghost" data-act="change-app">Change app</button>`;
+  if (st?.repo) h += `<div class="app"><b>${esc(st.name)}</b><small>${esc(st.repo)}${st.mpr ? ` · ${esc(st.mpr)}` : ''}${st.version ? ` · Mendix ${esc(st.version)}` : ''}</small></div>${SERVER.host ? '' : '<button class="btn ghost" data-act="change-app">Change app</button>'}`;
   h += '</header>';
   if (!st?.repo || S.changeApp) { $app.innerHTML = h + appChooser(); return; }
   if (st.error) h += `<div class="warn wide">${esc(st.error)}</div>`;
@@ -209,7 +212,11 @@ $app.addEventListener('click', async (e) => {
     renderFooter();
     try {
       const { url } = await call('compare', { method: 'POST', body: { base: S.side.base.pick, head: S.side.head.pick } });
-      location.href = url;
+      if (!SERVER.host) { location.href = url; return; }
+      const label = (x) => (x === WORKTREE ? 'uncommitted' : /^[0-9a-f]{40}$/.test(x) ? shortSha(x) : x);
+      const r = await fetch(SERVER.host, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ open: 'review', review: /r\/([0-9a-f]+)\//.exec(url)[1], title: `${label(S.side.base.pick)} ← ${label(S.side.head.pick)}`, theme }) });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `the server answered ${r.status}`);
+      S.busy = null; renderFooter();
     } catch (err) { S.busy = null; S.previewError = err.message; renderFooter(); }
   } else if (act === 'change-app') { S.changeApp = true; S.error = null; render(); }
   else if (act === 'cancel-app') { S.changeApp = false; render(); }

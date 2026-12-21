@@ -21,6 +21,10 @@ public sealed class MxReviewServer : IDisposable
     Process? process;
     string? baseUrl, appDir;
 
+    /// <summary>What a page asks Studio Pro to open, as mxreview serve writes it after its first line:
+    /// { "open": { "title", "url" } } or { "edit": { "id", "name" } }. Raised on a background thread.</summary>
+    public event Action<JsonElement>? Requested;
+
     /// <summary>The address of a document's history (doc: its unit id or qualified name), answered at
     /// once: its page shows how far the reading has come, and any error. theme ("light" or "dark"): the
     /// page's, instead of the computer's setting.</summary>
@@ -73,11 +77,27 @@ public sealed class MxReviewServer : IDisposable
             var hello = JsonDocument.Parse(line).RootElement;
             process = p;
             appDir = app;
+            _ = Task.Run(() => ReadRequestsAsync(p));
             baseUrl = hello.GetProperty("url").GetString();
             return baseUrl ?? throw new MxReviewException("MxReview gave no address");
         }
         catch (TimeoutException) { Stop(); throw new MxReviewException("MxReview did not answer within a minute: " + LastErrors()); }
         finally { gate.Release(); }
+    }
+
+    // every line after the first, until mxreview ends
+    async Task ReadRequestsAsync(Process p)
+    {
+        try
+        {
+            while (await p.StandardOutput.ReadLineAsync().ConfigureAwait(false) is { } line)
+            {
+                if (string.IsNullOrWhiteSpace(line)) continue;
+                try { Requested?.Invoke(JsonDocument.Parse(line).RootElement.Clone()); }
+                catch (JsonException) { /* not a request */ }
+            }
+        }
+        catch (Exception) { /* mxreview ended */ }
     }
 
     /// <summary>What mxreview last wrote on its error output, for a message.</summary>

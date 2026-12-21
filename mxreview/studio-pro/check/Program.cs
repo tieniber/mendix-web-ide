@@ -24,6 +24,16 @@ for (var i = 0; ; i++)
     await Task.Delay(200);
 }
 Console.WriteLine($"review: {review}");
+// a page asks Studio Pro for a tab of its own: the request reaches the extension (MxReviewServer.Requested)
+var requested = new TaskCompletionSource<System.Text.Json.JsonElement>();
+server.Requested += m => requested.TrySetResult(m);
+var root = review[..(review.IndexOf("/r/") + 1)];
+var reviewId = review[(review.IndexOf("/r/") + 3)..review.IndexOf('/', review.IndexOf("/r/") + 3)];
+using (var asked = await new HttpClient().PostAsync(root + "host", new StringContent($$"""{"open":"doc","review":"{{reviewId}}","path":"x.mxunit","title":"X"}""")))
+    if (!asked.IsSuccessStatusCode) throw new Exception($"the page could not ask: {await asked.Content.ReadAsStringAsync()}");
+var request = await requested.Task.WaitAsync(TimeSpan.FromSeconds(10));
+if (request.GetProperty("open").GetProperty("title").GetString() != "X" || !request.GetProperty("open").GetProperty("url").GetString()!.EndsWith("#doc=x.mxunit")) throw new Exception($"not the request: {request}");
+Console.WriteLine($"requested: {request}");
 // Compare commits: the picker, on this app
 var picker = await server.OpenPickerAsync(app, "dark");
 if (!(await new HttpClient().GetStringAsync(picker)).Contains("pick two versions")) throw new Exception("not the picker");

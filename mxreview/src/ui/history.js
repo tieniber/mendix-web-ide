@@ -12,10 +12,13 @@ import { foldPref } from '../../../shared/review/fold.js';
 import { loadData, makeApi } from './data.js';
 import { makeViews, defaultMode } from '../../../shared/review/views.js';
 import { showProgress } from './progress.js';
+import { makeHost } from './host.js';
 
 const DATA = await loadData();
 const api = makeApi(DATA);
 const $app = document.getElementById('app');
+// Studio Pro showing the page: the document's editor, and those its steps and widgets refer to
+const studio = makeHost(DATA.server);
 
 // opened in the background (the Studio Pro extension): how far the reading has come, until it is read
 if (DATA.server?.progress) {
@@ -61,12 +64,15 @@ const revOf = (v) => (v && !v.deleted ? v.rev : null);
 const short = (v) => (v.worktree ? 'on disk' : v.sha.slice(0, 7));
 const when = (t, style = 'medium') => { const x = new Date(t); return isNaN(x) ? '' : x.toLocaleString(undefined, { dateStyle: style, ...(style === 'medium' ? { timeStyle: 'short' } : {}) }); };
 
+// in Studio Pro, a document a step or a widget refers to opens in its editor
+const link = studio ? (qn) => ({ qn, name: qn.split('.').pop(), href: '#', label: `Open ${qn.split('.').pop()} in Studio Pro`, go: () => studio({ edit: { qn, history: DATA.server.id } }) }) : undefined;
+
 // ---------------------------------------------------------------- the page
 
 function renderPage() {
   const [t, c] = badgeOf(d.kind);
   const first = H.versions[0], last = H.versions.at(-1);
-  $app.innerHTML = `<header class="hd"><span class="logo" style="margin-right:4px">MX</span><div class="t"><b>${esc(d.qn)}</b><small>${esc(H.repo)} · history of the ${esc(d.kind)} · ${plural(H.versions.length, 'version')}${H.more ? ' (the newest)' : ''}</small></div></header>
+  $app.innerHTML = `<header class="hd"><span class="logo" style="margin-right:4px">MX</span><div class="t"><b>${esc(d.qn)}</b><small>${esc(H.repo)} · history of the ${esc(d.kind)} · ${plural(H.versions.length, 'version')}${H.more ? ' (the newest)' : ''}</small></div>${studio && !d.deleted ? `<button class="hbtn" title="Open this document's editor in Studio Pro" ${on(() => studio({ edit: { path: d.path, qn: d.qn } }))}>Open in Studio Pro</button>` : ''}</header>
   <div class="wrap" style="padding:12px 0 4px">
     <div class="card hist" style="flex-direction:column;align-items:stretch;gap:8px">
       <div class="small muted"><span class="dk" style="background:${c}">${esc(t)}</span> Changed in ${plural(H.versions.filter((v) => !v.worktree).length, 'commit')} from ${esc(when(first.at, 'medium'))} to ${esc(when(last.at, 'medium'))}${H.partial ? ' · the history was not fetched in full' : ''}.${resavedCount ? ` <label class="hs-re"><input type="checkbox" id="resaved" ${S.showResaved ? 'checked' : ''}> Show ${plural(resavedCount, 're-save')} (no change to the content)</label>` : ''}</div>
@@ -131,7 +137,7 @@ async function drawView() {
     const ticket = ++drawing;
     if (!host.firstChild || host.dataset.key !== key) host.innerHTML = '<div class="loading">Drawing…</div>';
     r = await views.draw(d, {
-      key: 'h', mode, before: revOf(base), after: revOf(v),
+      key: 'h', mode, before: revOf(base), after: revOf(v), link,
       unfolded: S.unfolded.get(unfoldKey),
       setMode: (m) => { S.mode = m; drawView(); },
       openFold: (k) => { if (!S.unfolded.has(unfoldKey)) S.unfolded.set(unfoldKey, new Set()); S.unfolded.get(unfoldKey).add(k); drawView(); },

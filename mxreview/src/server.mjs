@@ -18,7 +18,9 @@ import { repoRoot, repoState, listRefs, listCommits, previewComparison, fetchRem
 const KEEP_REVIEWS = 4;
 
 // opts: { repo (or null: the picker asks), reviewOptions (mpr, theme, showResaved, maxMb),
-//         port, log, exitWhenClosed }
+//         port, log, exitWhenClosed, host }
+// host: a function that hands a request to the program that started mxreview serve (the Studio Pro
+// extension): { open: { title, url } } for a new tab, { edit: { id, name } } for a document's editor.
 export async function startServer(opts) {
   const log = opts.log || (() => {});
   const token = crypto.randomBytes(16).toString('hex');
@@ -73,7 +75,13 @@ export async function startServer(opts) {
       } catch (e) { return json(res, { error: e.message }, 400); }
       return send(res, 404, 'not found', 'text/plain');
     }
-    if (route === '') return send(res, 200, await pickerPage(), 'text/html');
+    // ---- asked by a page, when a program (the Studio Pro extension) shows it: open something in a tab
+    // of that program, or a document in its editor
+    if (route === 'host' && post) {
+      if (!opts.host) return json(res, { error: 'not opened from Studio Pro' }, 404);
+      try { opts.host(await hostMessage(await readJson(req))); return json(res, { ok: true }); } catch (e) { return json(res, { error: e.message }, 400); }
+    }
+    if (route === '') return send(res, 200, await pickerPage(opts.host ? { host: 'host' } : {}), 'text/html');
 
     // ---- the picker
     if (route.startsWith('pick/')) {
@@ -114,7 +122,7 @@ export async function startServer(opts) {
       if (!entry) return send(res, 404, 'This review is closed: pick the versions again.', 'text/plain');
       const rest = m[2];
       if (rest === '') {
-        const server = { back: '../../', save: 'save', flag: 'flag', ping: '../../ping', refresh: entry.spec.worktree ? 'refresh' : null, progress: entry.r ? null : 'api/progress' };
+        const server = { back: '../../', host: opts.host ? '../../host' : null, id: entry.id, save: 'save', flag: 'flag', ping: '../../ping', refresh: entry.spec.worktree ? 'refresh' : null, progress: entry.r ? null : 'api/progress' };
         const title = entry.r?.review.title || (entry.spec.worktree ? 'Uncommitted changes' : 'Review');
         return send(res, 200, await reviewPage(title, `<script type="application/json" id="mxr-server">${inlineScript(JSON.stringify(server))}</script>`), 'text/html');
       }
@@ -148,7 +156,7 @@ export async function startServer(opts) {
       const entry = state.histories.get(h[1]);
       if (!entry) return send(res, 404, 'This history is closed: run mxreview history again.', 'text/plain');
       if (h[2] === '') {
-        const server = { ping: '../../ping', progress: entry.h ? null : 'api/progress' };
+        const server = { ping: '../../ping', host: opts.host ? '../../host' : null, id: entry.id, progress: entry.h ? null : 'api/progress' };
         return send(res, 200, await reviewPage(`${entry.h?.history.doc.qn || entry.doc} · history`, `<script type="application/json" id="mxr-server">${inlineScript(JSON.stringify(server))}</script>`, { script: 'dist/history.js', loading: 'Loading the history…' }), 'text/html');
       }
       // how far the reading of a history opened in the background has come
@@ -178,6 +186,31 @@ export async function startServer(opts) {
     opts.onClose?.();
   }
 
+  // A page's request to the program showing it, as that program is told it. The addresses are made
+  // here, so a page can only open this server's own pages; a document to edit goes by its unit id.
+  async function hostMessage(b) {
+    const theme = b.theme === 'dark' || b.theme === 'light' ? `?theme=${b.theme}` : '';
+    const title = (t) => String(t || 'MxReview').slice(0, 100);
+    const review = (id) => { const e = state.reviews.get(String(id)); if (!e) throw new Error('This review is closed: open it again.'); return e; };
+    if (b.open === 'doc') return { open: { title: title(b.title), url: `${origin}${prefix}r/${review(b.review).id}/${theme}#doc=${encodeURIComponent(String(b.path))}` } };
+    if (b.open === 'review') return { open: { title: title(b.title), url: `${origin}${prefix}r/${review(b.review).id}/${theme}` } };
+    if (b.open === 'history') return { open: { title: `History: ${title(b.title)}`, url: (await openHistoryUrl({ doc: String(b.doc) }, { background: true })) + theme } };
+    if (b.open === 'picker') return { open: { title: 'Compare commits', url: origin + prefix + theme } };
+    if (b.edit) {
+      // its unit id: the name of its .mxunit file, or looked up by qualified name in what this page read
+      const file = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.mxunit$/i.exec(String(b.edit.path || ''));
+      let id = file?.[1], name = b.edit.qn || b.edit.name;
+      if (!id && b.edit.qn) {
+        const models = b.edit.review ? Object.values(review(b.edit.review).r?.models || {}) : await Promise.all([...(state.histories.get(String(b.edit.history))?.h?.models?.values() || [])]);
+        for (const m of models) { for (const u of m?.units?.values() || []) if (u.qn === b.edit.qn) { id = u.id; break; } if (id) break; }
+        if (!id) throw new Error(`${b.edit.qn} is not a document of this app`);
+      }
+      if (!id) throw new Error('name the document');
+      return { edit: { id, name: title(name) } };
+    }
+    throw new Error('nothing to open');
+  }
+
   // a review (spec: openReview's options): its address; with background, at once (as for a history)
   async function openReviewUrl(spec, { background = false } = {}) {
     if (!state.repo) throw new Error('no app chosen yet');
@@ -204,7 +237,7 @@ export async function startServer(opts) {
   return { url: origin + prefix, port, token, close, open: openReviewUrl, openHistory: openHistoryUrl };
 }
 
-async function pickerPage() {
+async function pickerPage(server = {}) {
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -217,6 +250,7 @@ ${await themeHead()}
 </head>
 <body>
 <div id="app"><div class="loading">Loading…</div></div>
+<script type="application/json" id="mxr-server">${inlineScript(JSON.stringify(server))}</script>
 <script type="module">${inlineScript(await asset('dist/picker.js'))}</script>
 </body>
 </html>

@@ -132,7 +132,7 @@ async function readHistory(o, opened) {
     extra: (p) => (p === '/api/history' ? history : undefined),
   });
   return {
-    repo, history, unit, answer: answers.answer,
+    repo, history, unit, models, answer: answers.answer,
     close() { reader.close(); for (const s of sides.values()) if (s.worktree) s.close(); },
   };
 }

@@ -25,7 +25,8 @@ export const closeButton = () => `<button class="btn block" ${on(closeSheet)}>Cl
 // the sheet's buttons: the one given (or Close), and Flag where the page takes flags
 const buttons = (c, what, first = '') => (c.flag || first ? `<div class="row">${first || `<button class="btn" ${on(closeSheet)}>Close</button>`}${c.flag ? `<button class="btn primary" ${on(() => c.flag(what()))}>⚑ Flag this</button>` : ''}</div>` : closeButton());
 // a link leaves the page under the sheet, so the sheet goes with it
-const goTo = (href) => on(() => { closeSheet(); location.hash = href; });
+// a link's target: its own go() where the page opens it elsewhere (Studio Pro), else its #address
+const goTo = (to) => on(() => { closeSheet(); if (to.go) to.go(); else location.hash = to.href; });
 
 // A marked item clicked in a picture: { title, kind, op, rows:[[label, before, after]…], detail, element }
 export function detailSheet(x, c = {}) {
@@ -64,8 +65,8 @@ export function stepSheet(s, c = {}) {
     <div class="small muted" style="margin:-6px 0 10px">Step${s.op ? ` · <span class="${opClass(s.op)}">${esc(OP_WORD[s.op] || '')}</span>` : ''}</div>
     ${s.op !== '~' && s.detail ? `<div class="vis-det">${esc(s.detail)}</div>` : ''}
     ${rows.length ? changeTable(rows) : ''}
-    ${to ? `<a class="btn" href="${to.href}" ${goTo(to.href)}>Go to ${esc(short(s.goes))} ${svg(CHEV, 16)}</a>` : s.goes ? `<div class="small muted">Goes to ${esc(s.goes)}</div>` : ''}
-    ${flags.map((f) => `<a class="card" style="margin:0;width:100%" href="${f.href}" ${goTo(f.href)}><span class="b"><span class="meta"><span class="chip ${esc(f.status)}">${esc(f.label)}</span></span><span class="ttl">${esc(f.note)}</span></span></a>`).join('')}
+    ${to ? `<a class="btn" href="${to.href}" ${goTo(to)}>${esc(to.label || `Go to ${short(s.goes)}`)} ${svg(CHEV, 16)}</a>` : s.goes ? `<div class="small muted">Goes to ${esc(s.goes)}</div>` : ''}
+    ${flags.map((f) => `<a class="card" style="margin:0;width:100%" href="${f.href}" ${goTo(f)}><span class="b"><span class="meta"><span class="chip ${esc(f.status)}">${esc(f.label)}</span></span><span class="ttl">${esc(f.note)}</span></span></a>`).join('')}
     ${props ? `<details${s.op === '~' ? '' : ' open'}><summary class="small" style="min-height:32px">All properties</summary>${props}</details>` : ''}
     <div id="askout"></div>
     ${buttons(c, () => ({ element: { kind: 'activity', id: s.id, label: oneLine(s.title, 80) }, label: oneLine(s.title, 60), snapshot: [`${s.title}${s.detail ? `: ${s.detail}` : ''}${s.op ? ` (${OP_WORD[s.op]})` : ''}`, rowsText(rows)].filter(Boolean).join('\n') }),
@@ -90,7 +91,7 @@ export function widgetSheet(doc, id, ids, c = {}) {
   let list;
   if (c.link) {
     const to = new Map([...refs].map((r) => c.link(r)).filter(Boolean).map((n) => [n.qn, n]));
-    list = [...to.values()].map((n) => `<a class="card" href="${n.href}" ${goTo(n.href)}>${docBadge(n.type)}<span class="b"><span class="ttl">${esc(n.name)}</span><span class="where">${esc(n.qn)}</span></span><span class="chev">${svg(CHEV, 18)}</span></a>`).join('')
+    list = [...to.values()].map((n) => `<a class="card" href="${n.href}" ${goTo(n)}>${docBadge(n.type)}<span class="b"><span class="ttl">${esc(n.name)}</span><span class="where">${esc(n.qn)}</span></span><span class="chev">${svg(CHEV, 18)}</span></a>`).join('')
       || '<div class="small muted" style="padding:8px 0">Nothing to open from this widget.</div>';
   } else {
     list = refs.size ? `<div class="small" style="margin-top:8px">Refers to:</div><ul class="small mono">${[...refs].map((r) => `<li>${esc(r)}</li>`).join('')}</ul>` : '<div class="small muted" style="padding:8px 0">It refers to no other document.</div>';

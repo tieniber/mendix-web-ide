@@ -7,6 +7,19 @@ A Studio Pro extension that opens MxReview in a Studio Pro tab:
 - **Extensions ▸ MxReview ▸ History of the open document**: the same, for the document open in
   the editor.
 - **Extensions ▸ MxReview ▸ Review uncommitted changes**: your changes since the last commit.
+- **Extensions ▸ MxReview ▸ Compare commits**: pick two versions; the review opens in a tab of its own.
+
+Inside those tabs, work goes on in Studio Pro's own tabs rather than within the page:
+
+- A document in a review opens **in a tab of its own** (the icon on its card, or *Open in new tab*),
+  showing that document alone.
+- **History** on a document's card opens its history in a new tab.
+- **Open in Studio Pro** (a document's card, a history's header) opens the document's editor, and
+  the documents a step or a widget refers to open there too.
+
+The pages ask for these through `mxreview serve`, which writes each request on its output as a
+line of JSON for the extension: `{"open":{"title","url"}}` or `{"edit":{"id","name"}}`. The server
+makes the addresses itself, so a page can only open MxReview's own pages.
 
 The extension brings mxreview with it (`MxReview/mxreview/`, about 1 MB zipped) and runs it on the
 Node.js that comes with Studio Pro, in `<install>/modeler/tools/node/<platform>/`: there is nothing
