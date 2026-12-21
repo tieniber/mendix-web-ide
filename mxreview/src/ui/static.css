@@ -68,3 +68,5 @@ ol.cm code { font-size: 12px; color: var(--muted, #667085); }
 .progress .pg-bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
 .progress .pg-bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .25s ease-out; }
 .progress .pg-s { margin-top: 8px; min-height: 1.4em; }
+.doc .optab { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 6px; color: var(--muted, #667085); cursor: pointer; flex: none; }
+.doc .optab:hover { background: var(--line2, #eef0f3); color: var(--ink, #101828); }

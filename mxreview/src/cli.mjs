@@ -142,7 +142,9 @@ async function serve(g, o) {
   const repo = await repoRoot(where);
   if (!repo) throw new Error(`${where} is not in a git repository: pass -C <the app's folder>`);
   const { startServer } = await import('./server.mjs');
-  const srv = await startServer({ repo, reviewOptions: { mpr: g.mpr, theme: g.theme, showResaved: g.showResaved, maxMb: g.maxMb }, port: o.port, log, onClose: () => process.exit(0) });
+  const srv = await startServer({ repo, reviewOptions: { mpr: g.mpr, theme: g.theme, showResaved: g.showResaved, maxMb: g.maxMb }, port: o.port, log, onClose: () => process.exit(0),
+    // what a page asks Studio Pro to open: one JSON line each, after the first (the address)
+    host: (m) => process.stdout.write(JSON.stringify(m) + '\n') });
   for (const sig of ['SIGINT', 'SIGTERM']) process.once(sig, () => srv.close());
   process.stdin.on('end', () => srv.close());
   process.stdin.on('error', () => srv.close());

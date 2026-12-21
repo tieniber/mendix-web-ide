@@ -18,10 +18,13 @@ import { flagSheet, closeButton } from '../../../shared/review/sheets.js';
 import { redact } from '../../../shared/redact.js';
 import { unitText } from '../../../shared/text.js';
 import { showProgress } from './progress.js';
+import { makeHost } from './host.js';
 
 const DATA = await loadData();
 const api = makeApi(DATA);
 const $app = document.getElementById('app');
+// Studio Pro showing the page: documents, histories and editors open in tabs of their own
+const host = makeHost(DATA.server);
 globalThis.mxreviewDebug = { handlers: handlerCount };
 // opened in the background (the Studio Pro extension): how far the reading has come, until it is read
 if (DATA.server?.progress) {
@@ -35,7 +38,8 @@ if (DATA.server?.progress) {
 // open: the cards opened; mode: each card's tab; diffs: each card's drawn tab ({ html, count, mode });
 // vis: each card's live picture element, kept so it survives a redraw; unfolded: the folds opened
 // in each card's Steps; groups: the foldable groups open in the summary; query: the find box.
-const review = { data: null, open: new Set(), mode: new Map(), diffs: new Map(), vis: new Map(), unfolded: new Map(), groups: {}, query: '' };
+// only: the one card shown, in a tab of its own (#doc=<path>)
+const review = { data: null, only: null, open: new Set(), mode: new Map(), diffs: new Map(), vis: new Map(), unfolded: new Map(), groups: {}, query: '' };
 // cards are numbered: model documents from 0, other files from 1000
 const docAt = (i) => (i >= 1000 ? fileDoc(review.data.files[i - 1000]) : review.data.docs[i]);
 const allDocs = () => [...review.data.docs.map((d, i) => [d, i]), ...review.data.files.map((x, i) => [fileDoc(x), 1000 + i])];
@@ -55,7 +59,8 @@ function renderReview() {
   const c = review.data;
   const docs = c.docs, files = c.files;
   const srv = DATA.server;
-  let h = `<header class="hd">${srv ? `<a class="ib" href="${esc(srv.back)}" title="Pick other versions" aria-label="Pick other versions">${svg('M15 6l-6 6 6 6')}</a>` : '<span class="logo" style="margin-right:4px">MX</span>'}<div class="t"><b>${esc(c.title || 'Model changes')}</b><small>${esc(c.repo || '')} · ${esc(c.baseRef || 'base')} ← ${esc(c.headRef || 'head')} · ${c.short}</small></div>${srv?.refresh ? `<button class="hbtn" ${on(refresh)} title="Read the files on disk again, after saving in Studio Pro">Refresh</button>` : ''}${srv ? `<a class="hbtn" href="${esc(srv.save)}" download title="One HTML file with this review, to share or keep">Save as file</a>` : ''}<span class="seencnt">${seenLine()}</span></header>`;
+  if (review.only != null) return renderOnly();
+  let h = `<header class="hd">${srv ? `<a class="ib" href="${esc(srv.back)}" ${host ? on(() => host({ open: 'picker' })) : ''} title="Pick other versions" aria-label="Pick other versions">${svg('M15 6l-6 6 6 6')}</a>` : '<span class="logo" style="margin-right:4px">MX</span>'}<div class="t"><b>${esc(c.title || 'Model changes')}</b><small>${esc(c.repo || '')} · ${esc(c.baseRef || 'base')} ← ${esc(c.headRef || 'head')} · ${c.short}</small></div>${srv?.refresh ? `<button class="hbtn" ${on(refresh)} title="Read the files on disk again, after saving in Studio Pro">Refresh</button>` : ''}${srv ? `<a class="hbtn" href="${esc(srv.save)}" download title="One HTML file with this review, to share or keep">Save as file</a>` : ''}<span class="seencnt">${seenLine()}</span></header>`;
   h += '<div class="wrap" style="padding:12px 0 4px">';
   const byKind = new Map();
   for (const d of docs) byKind.set(d.kind, (byKind.get(d.kind) || 0) + 1);
@@ -85,11 +90,22 @@ function renderReview() {
   for (const [d, i] of allDocs()) if (review.open.has(i)) loadDiff(d, i);
 }
 
+// One document in a tab of its own: its card, open, under a header naming the review it is from.
+function renderOnly() {
+  const c = review.data, i = review.only, d = docAt(i);
+  $app.innerHTML = `<header class="hd"><span class="logo" style="margin-right:4px">MX</span><div class="t"><b>${esc(d.file ? d.path : d.qn)}</b><small>${esc(c.repo || '')} · ${esc(c.baseRef || 'base')} ← ${esc(c.headRef || 'head')} · ${c.short}</small></div></header>
+    <div class="wrap" style="padding:12px 0 4px">${cardHtml(d, i)}</div>`;
+  mountVis(i);
+  sweep();
+  loadDiff(d, i);
+}
+
 // One card drawn again in place, the rest of the page left as it is: opening, closing, a tab, a
 // fold or a seen mark only changes its own card.
 function renderCard(i) {
   const old = document.getElementById(`doc-${i}`);
   if (!old) return renderReview();
+  if (review.only != null) review.open.add(i); // the card a tab is for stays open
   const d = docAt(i);
   const t = document.createElement('template');
   t.innerHTML = cardHtml(d, i).trim();
@@ -148,10 +164,25 @@ function cardHtml(d, i) {
     cls: seen ? 'seen' : '',
     attrs: `data-q="${esc(q)}" data-s="${esc(d.file ? '(files)' : d.module)}"`,
     note: d.notCaptured ? ' · <span style="color:#b45309">not captured</span>' : d.previewPartial ? ' · <span style="color:#b45309" title="The review hit its size limit: some layouts or snippets this page draws are placeholders">preview partial</span>' : '',
-    side: `<label class="seenbox" title="Mark seen: kept in this browser, per exact content" onclick="event.stopPropagation()"><input type="checkbox" data-seen="${i}" ${seen ? 'checked' : ''}> Seen</label>`,
-    body: `${flagger(d) ? `<div class="tools"><button class="btn" title="Leave a note on this document, for an agent or a colleague to act on" ${on(() => flagDoc(d))}>⚑ Flag this document</button></div>` : ''}${diff ? diff.html : '<div class="loading">Drawing…</div>'}`,
+    side: `${host && review.only == null ? `<span class="optab" role="button" tabindex="0" title="Open in a tab of its own" aria-label="Open ${esc(d.qn)} in a tab of its own" ${on(() => openTab(d))}>${svg('M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5', 16)}</span>` : ''}<label class="seenbox" title="Mark seen: kept in this browser, per exact content" onclick="event.stopPropagation()"><input type="checkbox" data-seen="${i}" ${seen ? 'checked' : ''}> Seen</label>`,
+    body: `${toolsHtml(d)}${diff ? diff.html : '<div class="loading">Drawing…</div>'}`,
   });
 }
+
+// a card's buttons: flag it, and in Studio Pro open it in a tab of its own, its history, its editor
+function toolsHtml(d) {
+  const b = [];
+  if (flagger(d)) b.push(`<button class="btn" title="Leave a note on this document, for an agent or a colleague to act on" ${on(() => flagDoc(d))}>⚑ Flag this document</button>`);
+  if (host && !d.file) {
+    if (d.status !== 'D') b.push(`<button class="btn" title="Open this document's editor in Studio Pro" ${on(() => host({ edit: { path: d.path, qn: d.qn } }))}>Open in Studio Pro</button>`);
+    b.push(`<button class="btn" title="Every version of this document, in a new tab" ${on(() => host({ open: 'history', doc: d.path, title: d.qn }))}>History</button>`);
+  }
+  if (host && review.only == null) b.push(`<button class="btn" title="This document alone, in a new tab" ${on(() => openTab(d))}>Open in new tab</button>`);
+  return b.length ? `<div class="tools">${b.join('')}</div>` : '';
+}
+const openTab = (d) => host({ open: 'doc', review: DATA.server.id, path: d.path, title: d.file ? d.path.split('/').pop() : d.qn });
+// in Studio Pro, a document a step or a widget refers to opens in its editor
+const link = host ? (qn) => ({ qn, name: qn.split('.').pop(), type: review.data.docs.find((x) => x.qn === qn)?.kind, href: '#', label: `Open ${qn.split('.').pop()} in Studio Pro`, go: () => host({ edit: { qn, review: DATA.server.id } }) }) : undefined;
 
 // ---------------------------------------------------------------- a card's tabs
 // Every card has the same tabs where they apply: Preview (pages), the picture (named Structure
@@ -179,7 +210,7 @@ async function loadDiff(d, i) {
     loading.set(i, mode);
     r = await views.draw(d, {
       key: i, mode, before: d.status === 'A' ? null : review.data.parent, after: d.status === 'D' ? null : review.data.hash,
-      flag: flagger(d), unfolded: review.unfolded.get(i), setMode: (m) => setMode(d, i, m), switchFolding,
+      flag: flagger(d), link, unfolded: review.unfolded.get(i), setMode: (m) => setMode(d, i, m), switchFolding,
       openFold: (key) => { if (!review.unfolded.has(i)) review.unfolded.set(i, new Set()); review.unfolded.get(i).add(key); review.diffs.delete(i); loadDiff(d, i); },
     });
     loading.delete(i);
@@ -233,4 +264,10 @@ review.data = await api('/api/review');
 setLanguage(review.data.language);
 document.title = `${review.data.title || 'Model changes'} · MxReview`;
 if (review.data.docs.length === 1) review.open.add(0);
+// a tab for one document: #doc=<its path>
+const only = decodeURIComponent((/^#doc=(.*)$/.exec(location.hash) || [])[1] || '');
+if (only) {
+  const hit = allDocs().find(([x]) => x.path === only);
+  if (hit) { review.only = hit[1]; review.open.add(hit[1]); document.title = `${hit[0].file ? hit[0].path : hit[0].qn} · MxReview`; }
+}
 renderReview();

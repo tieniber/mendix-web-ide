@@ -17,7 +17,7 @@ public sealed class HistoryMenu(MxReviewServer server, IDockingWindowService doc
 {
     public override IEnumerable<MenuViewModel> GetContextMenus(IDocument document)
     {
-        yield return new MenuViewModel("Show history (MxReview)", () => Actions.ShowHistory(Actions.AppDir(CurrentApp), server, docking, messages, log, document.Id.ToString(), document.Name, Actions.Theme(Configuration)));
+        yield return new MenuViewModel("Show history (MxReview)", () => Actions.ShowHistory(new Studio(server, docking, messages, log, () => CurrentApp), document.Id.ToString(), document.Name, Actions.Theme(Configuration)));
     }
 }
 
@@ -49,14 +49,16 @@ public sealed class MxReviewMenu : MenuExtension
             if (CurrentApp == null) return;
             var theme = Actions.Theme(Configuration);
             if (docking.TryGetActiveEditor(CurrentApp, out var unit) && unit != null)
-                Actions.ShowHistory(Actions.AppDir(CurrentApp), server, docking, messages, log, unit.Id.ToString(), (unit as IDocument)?.Name ?? "document", theme);
+                Actions.ShowHistory(Sp, unit.Id.ToString(), (unit as IDocument)?.Name ?? "document", theme);
             else if (!string.IsNullOrEmpty(activeName))
-                Actions.ShowHistory(Actions.AppDir(CurrentApp), server, docking, messages, log, activeName, activeName, theme);
+                Actions.ShowHistory(Sp, activeName, activeName, theme);
             else messages.ShowInformation("Open a document first: its history opens in a new tab.");
         });
-        yield return new MenuViewModel("Review uncommitted changes", () => Actions.ReviewUncommitted(Actions.AppDir(CurrentApp), server, docking, messages, log, Actions.Theme(Configuration)));
-        yield return new MenuViewModel("Compare commits", () => Actions.CompareCommits(Actions.AppDir(CurrentApp), server, docking, messages, log, Actions.Theme(Configuration)));
+        yield return new MenuViewModel("Review uncommitted changes", () => Actions.ReviewUncommitted(Sp, Actions.Theme(Configuration)));
+        yield return new MenuViewModel("Compare commits", () => Actions.CompareCommits(Sp, Actions.Theme(Configuration)));
     }
+
+    Studio Sp => new(server, docking, messages, log, () => CurrentApp);
 }
 
 static class Actions
@@ -66,24 +68,63 @@ static class Actions
     /// <summary>Studio Pro's light or dark mode, for MxReview's pages.</summary>
     public static string Theme(IConfiguration configuration) => configuration.Theme == ThemeSupport.Dark ? "dark" : "light";
 
-    public static void ShowHistory(string? dir, MxReviewServer server, IDockingWindowService docking, IMessageBoxService messages, ILogService log, string doc, string name, string theme) =>
-        Open(dir, server, docking, messages, log, $"History: {name}", $"MxReview could not show the history of {name}", () => server.OpenHistoryAsync(dir!, doc, theme));
+    public static void ShowHistory(Studio sp, string doc, string name, string theme) =>
+        Open(sp, $"History: {name}", $"MxReview could not show the history of {name}", dir => sp.Server.OpenHistoryAsync(dir, doc, theme));
 
-    public static void ReviewUncommitted(string? dir, MxReviewServer server, IDockingWindowService docking, IMessageBoxService messages, ILogService log, string theme) =>
-        Open(dir, server, docking, messages, log, "Uncommitted changes", "MxReview could not review the uncommitted changes", () => server.OpenUncommittedReviewAsync(dir!, theme));
+    public static void ReviewUncommitted(Studio sp, string theme) =>
+        Open(sp, "Uncommitted changes", "MxReview could not review the uncommitted changes", dir => sp.Server.OpenUncommittedReviewAsync(dir, theme));
 
-    public static void CompareCommits(string? dir, MxReviewServer server, IDockingWindowService docking, IMessageBoxService messages, ILogService log, string theme) =>
-        Open(dir, server, docking, messages, log, "Compare commits", "MxReview could not open", () => server.OpenPickerAsync(dir!, theme));
+    public static void CompareCommits(Studio sp, string theme) =>
+        Open(sp, "Compare commits", "MxReview could not open", dir => sp.Server.OpenPickerAsync(dir, theme));
 
     // the page's address comes at once (the server reads in the background, the page showing how far)
-    static async void Open(string? dir, MxReviewServer server, IDockingWindowService docking, IMessageBoxService messages, ILogService log, string title, string failed, Func<Task<string>> ask)
+    static async void Open(Studio sp, string title, string failed, Func<string, Task<string>> ask)
     {
+        var dir = AppDir(sp.App());
         if (dir == null) return;
-        try { docking.OpenTab(new MxReviewTab(title, await ask())); }
-        catch (Exception e) { Report(messages, log, server, failed, e); }
+        sp.Listen(); // on Studio Pro's own thread: what the pages ask for is done there too
+        try { sp.Docking.OpenTab(new MxReviewTab(title, await ask(dir))); }
+        catch (Exception e) { sp.Report(failed, e); }
+    }
+}
+
+/// <summary>What the extension works with in Studio Pro, and what MxReview's pages ask of it: a tab of
+/// its own for a document, a history or a review, and a document's editor (MxReviewServer.Requested).</summary>
+sealed class Studio(MxReviewServer server, IDockingWindowService docking, IMessageBoxService messages, ILogService log, Func<Mendix.StudioPro.ExtensionsAPI.Model.IModel?> app)
+{
+    public MxReviewServer Server => server;
+    public IDockingWindowService Docking => docking;
+    public Func<Mendix.StudioPro.ExtensionsAPI.Model.IModel?> App => app;
+
+    // the latest one listens: the requests come from one server, whichever menu started it
+    static Studio? listening;
+    static SynchronizationContext? ui;
+
+    public void Listen()
+    {
+        ui = SynchronizationContext.Current ?? ui;
+        if (listening == null) server.Requested += m => { var sp = listening; if (sp == null) return; if (ui != null) ui.Post(_ => sp.Handle(m), null); else sp.Handle(m); };
+        listening = this;
     }
 
-    static void Report(IMessageBoxService messages, ILogService log, MxReviewServer server, string what, Exception e)
+    void Handle(System.Text.Json.JsonElement m)
+    {
+        try
+        {
+            if (m.TryGetProperty("open", out var open))
+                docking.OpenTab(new MxReviewTab(open.GetProperty("title").GetString() ?? "MxReview", open.GetProperty("url").GetString()!));
+            else if (m.TryGetProperty("edit", out var edit))
+            {
+                var name = edit.TryGetProperty("name", out var n) ? n.GetString() : "the document";
+                var model = app();
+                if (model != null && model.TryGetAbstractUnitById(edit.GetProperty("id").GetString()!, out var unit) && unit != null && docking.TryOpenEditor(unit, null)) return;
+                messages.ShowInformation($"Studio Pro cannot open {name}: it may have been deleted or renamed since, or be a document Studio Pro does not open from an extension.");
+            }
+        }
+        catch (Exception e) { Report("MxReview could not open it", e); }
+    }
+
+    public void Report(string what, Exception e)
     {
         log.Error(what, e);
         var detail = server.LastErrors();
