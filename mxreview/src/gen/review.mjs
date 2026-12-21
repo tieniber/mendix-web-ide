@@ -64,6 +64,11 @@ export async function commitLog(repo, base, head) {
 // (the units of both versions read; no total yet while their files are listed), 'changes', then
 // 'compare' (each changed document compared, for re-saves)
 export async function openReview(o) {
+  const opened = []; // closed when the review cannot be made, so no git process keeps the command from ending
+  try { return await readReview(o, opened); } catch (e) { for (const c of opened) c(); throw e; }
+}
+
+async function readReview(o, opened) {
   const log = o.log || (() => {});
   const progress = o.progress || (() => {});
   const repo = path.resolve(o.repo || '.');
@@ -71,6 +76,7 @@ export async function openReview(o) {
   const { base: baseSha, head: headSha } = await resolveSides(repo, o);
   const baseSide = commitSide(repo, baseSha);
   const headSide = o.worktree ? worktreeSide(repo) : commitSide(repo, headSha);
+  opened.push(() => baseSide.close(), () => headSide.close());
   const side = { [baseSide.id]: baseSide, [headSide.id]: headSide };
   const mprPath = await findMpr(headSide, o.mpr).catch(async (e) => { if (o.mpr) throw e; return findMpr(baseSide).catch(() => { throw e; }); });
   // both models read at once; their units counted together
